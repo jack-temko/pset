@@ -386,10 +386,14 @@ func (r *Runner) Run(ctx context.Context) error {
 		_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', attempts = max(attempts - 1, 0) WHERE state = 'running'`)
 		return errs.Database.Of(err)
 	})
-	if err != nil {
-		return err
+	if err == nil {
+		err = r.loadBroken(ctx)
 	}
-	if err := r.loadBroken(ctx); err != nil {
+	switch {
+	case err != nil && ctx.Err() != nil:
+		// Stopped while starting: a stop, as at any later point.
+		return nil
+	case err != nil:
 		return err
 	}
 	t := time.NewTicker(poll)
