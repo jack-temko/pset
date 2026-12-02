@@ -166,6 +166,7 @@ export type ErrorId =
   | "work.no_drafts"
   | "work.no_groups"
   | "work.no_homework_found"
+  | "work.not_found"
   | "work.note_too_long"
   | "work.nothing_to_add"
   | "work.pdf_unreadable"
@@ -1386,6 +1387,14 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     what: "Didn't find any homework in it.",
     why: "The model read it and found no problems to do.",
     fix: "If the homework is there, upload just the pages with it.",
+    scope: "inline",
+    status: 422,
+    owner: "work",
+  },
+  "work.not_found": {
+    what: "Couldn't find {name}.",
+    why: "PSet looked in the course's textbooks and earlier assignments and didn't see it.",
+    fix: "Show where it is on the page, give its printed page, or write it out.",
     scope: "inline",
     status: 422,
     owner: "work",

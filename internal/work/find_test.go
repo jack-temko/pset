@@ -1,0 +1,348 @@
+package work
+
+import (
+	"bytes"
+	"context"
+	"image"
+	"image/color"
+	"image/jpeg"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/jackt/pset/internal/action"
+	"github.com/jackt/pset/internal/cleanup"
+	"github.com/jackt/pset/internal/db"
+	"github.com/jackt/pset/internal/doc"
+	"github.com/jackt/pset/internal/homework"
+	"github.com/jackt/pset/internal/llm"
+	"github.com/jackt/pset/internal/llm/llmtest"
+	"github.com/jackt/pset/internal/material"
+	"github.com/jackt/pset/internal/pagenum"
+	"github.com/jackt/pset/internal/runner"
+	"github.com/jackt/pset/internal/store"
+)
+
+// shelf is the course's materials as the finder reads them: every version
+// is a book of the same three pages.
+type shelf struct{}
+
+var shelfPages = []string{
+	"Chapter 2. Circuits. Ohm's law relates voltage and current.",
+	"2.1 Problems\n4. Find the voltage across the resistor R2 in Figure 2.7.",
+	"Answers to selected problems.",
+}
+
+func (shelf) Adopt(string) (*material.Adopted, error)      { return nil, nil }
+func (shelf) File(context.Context, string) (string, error) { return "", nil }
+func (shelf) Books() homework.Library                      { return shelf{} }
+func (shelf) PageText(_ context.Context, _ string, n int) (string, error) {
+	return shelfPages[n-1], nil
+}
+func (shelf) PageTexts(context.Context, string) ([]string, error) { return shelfPages, nil }
+
+func (shelf) Book(_ context.Context, id string) (homework.Book, error) {
+	return homework.Book{ID: id, Title: "Book " + id, PageCount: len(shelfPages), Pages: pagenum.Map{}}, nil
+}
+
+func (shelf) Search(_ context.Context, _, query string, k int) ([]int, error) {
+	var out []int
+	for i, p := range shelfPages {
+		for _, w := range strings.Fields(strings.ToLower(query)) {
+			if len(w) > 3 && strings.Contains(strings.ToLower(p), w) {
+				out = append(out, i+1)
+				break
+			}
+		}
+	}
+	return out[:min(k, len(out))], nil
+}
+
+var blankPage = sync.OnceValue(func() []byte {
+	img := image.NewGray(image.Rect(0, 0, 170, 220))
+	for i := range img.Pix {
+		img.Pix[i] = 255
+	}
+	img.Set(40, 40, color.Black)
+	var b bytes.Buffer
+	if err := jpeg.Encode(&b, img, nil); err != nil {
+		panic(err)
+	}
+	return b.Bytes()
+})
+
+func (shelf) PageJPEG(context.Context, string, int, int) ([]byte, error) { return blankPage(), nil }
+
+// finder answers like the old finder's well-behaved models: the Finder
+// finds any problem but one about kettles on the first image it's shown,
+// and the Reader writes it out.
+func finder(req llm.ChatRequest) llmtest.Reply {
+	sys := req.Messages[0].Content.Text()
+	switch {
+	case strings.Contains(sys, "You find one homework problem"):
+		user := req.Messages[1].Content.Parts()
+		if strings.Contains(user[0].Text, "kettle") {
+			return llmtest.Reply{Text: `{"image": 0}`}
+		}
+		label := "4"
+		if m := regexp.MustCompile(`\d+\.\d+`).FindString(user[0].Text); m != "" {
+			label = m
+		}
+		return llmtest.Reply{Text: `{"image": 1, "label": "` + label + `", "question_rect": {"x": 0.1, "y": 0.2, "w": 0.8, "h": 0.2}}`}
+	case strings.Contains(sys, "You write out one homework problem"):
+		return llmtest.Reply{Text: "Find the voltage across $R_2$."}
+	}
+	return llmtest.Reply{Text: "{}"}
+}
+
+type findEnv struct {
+	*env
+	r     *runner.Runner
+	model *llmtest.Server
+}
+
+// newFindEnv is the work's env with a runner over a fake model, the shelf as
+// its materials, and course c1's textbook m1 (version v1) as in newEnv,
+// with no numbering.
+func newFindEnv(t *testing.T) *findEnv {
+	t.Helper()
+	dir := t.TempDir()
+	s, err := store.Open(bg, filepath.Join(dir, "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanup.Close(s.DB) })
+	e := &findEnv{env: &env{t: t, s: s, c: action.New(s)}, model: llmtest.New(t)}
+	e.model.Fallback(finder)
+	e.r = runner.New(s, runner.Options{
+		Key:     func(context.Context) (string, error) { return "test", nil },
+		BaseURL: e.model.URL, DataDir: dir,
+	})
+	e.r.Backoff = []time.Duration{10 * time.Millisecond}
+	e.svc = New(Config{Store: s, Actions: e.c, Runner: e.r, Materials: shelf{}, ChatModel: "fake-chat"})
+	e.write(`INSERT INTO courses (id, name, created_at) VALUES ('c1', 'ECE 210', ?)`, db.Now())
+	e.write(`INSERT INTO materials (id, course_id, version_id, added_at) VALUES ('m1', 'c1', 'v1', '1')`)
+	e.write(`INSERT INTO versions (id, material_id, title, textbook, added_at) VALUES ('v1', 'm1', 'Hayt', 1, '1')`)
+	ctx, cancel := context.WithCancel(bg)
+	done := make(chan struct{})
+	go func() {
+		if err := e.r.Run(ctx); err != nil {
+			t.Error(err)
+		}
+		close(done)
+	}()
+	t.Cleanup(func() { cancel(); <-done })
+	return e
+}
+
+// set adds a set with questions, made long enough ago to be earlier than
+// the next one, and returns its id and its questions' ids in order.
+func (e *findEnv) set(title, created string, texts ...string) (string, []string) {
+	e.t.Helper()
+	done := e.must("set.add", AddSet{CourseID: "c1", Title: title})
+	e.write(`UPDATE sets SET created_at = ? WHERE id = ?`, created, done.ID)
+	var drafts []Draft
+	for _, t := range texts {
+		drafts = append(drafts, Draft{Text: t, Find: true})
+	}
+	e.must("question.add", AddQuestions{SetID: done.ID, Drafts: drafts})
+	var ids []string
+	rows, err := e.s.DB.Query(`SELECT id FROM questions WHERE set_id = ? ORDER BY position`, done.ID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	ids, err = scanIDs(rows)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return done.ID, ids
+}
+
+// settle waits for a question's find step to end, and says how.
+func (e *findEnv) settle(id string) string {
+	e.t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for time.Now().Before(deadline) {
+		var state string
+		err := e.s.DB.QueryRow(`SELECT state FROM steps WHERE subject_kind = 'question' AND subject_id = ? AND name = 'find'`, id).Scan(&state)
+		if err == nil && (state == "done" || state == "failed") {
+			return state
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	e.t.Fatalf("the find of %s did not end", id)
+	return ""
+}
+
+func (e *findEnv) find(setID, questionID string) Find {
+	e.t.Helper()
+	d, err := e.svc.Detail(bg, setID)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	for _, f := range d.Finds {
+		if f.QuestionID == questionID {
+			return f
+		}
+	}
+	e.t.Fatalf("no find for %s in %+v", questionID, d.Finds)
+	return Find{}
+}
+
+func (e *findEnv) finderCalls() int {
+	n := 0
+	for _, r := range e.model.Requests() {
+		if r.Chat.Model == llm.Finder.Model {
+			n++
+		}
+	}
+	return n
+}
+
+// A problem's words are looked for in the course's textbook, and the find
+// says where it is, what it says and which version it is on.
+func TestAProblemIsFoundInTheTextbook(t *testing.T) {
+	e := newFindEnv(t)
+	set, qs := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2")
+	if got := e.settle(qs[0]); got != "done" {
+		t.Fatalf("the find ended %s", got)
+	}
+	f := e.find(set, qs[0])
+	if f.MaterialID != "m1" || f.VersionID != "v1" || f.Page == nil || f.EarlierID != "" {
+		t.Fatalf("the find: %+v", f)
+	}
+	if doc.Plain(f.Statement) != "Find the voltage across R_2." || len(f.Boxes) != 1 || f.Boxes[0].Kind != BoxKindText {
+		t.Fatalf("what it found: %q %+v", doc.Plain(f.Statement), f.Boxes)
+	}
+}
+
+// A problem written out by the student has no find step.
+func TestATypedProblemIsNotLookedFor(t *testing.T) {
+	e := newFindEnv(t)
+	done := e.must("set.add", AddSet{CourseID: "c1", Title: "Problem set 1"})
+	e.must("question.add", AddQuestions{SetID: done.ID, Drafts: []Draft{{Text: "Prove that every bounded sequence has a convergent subsequence."}}})
+	var n int
+	if err := e.s.DB.QueryRow(`SELECT count(*) FROM steps WHERE subject_kind = 'question'`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d steps for a typed problem, %v", n, err)
+	}
+}
+
+// "HW 1 #2" is the second problem of the set titled with 1, by rule: no
+// model call, and the find carries that problem's statement.
+func TestAProblemNamingAnEarlierSetIsThatSetsProblem(t *testing.T) {
+	e := newFindEnv(t)
+	_, old := e.set("Homework 1", "2026-11-01", "Find the voltage across the resistor R2", "Find the voltage across the resistor R1")
+	for _, id := range old {
+		e.settle(id)
+	}
+	calls := e.finderCalls()
+	set, qs := e.set("Homework 2", "2026-11-08", "Redo HW 1 #2 with R1 doubled")
+	if got := e.settle(qs[0]); got != "done" {
+		t.Fatalf("the find ended %s", got)
+	}
+	f := e.find(set, qs[0])
+	if f.EarlierID != old[1] || f.VersionID != "" || f.Page != nil {
+		t.Fatalf("the find: %+v, want the earlier %s", f, old[1])
+	}
+	if doc.Plain(f.Statement) != "Find the voltage across R_2." {
+		t.Fatalf("its statement: %q", doc.Plain(f.Statement))
+	}
+	if e.finderCalls() != calls {
+		t.Fatal("a rule called the Finder")
+	}
+}
+
+// A label no textbook has is the newest earlier set's problem with it.
+func TestALabelNoTextbookHasIsAnEarlierProblem(t *testing.T) {
+	e := newFindEnv(t)
+	_, older := e.set("Problem set 1", "2026-11-01", "Prove the triangle inequality.")
+	_, newer := e.set("Problem set 2", "2026-11-08", "Prove it for three vectors.")
+	set, qs := e.set("Problem set 3", "2026-11-15", "Prove it for n vectors.")
+	e.write(`UPDATE questions SET label = '3.12' WHERE id IN (?, ?)`, older[0], newer[0])
+	q, err := e.svc.loadQuestion(bg, qs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.label = "3.12"
+	f, ok, err := e.svc.earlierByLabel(bg, q)
+	if err != nil || !ok || f.earlierID != newer[0] {
+		t.Fatalf("by label: %+v %v %v, want the newer set's %s (set %s)", f, ok, err, newer[0], set)
+	}
+	q.label = "9.99"
+	if _, ok, err := e.svc.earlierByLabel(bg, q); ok || err != nil {
+		t.Fatalf("a label no set has: %v %v", ok, err)
+	}
+}
+
+// Looked for everywhere and not found: the step fails as something PSet
+// can't do, saying how to point it out, with no find.
+func TestAProblemFoundNowhereFails(t *testing.T) {
+	e := newFindEnv(t)
+	set, qs := e.set("Problem set 1", "2026-11-01", "Boil the kettle problem")
+	if got := e.settle(qs[0]); got != "failed" {
+		t.Fatalf("the find ended %s", got)
+	}
+	d, err := e.svc.Detail(bg, set)
+	if err != nil || len(d.Finds) != 0 {
+		t.Fatalf("finds %+v, %v", d.Finds, err)
+	}
+	var kind, entry string
+	if err := e.s.DB.QueryRow(`SELECT kind, error FROM incidents ORDER BY rowid DESC LIMIT 1`).Scan(&kind, &entry); err != nil {
+		t.Fatal(err)
+	}
+	if kind != "cant" || !strings.Contains(entry, `"id":"work.not_found"`) || !strings.Contains(entry, "earlier assignments") {
+		t.Fatalf("the incident: %s %s", kind, entry)
+	}
+}
+
+// The textbook this set's other problems were found in is tried first,
+// then the others, oldest first.
+func TestTheSetsTextbookIsTriedFirst(t *testing.T) {
+	e := newFindEnv(t)
+	e.write(`INSERT INTO materials (id, course_id, version_id, added_at) VALUES ('m2', 'c1', 'v2', '2')`)
+	e.write(`INSERT INTO versions (id, material_id, title, textbook, added_at) VALUES ('v2', 'm2', 'Nilsson', 1, '2')`)
+	e.write(`INSERT INTO materials (id, course_id, version_id, added_at) VALUES ('m3', 'c1', 'v3', '3')`)
+	e.write(`INSERT INTO versions (id, material_id, title, textbook, added_at) VALUES ('v3', 'm3', 'Notes', 0, '3')`)
+	_, qs := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2", "Find the voltage across the resistor R1")
+	for _, id := range qs {
+		e.settle(id)
+	}
+	q, err := e.svc.loadQuestion(bg, qs[1])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := e.svc.textbooks(bg, q); err != nil || strings.Join(got, " ") != "v1 v2" {
+		t.Fatalf("with no finds elsewhere in the set: %v %v", got, err)
+	}
+	e.write(`UPDATE finds SET version_id = 'v2' WHERE question_id = ?`, qs[0])
+	if got, err := e.svc.textbooks(bg, q); err != nil || strings.Join(got, " ") != "v2 v1" {
+		t.Fatalf("with the set's other problem found in Nilsson: %v %v", got, err)
+	}
+}
+
+// The ways a student names an earlier set's problem.
+func TestReferencesToAnEarlierSet(t *testing.T) {
+	for text, want := range map[string]string{
+		"Redo HW 1 #2 with R1 doubled": "1 2",
+		"hw3 #4":                       "3 4",
+		"Problem set 3, problem 4":     "3 4",
+		"problem 4 of homework 3":      "3 4",
+		"#4 from HW 3":                 "3 4",
+		"question 7 in assignment 2":   "2 7",
+		"Find the voltage across R2":   "",
+		"Section 3.4, problem 12":      "",
+	} {
+		got := ""
+		if m := setFirst.FindStringSubmatch(text); m != nil {
+			got = m[1] + " " + m[2]
+		} else if m := setLast.FindStringSubmatch(text); m != nil {
+			got = m[2] + " " + m[1]
+		}
+		if got != want {
+			t.Errorf("%q: %q, want %q", text, got, want)
+		}
+	}
+}

@@ -1,0 +1,416 @@
+package work
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"regexp"
+	"strconv"
+	"strings"
+
+	"github.com/google/uuid"
+
+	"github.com/jackt/pset/internal/cleanup"
+	"github.com/jackt/pset/internal/errs"
+	"github.com/jackt/pset/internal/homework"
+	"github.com/jackt/pset/internal/runner"
+	"github.com/jackt/pset/internal/store"
+)
+
+// A looked-up problem is found by its question's find step (track 5b of
+// ideas/backend-courses.md; dependencies-grill D10, D11). In order:
+//
+//  1. Text naming an earlier set ("HW 3 #4") is that set's problem, by rule.
+//  2. The course's textbooks: the one this set's other problems were found
+//     in first, then the others, oldest first. A reference is looked for
+//     only in a textbook whose numbering places it, where it must be; text
+//     is searched for. The old finder's ladder does the looking.
+//  3. A label no textbook had ("3.12" from last week) is an earlier set's
+//     problem with that label, newest set first.
+//  4. The earlier sets' sheets, searched by the problem's words.
+//
+// Rules 1 and 3 cost no model call. The first that finds it wins; nothing
+// found fails the step as something PSet can't do, saying how to point it
+// out.
+
+// question is a question as its find reads it.
+type question struct {
+	id, setID, courseID, text, label string
+	pin                              int
+	find                             bool
+}
+
+func (s *Service) loadQuestion(ctx context.Context, id string) (question, error) {
+	var q question
+	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT q.id, q.set_id, t.course_id, q.text, q.label, q.pin_page, q.find
+		FROM questions q JOIN sets t ON t.id = q.set_id WHERE q.id = ?`, id).
+		Scan(&q.id, &q.setID, &q.courseID, &q.text, &q.label, &q.pin, &q.find)
+	if errors.Is(err, sql.ErrNoRows) {
+		return q, errs.Gone.New("thing", "problem")
+	}
+	return q, errs.Database.Of(err)
+}
+
+// found is a find as it is written.
+type found struct {
+	versionID, earlierID, label string
+	page                        int
+	boxes                       []Box
+	figures                     []homework.FoundFigure
+	statement                   string
+	// runs is the statement as runs already, an earlier find's, kept as it
+	// is (its math marked up) in place of statement.
+	runs json.RawMessage
+}
+
+// findInput is what a find reads from the question: a change to it finds the
+// problem again.
+func findInput(ctx context.Context, d *sql.DB, id string) (string, error) {
+	var text, label string
+	var pin int
+	var find bool
+	err := d.QueryRowContext(ctx, `SELECT text, label, pin_page, find FROM questions WHERE id = ?`, id).Scan(&text, &label, &pin, &find)
+	if err != nil {
+		return "", errs.Database.Wrap(err)
+	}
+	raw, err := json.Marshal([]any{text, label, pin, find})
+	return string(raw), errs.Data.Of(err)
+}
+
+func (s *Service) findStep(ctx context.Context, run *runner.Run) error {
+	q, err := s.loadQuestion(ctx, run.SubjectID)
+	if err != nil {
+		return err
+	}
+	if !q.find {
+		// Written out by the student: its text is its statement.
+		return nil
+	}
+	f, ok, err := s.earlierBySet(ctx, q)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		f, ok, err = s.inTextbooks(ctx, run, q)
+		if err != nil && !homework.NotFound(err) {
+			return err
+		}
+	}
+	missed := err
+	if !ok {
+		f, ok, err = s.earlierByLabel(ctx, q)
+		if err != nil {
+			return err
+		}
+	}
+	if !ok {
+		f, ok, err = s.inSheets(ctx, run, q)
+		if err != nil && !homework.NotFound(err) {
+			return err
+		}
+	}
+	if !ok {
+		// The last book's "not found" names only that book: the student is
+		// told where all PSet looked.
+		if missed != nil {
+			slog.Info("find: not found", "question", q.id, "last", missed)
+		}
+		return notFound.New("name", problemName(q))
+	}
+	return run.Write(ctx, func(tx *sql.Tx) error { return writeFind(ctx, tx, q.id, f) })
+}
+
+// problemName is how an error names the problem: by its number when its
+// label is one ("problem 2.14"), else by its first words.
+var numbered = regexp.MustCompile(`^[A-Za-z]?\d+([.\-]\d+)*[a-z]?$`)
+
+func problemName(q question) string {
+	if numbered.MatchString(q.label) {
+		return "problem " + q.label
+	}
+	if len([]rune(q.text)) > 40 {
+		return "“" + string([]rune(q.text)[:39]) + "…”"
+	}
+	return "“" + q.text + "”"
+}
+
+// writeFind keeps a question's find, replacing what an earlier find made:
+// a question has one.
+func writeFind(ctx context.Context, tx *sql.Tx, questionID string, f found) error {
+	boxes, err := json.Marshal(orNone(f.boxes))
+	if err != nil {
+		return errs.Data.Wrap(err)
+	}
+	figures, err := json.Marshal(orNone(f.figures))
+	if err != nil {
+		return errs.Data.Wrap(err)
+	}
+	statement := []byte(f.runs)
+	if f.runs == nil {
+		if statement, err = json.Marshal(runsOf(f.statement)); err != nil {
+			return errs.Data.Wrap(err)
+		}
+	}
+	_, err = tx.ExecContext(ctx, `INSERT INTO finds (id, question_id, version_id, page, earlier_id, label, boxes, figures, statement)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (question_id) DO UPDATE SET version_id = excluded.version_id, page = excluded.page,
+			earlier_id = excluded.earlier_id, label = excluded.label, boxes = excluded.boxes,
+			figures = excluded.figures, statement = excluded.statement, removed_at = ''`,
+		uuid.NewString(), questionID, f.versionID, f.page, f.earlierID, f.label, string(boxes), string(figures), string(statement))
+	return errs.Database.Of(err)
+}
+
+func orNone[T any](s []T) []T {
+	if s == nil {
+		return []T{}
+	}
+	return s
+}
+
+// textbooks are the course's textbooks' current versions, in the order a
+// find tries them: the one this set's other problems were found in most
+// first, then the others, oldest first. Sheets never count.
+func (s *Service) textbooks(ctx context.Context, q question) ([]string, error) {
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT v.id FROM materials m JOIN versions v ON v.id = m.version_id
+		WHERE m.course_id = ?1 AND m.removed_at = '' AND `+store.MaterialTextbook+` = 1
+		AND NOT EXISTS (SELECT 1 FROM sets t WHERE t.sheet_id = m.id)
+		ORDER BY (SELECT count(*) FROM finds f JOIN versions fv ON fv.id = f.version_id JOIN questions o ON o.id = f.question_id
+			WHERE fv.material_id = m.id AND o.set_id = ?2 AND o.id != ?3 AND o.removed_at = '' AND f.removed_at = '') DESC,
+			m.added_at, m.id`, q.courseID, q.setID, q.id)
+	if err != nil {
+		return nil, errs.Database.Wrap(err)
+	}
+	return scanIDs(rows)
+}
+
+func scanIDs(rows *sql.Rows) ([]string, error) {
+	defer cleanup.Close(rows)
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, errs.Database.Wrap(err)
+		}
+		out = append(out, id)
+	}
+	return out, errs.Database.Of(rows.Err())
+}
+
+// inTextbooks looks for the problem in the course's textbooks, in their
+// order. A reference is looked for only in a textbook whose numbering
+// places it; when none does, the reference is rewritten by the model in the
+// first textbook's form, if it can be. Text that isn't a reference is
+// searched for in each. The page the student pointed to is in the first.
+func (s *Service) inTextbooks(ctx context.Context, run *runner.Run, q question) (found, bool, error) {
+	ids, err := s.textbooks(ctx, q)
+	if err != nil || len(ids) == 0 {
+		return found{}, false, err
+	}
+	m, err := s.findModel(ctx, run)
+	if err != nil {
+		return found{}, false, err
+	}
+	lib := s.c.Materials.Books()
+	books := make([]homework.Book, 0, len(ids))
+	for _, id := range ids {
+		b, err := lib.Book(ctx, id)
+		if err != nil {
+			return found{}, false, err
+		}
+		books = append(books, b)
+	}
+	p := homework.Problem{ID: q.id, Text: q.text, Label: q.label}
+	if q.pin > 0 {
+		pin := q.pin
+		p.Pinned = &pin
+		return s.findIn(ctx, run, m, lib, books[0], p)
+	}
+	placed := false
+	for _, b := range books {
+		placed = placed || homework.Placeable(b, p.Text)
+	}
+	if !placed {
+		run.Activity("Reading the reference")
+		rewrite, err := homework.RewriteReference(ctx, m, books[0], p)
+		if err != nil {
+			return found{}, false, err
+		}
+		if rewrite != "" {
+			p.Text = rewrite
+			placed = true
+		}
+	}
+	var last error
+	for _, b := range books {
+		if placed && !homework.Placeable(b, p.Text) {
+			continue
+		}
+		f, ok, err := s.findIn(ctx, run, m, lib, b, p)
+		switch {
+		case ok:
+			return f, true, nil
+		case err != nil && !homework.NotFound(err):
+			return found{}, false, err
+		case err != nil:
+			last = err
+		}
+	}
+	return found{}, false, last
+}
+
+// findIn runs the old finder in one book.
+func (s *Service) findIn(ctx context.Context, run *runner.Run, m homework.FindModel, lib homework.Library, b homework.Book, p homework.Problem) (found, bool, error) {
+	loc, err := homework.Find(ctx, m, lib, b, p, run.Activity)
+	if err != nil {
+		return found{}, false, err
+	}
+	f := found{versionID: b.ID, page: loc.Page, label: loc.Label, statement: loc.Statement, figures: loc.Figures}
+	if loc.Rect != nil {
+		r := *loc.Rect
+		f.boxes = []Box{{Page: loc.Page, X: r.X, Y: r.Y, W: r.W, H: r.H, Kind: BoxKindText}}
+	}
+	return f, true, nil
+}
+
+func (s *Service) findModel(ctx context.Context, run *runner.Run) (homework.FindModel, error) {
+	client, err := run.Client(ctx)
+	if err != nil {
+		return homework.FindModel{}, err
+	}
+	return homework.NewFindModel(client, s.c.ChatModel, run.Request), nil
+}
+
+// setNamed reads a reference to an earlier set's problem: "HW 3 #4",
+// "problem 4 of problem set 3", "#4 from homework 3".
+var (
+	setFirst = regexp.MustCompile(`(?i)\b(?:hw|homework|ps|problem set|set|assignment)\s*#?\s*(\d+)\D{0,12}?(?:#|no\.?|problem|q|question)\s*(\d+)\b`)
+	setLast  = regexp.MustCompile(`(?i)(?:#|no\.?|problem|q|question)\s*(\d+)\s*(?:of|from|in)\s*(?:the\s*)?(?:hw|homework|ps|problem set|set|assignment)\s*#?\s*(\d+)\b`)
+)
+
+// earlierBySet is the earlier set's problem the text names, by its set's
+// number and its own: the set whose title carries that number (newest first)
+// and, in it, the problem labelled so, else the one at that place.
+func (s *Service) earlierBySet(ctx context.Context, q question) (found, bool, error) {
+	set, n := "", ""
+	if m := setFirst.FindStringSubmatch(q.text); m != nil {
+		set, n = m[1], m[2]
+	} else if m := setLast.FindStringSubmatch(q.text); m != nil {
+		n, set = m[1], m[2]
+	} else {
+		return found{}, false, nil
+	}
+	pos, err := strconv.Atoi(n)
+	if err != nil || pos < 1 {
+		return found{}, false, nil
+	}
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT id, title FROM sets
+		WHERE course_id = ? AND id != ? AND removed_at = '' ORDER BY created_at DESC, id`, q.courseID, q.setID)
+	if err != nil {
+		return found{}, false, errs.Database.Wrap(err)
+	}
+	var setID string
+	numbered := regexp.MustCompile(`(^|\D)` + regexp.QuoteMeta(strings.TrimLeft(set, "0")) + `(\D|$)`)
+	func() {
+		defer cleanup.Close(rows)
+		for rows.Next() {
+			var id, title string
+			if rows.Scan(&id, &title) == nil && setID == "" && numbered.MatchString(title) {
+				setID = id
+			}
+		}
+	}()
+	if setID == "" {
+		return found{}, false, nil
+	}
+	var id string
+	err = s.c.Store.DB.QueryRowContext(ctx, `SELECT id FROM questions WHERE set_id = ?1 AND removed_at = ''
+		ORDER BY label = ?2 DESC, position LIMIT 1 OFFSET (CASE WHEN EXISTS
+			(SELECT 1 FROM questions WHERE set_id = ?1 AND removed_at = '' AND label = ?2) THEN 0 ELSE ?3 END)`,
+		setID, n, pos-1).Scan(&id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return found{}, false, nil
+	case err != nil:
+		return found{}, false, errs.Database.Wrap(err)
+	}
+	return s.earlier(ctx, id)
+}
+
+// earlierByLabel is an earlier set's problem with the question's label,
+// newest set first: "3.12" that no textbook had is last week's 3.12.
+func (s *Service) earlierByLabel(ctx context.Context, q question) (found, bool, error) {
+	if q.label == "" {
+		return found{}, false, nil
+	}
+	var id string
+	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT o.id FROM questions o JOIN sets t ON t.id = o.set_id
+		WHERE t.course_id = ? AND o.set_id != ? AND o.label = ? AND o.removed_at = '' AND t.removed_at = ''
+		ORDER BY t.created_at DESC, o.position LIMIT 1`, q.courseID, q.setID, q.label).Scan(&id)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return found{}, false, nil
+	case err != nil:
+		return found{}, false, errs.Database.Wrap(err)
+	}
+	return s.earlier(ctx, id)
+}
+
+// earlier is a find on an earlier question: its statement and figures as
+// that question's find has them, or its own text when it was written out.
+func (s *Service) earlier(ctx context.Context, id string) (found, bool, error) {
+	f := found{earlierID: id}
+	var text, statement, figures string
+	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT q.text, coalesce(f.statement, ''), coalesce(f.figures, '[]'), coalesce(f.label, q.label)
+		FROM questions q LEFT JOIN finds f ON f.question_id = q.id AND f.removed_at = '' WHERE q.id = ?`, id).
+		Scan(&text, &statement, &figures, &f.label)
+	if err != nil {
+		return found{}, false, errs.Database.Wrap(err)
+	}
+	f.statement = text
+	if statement != "" {
+		f.runs = json.RawMessage(statement)
+	}
+	if err := json.Unmarshal([]byte(figures), &f.figures); err != nil {
+		return found{}, false, errs.Data.Wrap(err)
+	}
+	return f, true, nil
+}
+
+// inSheets searches the earlier sets' sheets for the problem's words,
+// newest set first.
+func (s *Service) inSheets(ctx context.Context, run *runner.Run, q question) (found, bool, error) {
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT m.version_id FROM sets t JOIN materials m ON m.id = t.sheet_id
+		WHERE t.course_id = ? AND t.id != ? AND t.removed_at = '' AND m.version_id != ''
+		ORDER BY t.created_at DESC, t.id`, q.courseID, q.setID)
+	if err != nil {
+		return found{}, false, errs.Database.Wrap(err)
+	}
+	ids, err := scanIDs(rows)
+	if err != nil || len(ids) == 0 {
+		return found{}, false, err
+	}
+	m, err := s.findModel(ctx, run)
+	if err != nil {
+		return found{}, false, err
+	}
+	lib := s.c.Materials.Books()
+	var last error
+	for _, id := range ids {
+		b, err := lib.Book(ctx, id)
+		if err != nil {
+			return found{}, false, err
+		}
+		f, ok, err := s.findIn(ctx, run, m, lib, b, homework.Problem{ID: q.id, Text: q.text, Label: q.label})
+		switch {
+		case ok:
+			return f, true, nil
+		case err != nil && !homework.NotFound(err):
+			return found{}, false, err
+		case err != nil:
+			last = err
+		}
+	}
+	return found{}, false, last
+}

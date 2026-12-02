@@ -31,6 +31,9 @@ type Config struct {
 	// Materials keeps a read's sheet; nil when no read is started (a test,
 	// the catalog generator).
 	Materials Materials
+	// ChatModel is the model a find's reference rewrite asks; the finder's
+	// other calls name their role's model.
+	ChatModel string
 	// Seconds is the time spent on each question (internal/study); nil
 	// leaves Seconds out.
 	Seconds func(ctx context.Context, ids []string) (map[string]int, error)
@@ -339,7 +342,7 @@ func (s *Service) addQuestions(ctx context.Context, do *action.Do, in AddQuestio
 		if err := visible(ctx, tx, change.ResourceSet, in.SetID, "assignment"); err != nil {
 			return err
 		}
-		return insertQuestions(ctx, tx, in.SetID, drafts)
+		return s.insertQuestions(ctx, tx, in.SetID, drafts)
 	})
 }
 
@@ -363,8 +366,9 @@ func cleanDrafts(in []Draft) ([]Draft, error) {
 
 // insertQuestions adds drafts at the end of a set, inside a write: a
 // reference listing several problems one question each, in the textbook's
-// numbering, with the professor's notes it carries.
-func insertQuestions(ctx context.Context, tx *sql.Tx, setID string, drafts []Draft) error {
+// numbering, with the professor's notes it carries. A looked-up problem's
+// find starts in the same write.
+func (s *Service) insertQuestions(ctx context.Context, tx *sql.Tx, setID string, drafts []Draft) error {
 	st, err := style(ctx, tx, setID)
 	if err != nil {
 		return err
@@ -390,9 +394,15 @@ func insertQuestions(ctx context.Context, tx *sql.Tx, setID string, drafts []Dra
 		if err != nil {
 			return errs.Data.Wrap(err)
 		}
+		id := uuid.NewString()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO questions (id, set_id, position, text, label, notes, find, created_at)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, uuid.NewString(), setID, next, q.text, q.label, string(notes), q.find, now); err != nil {
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, setID, next, q.text, q.label, string(notes), q.find, now); err != nil {
 			return errs.Database.Wrap(err)
+		}
+		if q.find && s.c.Runner != nil {
+			if err := s.c.Runner.Start(ctx, tx, change.ResourceQuestion, id); err != nil {
+				return err
+			}
 		}
 		next++
 	}
