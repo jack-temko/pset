@@ -415,7 +415,7 @@ function Groups({
             asideWidth={320}
           />
         ))}
-        <Row name="All time" hint="Everything PSet has spent for you.">
+        <Row name="All time" hint="As far back as PSet keeps its calls.">
           <span className="ds-body ds-tabular text-(--ds-fg)">
             {money(settings.usage.allTime)}
           </span>

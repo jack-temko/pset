@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useMemo } from 'react';
 
 import { useLiveData } from '@/data/live';
 import { useRead } from '@/data/read';
@@ -34,19 +34,8 @@ function SettingsPage() {
   const courses = useList(coursesList);
   const incidents = useList(incidentsList);
   const courseItems = courses.state === 'ready' ? courses.items : undefined;
-  const [reads, rereadSettings] = useRead(() =>
-    // Spend is read per course, so the rest waits for the course list.
-    courseItems === undefined
-      ? new Promise<never>(() => undefined)
-      : readSettings(courseItems),
-  );
+  const [reads, rereadSettings] = useRead(readSettings);
   const [checks, recheck] = useRead(readChecks);
-
-  // The course list arrives after the first read set off: read again once.
-  const courseKey = courseItems?.map((c) => c.id).join(',');
-  useEffect(() => {
-    if (courseKey !== undefined) rereadSettings();
-  }, [courseKey, rereadSettings]);
 
   const actions = useMemo(
     () => serverActions({ settings: rereadSettings, checks: recheck }),

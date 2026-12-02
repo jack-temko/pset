@@ -23,6 +23,9 @@ export type ActionId =
   | "question.notes"
   | "question.remove"
   | "question.reveal"
+  | "read.dismiss"
+  | "read.import"
+  | "read.start"
   | "set.add"
   | "set.due"
   | "set.remove"
@@ -111,7 +114,7 @@ export const ACTIONS: Record<ActionId, Entry> = {
   },
   "question.add": {
     id: "question.add",
-    name: "Add questions",
+    name: "Add problems",
     needs: [],
     undoable: true,
     costs: false,
@@ -125,7 +128,7 @@ export const ACTIONS: Record<ActionId, Entry> = {
   },
   "question.move": {
     id: "question.move",
-    name: "Move question",
+    name: "Move problem",
     needs: [],
     undoable: true,
     costs: false,
@@ -139,7 +142,7 @@ export const ACTIONS: Record<ActionId, Entry> = {
   },
   "question.remove": {
     id: "question.remove",
-    name: "Remove question",
+    name: "Remove problem",
     needs: [],
     undoable: true,
     costs: false,
@@ -151,9 +154,30 @@ export const ACTIONS: Record<ActionId, Entry> = {
     undoable: true,
     costs: false,
   },
+  "read.dismiss": {
+    id: "read.dismiss",
+    name: "Dismiss",
+    needs: [],
+    undoable: true,
+    costs: false,
+  },
+  "read.import": {
+    id: "read.import",
+    name: "Add the homework",
+    needs: [],
+    undoable: true,
+    costs: false,
+  },
+  "read.start": {
+    id: "read.start",
+    name: "Read an assignment",
+    needs: [],
+    undoable: false,
+    costs: false,
+  },
   "set.add": {
     id: "set.add",
-    name: "Add set",
+    name: "Add assignment",
     needs: [],
     undoable: true,
     costs: false,
@@ -167,14 +191,14 @@ export const ACTIONS: Record<ActionId, Entry> = {
   },
   "set.remove": {
     id: "set.remove",
-    name: "Remove set",
+    name: "Remove assignment",
     needs: [],
     undoable: true,
     costs: false,
   },
   "set.rename": {
     id: "set.rename",
-    name: "Rename set",
+    name: "Rename assignment",
     needs: [],
     undoable: true,
     costs: false,
@@ -214,6 +238,9 @@ export interface ActionInputs {
   "question.notes": work.QuestionNotes;
   "question.remove": work.RemoveQuestion;
   "question.reveal": work.QuestionReveal;
+  "read.dismiss": work.DismissRead;
+  "read.import": work.ImportRead;
+  "read.start": work.StartRead;
   "set.add": work.AddSet;
   "set.due": work.SetDue;
   "set.remove": work.RemoveSet;

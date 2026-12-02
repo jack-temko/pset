@@ -217,6 +217,28 @@ catalog):
    sheet's material import run as its own steps.
 4. Reads and routes for the page: a course's sets, a set's detail, a read's review.
 
+5a lands in three pull requests: sets and questions (#117); then reads of uploaded
+sheets; then web pages as text materials.
+
+- **Reads of uploads.** A `reads` table (logged, owned by its course; refers to its
+  sheet and the set it updates). `read.start {courseId, uploadId, setId?}` adds the
+  upload as a material (the material import, unchanged) and the read in one write,
+  and starts the read's one step. The step reads the file itself, as the old one
+  did (a PDF's text, or a scan's first four pages as images at 150 dpi), and makes
+  one Reader call with the old assignment prompt, rows `book` renamed `textbook` in
+  the prompt and the parser together; its result is kept on the read. A material a
+  set or read still there names as its sheet is listed with that set, not under
+  Textbooks or Materials; it is listed again once nothing names it, and a textbook
+  named as a sheet stays under Textbooks. A new sheet is pinned under Materials, so
+  detection never makes it the course's textbook. `GET /api/courses/{id}/reads` marks each group against the sets
+  (present, added, changed, gone), as the old review did. `read.import` makes or
+  updates the sets in one write (a new set points at the sheet), and dismisses the
+  read; `read.dismiss` drops it.
+- **Web pages.** A material kind with no PDF: its text kept as pages, its URL on
+  it; the material import skips what needs a file. `read.start {courseId, url}`
+  fetches the page (the old fetch, 20 s, tables kept on a line) and keeps it as a
+  web material; checking again replaces its text, and the read compares as above.
+
 **6. Ask.** Turns per course on the same documents and stream; memory.
 
 **7. Undo, and the rest.** Built ahead of 4 to 6, in four pull requests: 7a the
@@ -331,16 +353,17 @@ offers Undo only when the action's reply carries an `action`.
    course's, and all time; `GET /api/{courses,materials,sets}/{id}/spend` answers one
    thing, all time, by model. Needed: `GET /api/spend?since=` with a total and a total
    per course. Until then Settings sums each course's all-time spend, one call each.
-   In review on `settings-gaps` into `backend` (2026-11-18): `GET /api/spend?since=`
-   answers `{total, byCourse:[{courseId, total}]}`, all time with no `since`.
-   Settings moves onto it once it is in `design`. From review (#121): each
+   **Done** (#121, in `design` by #124): `GET /api/spend?since=` answers
+   `{total, byCourse:[{courseId, removed, total}]}`, all time with no `since`; Settings
+   reads the month and all time from it, two calls. From review: each
    `CourseSpend` has `removed: boolean`, so a removed course's calls still count
    under its id and are named without the live list; `courseId: ""` is calls whose
    subject is gone. "All time" is the calls kept, never labelled lifetime.
 8. **No all-time study total.** Clear study history says how many hours go;
    `GET /api/time?since=` sums a week. Needed: the all-time minutes (no `since`), and
-   with track 5 the answers that go with them. In review on `settings-gaps`: no
-   `since` covers all time.
+   with track 5 the answers that go with them. **Done** for the minutes (#121): no
+   `since` covers all time. The confirms still name no numbers until the answers
+   (track 5) and Reset's counts (gap 9) can be given too.
 9. **Reset counts the old library.** `GET /api/reset` answers `{books, pages}` from
    `pset.db`; the dialog counts courses, sets, materials and memories. Comes with
    Reset's move to the store (track 9): the counts from the dependency map, as a
@@ -348,7 +371,7 @@ offers Undo only when the action's reply carries an `action`.
 10. **The catalog sends students to a Settings section that isn't there.** `key.missing`
     (and the other key entries) say "Add your key in Settings, under Connections";
     the key is under **Model**, as "OpenRouter key". Needed: the catalog's words, no
-    route. In #121: "Add your OpenRouter key in Settings, under Model."
+    route. **Done** (#121): "Add your OpenRouter key in Settings, under Model."
 11. **A step's incident can lose its step.** The `key.missing` incident from a
     material's naming came back `born: "step"` with no `stepId`, `subjectKind` or
     `subjectId`, so its trace has no step or calls and it isn't placed on its
