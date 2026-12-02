@@ -148,7 +148,9 @@ func (e *findEnv) set(title, created string, texts ...string) (string, []string)
 	for _, t := range texts {
 		drafts = append(drafts, Draft{Text: t, Find: true})
 	}
-	e.must("question.add", AddQuestions{SetID: done.ID, Drafts: drafts})
+	if len(drafts) > 0 {
+		e.must("question.add", AddQuestions{SetID: done.ID, Drafts: drafts})
+	}
 	var ids []string
 	rows, err := e.s.DB.Query(`SELECT id FROM questions WHERE set_id = ? ORDER BY position`, done.ID)
 	if err != nil {
@@ -258,9 +260,12 @@ func TestAProblemNamingAnEarlierSetIsThatSetsProblem(t *testing.T) {
 // A label no textbook has is the newest earlier set's problem with it.
 func TestALabelNoTextbookHasIsAnEarlierProblem(t *testing.T) {
 	e := newFindEnv(t)
-	_, older := e.set("Problem set 1", "2026-11-01", "Prove the triangle inequality.")
-	_, newer := e.set("Problem set 2", "2026-11-08", "Prove it for three vectors.")
-	set, qs := e.set("Problem set 3", "2026-11-15", "Prove it for n vectors.")
+	_, older := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2")
+	_, newer := e.set("Problem set 2", "2026-11-08", "Find the voltage across the resistor R1")
+	set, qs := e.set("Problem set 3", "2026-11-15", "Find the voltage across the resistor R3")
+	for _, id := range []string{older[0], newer[0], qs[0]} {
+		e.settle(id)
+	}
 	e.write(`UPDATE questions SET label = '3.12' WHERE id IN (?, ?)`, older[0], newer[0])
 	q, err := e.svc.loadQuestion(bg, qs[0])
 	if err != nil {
@@ -344,5 +349,96 @@ func TestReferencesToAnEarlierSet(t *testing.T) {
 		if got != want {
 			t.Errorf("%q: %q, want %q", text, got, want)
 		}
+	}
+}
+
+// An earlier problem is built on only once it is found: one still being
+// found is waited for, one not found is no find to build on.
+func TestAnEarlierProblemMustBeFound(t *testing.T) {
+	e := newFindEnv(t)
+	_, old := e.set("Homework 1", "2026-11-01", "Boil the kettle problem")
+	if e.settle(old[0]) != "failed" {
+		t.Fatal("the kettle was found")
+	}
+	if _, ok, err := e.svc.earlier(bg, old[0]); ok || err != nil {
+		t.Fatalf("a problem not found was built on: %v %v", ok, err)
+	}
+	e.write(`UPDATE steps SET state = 'retrying', retry_at = '9999' WHERE subject_id = ?`, old[0])
+	if _, ok, err := e.svc.earlier(bg, old[0]); ok || err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("a problem still being found: %v %v, want to wait", ok, err)
+	}
+}
+
+// Only an earlier set's problem is built on, so two sets never point at
+// each other.
+func TestALaterSetIsNeverEarlier(t *testing.T) {
+	e := newFindEnv(t)
+	_, older := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2")
+	_, newer := e.set("Problem set 2", "2026-11-08", "Find the voltage across the resistor R1")
+	e.settle(older[0])
+	e.settle(newer[0])
+	e.write(`UPDATE questions SET label = '3.12' WHERE id IN (?, ?)`, older[0], newer[0])
+	q, err := e.svc.loadQuestion(bg, older[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if f, ok, err := e.svc.earlierByLabel(bg, q); ok || err != nil {
+		t.Fatalf("the older set built on the newer: %+v %v %v", f, ok, err)
+	}
+	q.text = "HW 2 #1"
+	if f, ok, err := e.svc.earlierBySet(bg, q); ok || err != nil {
+		t.Fatalf("the older set named the newer: %+v %v %v", f, ok, err)
+	}
+}
+
+// "HW 3 #1" is the set titled as HW 3, not a newer one where 3 is just a
+// number; set 0 is no set.
+func TestTheSetNamedIsTheOneTitledSo(t *testing.T) {
+	e := newFindEnv(t)
+	_, hw3 := e.set("HW 3", "2026-11-01", "Find the voltage across the resistor R2")
+	_, _ = e.set("Set 5 (covers Ch. 3)", "2026-11-08", "Find the voltage across the resistor R1")
+	_, qs := e.set("HW 6", "2026-11-15", "Find the voltage across the resistor R3")
+	for _, id := range []string{hw3[0], qs[0]} {
+		e.settle(id)
+	}
+	q, err := e.svc.loadQuestion(bg, qs[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.text = "Redo HW 3 #1"
+	if f, ok, err := e.svc.earlierBySet(bg, q); !ok || err != nil || f.earlierID != hw3[0] {
+		t.Fatalf("HW 3 #1: %+v %v %v, want %s", f, ok, err, hw3[0])
+	}
+	q.text = "HW 0 #1"
+	if _, ok, err := e.svc.earlierBySet(bg, q); ok || err != nil {
+		t.Fatalf("set 0: %v %v", ok, err)
+	}
+}
+
+// A set's own sheet, shared with the sets read from it, is never an
+// earlier sheet; nor is a removed one.
+func TestASetsOwnSheetIsNotSearched(t *testing.T) {
+	e := newFindEnv(t)
+	e.write(`INSERT INTO materials (id, course_id, version_id, textbook_set, added_at) VALUES ('m9', 'c1', 'v9', 1, '4')`)
+	e.write(`INSERT INTO versions (id, material_id, added_at) VALUES ('v9', 'm9', '4')`)
+	a, _ := e.set("Problem set 1", "2026-11-01")
+	b, _ := e.set("Problem set 2", "2026-11-01")
+	e.write(`UPDATE sets SET sheet_id = 'm9' WHERE id IN (?, ?)`, a, b)
+	q := question{id: "q", setID: b, courseID: "c1", text: "Find the voltage"}
+	if f, ok, err := e.svc.inSheets(bg, nil, q); ok || err != nil {
+		t.Fatalf("its own sheet was searched: %+v %v %v", f, ok, err)
+	}
+}
+
+// A find waits while a textbook is still being read in, rather than call
+// the problem not there.
+func TestAFindWaitsForATextbookBeingRead(t *testing.T) {
+	e := newFindEnv(t)
+	e.write(`INSERT INTO steps (id, subject_kind, subject_id, name, position, state, retry_at, created_at)
+		VALUES ('sv1', 'version', 'v1', 'search', 4, 'retrying', '9999', 'now')`)
+	set, _ := e.set("Problem set 1", "2026-11-01")
+	q := question{id: "q", setID: set, courseID: "c1", text: "Find the voltage across the resistor R2", find: true}
+	if _, ok, err := e.svc.inTextbooks(bg, nil, q); ok || err == nil || !strings.Contains(err.Error(), "not ready") {
+		t.Fatalf("with its textbook being read: %v %v, want to wait", ok, err)
 	}
 }

@@ -608,6 +608,32 @@ func (r *Runner) pauseHidden(ctx context.Context) error {
 	return errs.Database.Of(rows.Err())
 }
 
+// later is a step's "not ready yet" (Later).
+type later struct {
+	wait   time.Duration
+	reason string
+}
+
+func (l later) Error() string { return "not ready: " + l.reason }
+
+// Later is a step's answer when what it needs is still being made by
+// another step (a textbook still being read in, an earlier problem still
+// being found): the runner runs it again after wait, without counting a
+// try or saying a failure. A step that is never ready waits for good, so
+// use it only for work that is under way.
+func Later(wait time.Duration, reason string) error { return later{wait: wait, reason: reason} }
+
+func isLater(err error) bool {
+	var l later
+	return errors.As(err, &l)
+}
+
+func laterOf(err error) time.Duration {
+	var l later
+	errors.As(err, &l)
+	return l.wait
+}
+
 // safely runs a handler, a panic being a failure rather than a dead server.
 func safely(ctx context.Context, h *Handler, run *Run) (err error) {
 	defer func() {
@@ -643,6 +669,14 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 				slog.Warn("runner: check what read a finished step", "step", run.StepID, "err", err)
 			}
 		}
+	case isLater(err):
+		// Not ready: run again after the wait, a try not counted, and no
+		// failure said (Later).
+		werr = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'retrying', ended_at = ?, retry_at = ?, attempts = max(attempts - 1, 0) WHERE id = ?`,
+				now, db.At(r.Now().Add(laterOf(err))), run.StepID)
+			return errs.Database.Of(err)
+		})
 	case cause == errShutdown || cause == errPaused: //nolint:errorlint // the runner's own sentinels, never wrapped
 		werr = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', ended_at = ?, attempts = max(attempts - 1, 0) WHERE id = ?`,

@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -87,6 +88,18 @@ func (s *Service) findStep(ctx context.Context, run *runner.Run) error {
 	if !q.find {
 		// Written out by the student: its text is its statement.
 		return nil
+	}
+	if q.pin > 0 {
+		// The student said where it is: there, in the first textbook, or
+		// nowhere.
+		f, ok, err := s.inTextbooks(ctx, run, q)
+		switch {
+		case ok:
+			return run.Write(ctx, func(tx *sql.Tx) error { return writeFind(ctx, tx, q.id, f) })
+		case err != nil && !homework.NotFound(err):
+			return err
+		}
+		return notFound.New("name", problemName(q))
 	}
 	f, ok, err := s.earlierBySet(ctx, q)
 	if err != nil {
@@ -208,6 +221,15 @@ func (s *Service) inTextbooks(ctx context.Context, run *runner.Run, q question) 
 	if err != nil || len(ids) == 0 {
 		return found{}, false, err
 	}
+	// A textbook still being read in has pages and search on the way: look
+	// once it is read, rather than call it not there. One whose import
+	// failed is looked in as it is.
+	if busy, err := s.reading(ctx, ids); err != nil || busy {
+		if err == nil {
+			err = runner.Later(readingWait, "a textbook is being read in")
+		}
+		return found{}, false, err
+	}
 	m, err := s.findModel(ctx, run)
 	if err != nil {
 		return found{}, false, err
@@ -260,6 +282,29 @@ func (s *Service) inTextbooks(ctx context.Context, run *runner.Run, q question) 
 	return found{}, false, last
 }
 
+// readingWait and findingWait are how long a find waits before looking
+// again while a textbook is read in, or an earlier problem it names is
+// found.
+const (
+	readingWait = 20 * time.Second
+	findingWait = 5 * time.Second
+)
+
+// stepsUnder is SQL for the steps of a subject still to end.
+const stepsUnder = `state IN ('waiting', 'running', 'retrying')`
+
+// reading says whether any of these versions is still being read in.
+func (s *Service) reading(ctx context.Context, versionIDs []string) (bool, error) {
+	ids, err := json.Marshal(versionIDs)
+	if err != nil {
+		return false, errs.Data.Wrap(err)
+	}
+	var n int
+	err = s.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM steps WHERE subject_kind = 'version'
+		AND subject_id IN (SELECT value FROM json_each(?)) AND `+stepsUnder, string(ids)).Scan(&n)
+	return n > 0, errs.Database.Of(err)
+}
+
 // findIn runs the old finder in one book.
 func (s *Service) findIn(ctx context.Context, run *runner.Run, m homework.FindModel, lib homework.Library, b homework.Book, p homework.Problem) (found, bool, error) {
 	loc, err := homework.Find(ctx, m, lib, b, p, run.Activity)
@@ -306,21 +351,38 @@ func (s *Service) earlierBySet(ctx context.Context, q question) (found, bool, er
 		return found{}, false, nil
 	}
 	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT id, title FROM sets
-		WHERE course_id = ? AND id != ? AND removed_at = '' ORDER BY created_at DESC, id`, q.courseID, q.setID)
+		WHERE course_id = ? AND removed_at = '' AND `+before+` ORDER BY created_at DESC, id DESC`, q.courseID, q.setID)
 	if err != nil {
 		return found{}, false, errs.Database.Wrap(err)
 	}
-	var setID string
-	numbered := regexp.MustCompile(`(^|\D)` + regexp.QuoteMeta(strings.TrimLeft(set, "0")) + `(\D|$)`)
+	n0 := strings.TrimLeft(set, "0")
+	if n0 == "" {
+		cleanup.Close(rows)
+		return found{}, false, nil
+	}
+	// A title naming the number as the set's ("HW 3", "Problem set 3") wins
+	// over one where it is just a number ("Set 5 (covers Ch. 3)").
+	named := regexp.MustCompile(`(?i)\b(?:hw|homework|ps|problem set|set|assignment)\s*#?\s*0*` + n0 + `\b`)
+	bare := regexp.MustCompile(`(^|\D)0*` + n0 + `(\D|$)`)
+	var setID, loose string
 	func() {
 		defer cleanup.Close(rows)
 		for rows.Next() {
 			var id, title string
-			if rows.Scan(&id, &title) == nil && setID == "" && numbered.MatchString(title) {
+			if rows.Scan(&id, &title) != nil {
+				continue
+			}
+			if setID == "" && named.MatchString(title) {
 				setID = id
+			}
+			if loose == "" && bare.MatchString(title) {
+				loose = id
 			}
 		}
 	}()
+	if setID == "" {
+		setID = loose
+	}
 	if setID == "" {
 		return found{}, false, nil
 	}
@@ -346,8 +408,8 @@ func (s *Service) earlierByLabel(ctx context.Context, q question) (found, bool, 
 	}
 	var id string
 	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT o.id FROM questions o JOIN sets t ON t.id = o.set_id
-		WHERE t.course_id = ? AND o.set_id != ? AND o.label = ? AND o.removed_at = '' AND t.removed_at = ''
-		ORDER BY t.created_at DESC, o.position LIMIT 1`, q.courseID, q.setID, q.label).Scan(&id)
+		WHERE t.course_id = ? AND o.label = ? AND o.removed_at = '' AND t.removed_at = '' AND `+setBefore("t")+`
+		ORDER BY t.created_at DESC, t.id DESC, o.position LIMIT 1`, q.courseID, q.label, q.setID).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return found{}, false, nil
@@ -357,16 +419,36 @@ func (s *Service) earlierByLabel(ctx context.Context, q question) (found, bool, 
 	return s.earlier(ctx, id)
 }
 
+// before is SQL for a set added before the set ?: only an earlier set's
+// problem is built on, so two sets never point at each other (a cycle the
+// purge would keep for good).
+var before = setBefore("sets")
+
+func setBefore(t string) string {
+	return `(` + t + `.created_at, ` + t + `.id) < (SELECT b.created_at, b.id FROM sets b WHERE b.id = ?)`
+}
+
 // earlier is a find on an earlier question: its statement and figures as
 // that question's find has them, or its own text when it was written out.
+// One still being found is waited for; one looked up and not found is no
+// find to build on.
 func (s *Service) earlier(ctx context.Context, id string) (found, bool, error) {
 	f := found{earlierID: id}
 	var text, statement, figures string
-	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT q.text, coalesce(f.statement, ''), coalesce(f.figures, '[]'), coalesce(f.label, q.label)
+	var lookedUp, have, finding bool
+	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT q.text, q.find, f.id IS NOT NULL, coalesce(f.statement, ''), coalesce(f.figures, '[]'),
+		coalesce(nullif(f.label, ''), q.label),
+		EXISTS (SELECT 1 FROM steps WHERE subject_kind = 'question' AND subject_id = q.id AND name = 'find' AND `+stepsUnder+`)
 		FROM questions q LEFT JOIN finds f ON f.question_id = q.id AND f.removed_at = '' WHERE q.id = ?`, id).
-		Scan(&text, &statement, &figures, &f.label)
+		Scan(&text, &lookedUp, &have, &statement, &figures, &f.label, &finding)
 	if err != nil {
 		return found{}, false, errs.Database.Wrap(err)
+	}
+	switch {
+	case lookedUp && !have && finding:
+		return found{}, false, runner.Later(findingWait, "an earlier problem is being found")
+	case lookedUp && !have:
+		return found{}, false, nil
 	}
 	f.statement = text
 	if statement != "" {
@@ -378,12 +460,18 @@ func (s *Service) earlier(ctx context.Context, id string) (found, bool, error) {
 	return f, true, nil
 }
 
-// inSheets searches the earlier sets' sheets for the problem's words,
-// newest set first.
+// maxSheets is how many earlier sheets a find looks through.
+const maxSheets = 3
+
+// inSheets searches the newest earlier sets' sheets for the problem's
+// words, newest set first.
 func (s *Service) inSheets(ctx context.Context, run *runner.Run, q question) (found, bool, error) {
-	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT m.version_id FROM sets t JOIN materials m ON m.id = t.sheet_id
-		WHERE t.course_id = ? AND t.id != ? AND t.removed_at = '' AND m.version_id != ''
-		ORDER BY t.created_at DESC, t.id`, q.courseID, q.setID)
+	// Earlier sets' sheets only, never this set's own (sets from one sheet
+	// share it), and the newest few: each is a ladder of model calls.
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT DISTINCT m.version_id FROM sets t JOIN materials m ON m.id = t.sheet_id
+		WHERE t.course_id = ?1 AND t.removed_at = '' AND m.removed_at = '' AND m.version_id != ''
+		AND m.id != (SELECT sheet_id FROM sets WHERE id = ?2) AND `+strings.ReplaceAll(setBefore("t"), "?", "?2")+`
+		ORDER BY t.created_at DESC, t.id DESC LIMIT ?3`, q.courseID, q.setID, maxSheets)
 	if err != nil {
 		return found{}, false, errs.Database.Wrap(err)
 	}
