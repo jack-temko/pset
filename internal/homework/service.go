@@ -107,6 +107,9 @@ type Config struct {
 	Memory agent.Memory
 	// Time is the time spent on each question; nil says none was.
 	Time Time
+	// Activity, when set, is told what a find is doing in place of the
+	// questions table: the new backend's step activity (craft.go).
+	Activity func(label string)
 }
 
 // Service keeps homework sets and writes a guide for each question.

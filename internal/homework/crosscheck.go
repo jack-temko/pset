@@ -89,7 +89,7 @@ func (s *Service) solveAgain(ctx context.Context, m model, book Book, q row) (st
 	for _, p := range figs {
 		content.AppendPart(p)
 	}
-	return m.client.ChatOnce(ctx, llm.Checker.Ask(llm.ChatRequest{ReasoningEffort: "medium", Messages: []llm.Message{
+	return m.chatOnce(ctx, llm.Checker.Ask(llm.ChatRequest{ReasoningEffort: "medium", Messages: []llm.Message{
 		llm.TextMessage("system", checkSolvePrompt),
 		{Role: "user", Content: content},
 	}}))
@@ -111,7 +111,7 @@ func (s *Service) compareAnswers(ctx context.Context, m model, q row, guide []st
 	}
 	user := fmt.Sprintf("The problem:\n\n%s\n\nThe guide's final answers:\n%s\nThe independent solve's final answers:\n%s",
 		source(q.Statement), strings.Join(guide, "\n")+"\n", solved)
-	reply, err := m.client.ChatOnce(ctx, llm.Writer.Ask(llm.ChatRequest{ReasoningEffort: "low", Messages: []llm.Message{
+	reply, err := m.chatOnce(ctx, llm.Writer.Ask(llm.ChatRequest{ReasoningEffort: "low", Messages: []llm.Message{
 		llm.TextMessage("system", checkComparePrompt),
 		llm.TextMessage("user", user),
 	}}))
