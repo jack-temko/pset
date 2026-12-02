@@ -64,6 +64,8 @@ type Seed struct {
 	// SetID is a set in the course, QuestionID a question in it, with a
 	// second question after it (so a move moves it).
 	SetID, QuestionID string
+	// ReadID is an assignment read, read and waiting for review.
+	ReadID string
 }
 
 // def is a declared action, its input no longer typed.
@@ -468,10 +470,11 @@ func (c *Catalog) undo(ctx context.Context, action string) (Undone, error) {
 	return out, nil
 }
 
-// ownerWord is what Undo calls an owner that hides what it brought back.
+// ownerWord is what Undo calls an owner that hides what it brought back, in
+// the screens' words: a set is an "assignment", a question a "problem".
 var ownerWord = map[change.Resource]string{
 	change.ResourceCourse:   "course",
-	change.ResourceSet:      "set",
+	change.ResourceSet:      "assignment",
 	change.ResourceQuestion: "problem",
 	change.ResourceTurn:     "question",
 }
