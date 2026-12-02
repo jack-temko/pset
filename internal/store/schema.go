@@ -178,6 +178,8 @@ CREATE TABLE finds (
 	version_id  TEXT NOT NULL DEFAULT '',
 	page        INTEGER NOT NULL DEFAULT 0,
 	earlier_id  TEXT NOT NULL DEFAULT '',
+	-- The problem's label as printed ("2.14"), when the finder read one.
+	label       TEXT NOT NULL DEFAULT '',
 	boxes       TEXT NOT NULL DEFAULT '[]',
 	figures     TEXT NOT NULL DEFAULT '[]',
 	statement   TEXT NOT NULL DEFAULT '[]',
@@ -513,7 +515,7 @@ var (
 			CourseID: ofQuestion(questionCourse, "question_id"),
 			// Boxing a problem by hand says where it is: material, page, boxes.
 			Student: []string{"version_id", "page", "boxes", "removed_at"},
-			PSet:    []string{"question_id", "earlier_id", "figures", "statement"},
+			PSet:    []string{"question_id", "earlier_id", "label", "figures", "statement"},
 			Meta:    []string{"seq"},
 			// A find the student made by boxing is taken back by Undo.
 			Removed: "removed_at",

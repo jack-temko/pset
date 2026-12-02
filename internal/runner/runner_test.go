@@ -258,6 +258,30 @@ func TestAPassingFailureRetriesThenFailsAndTryAgainStartsOver(t *testing.T) {
 	}
 }
 
+// A step not ready yet runs again later, more times than it would be
+// tried, with no try counted and no failure said.
+func TestAStepNotReadyRunsAgainLater(t *testing.T) {
+	e := newEnv(t)
+	var calls atomic.Int32
+	waiting := Handler{Name: stepA, Run: func(context.Context, *Run) error {
+		if calls.Add(1) <= Tries {
+			return Later(time.Millisecond, "the textbook is being read in")
+		}
+		return nil
+	}}
+	r := e.runner(nil, waiting)
+	start(t, r)
+	e.begin(r, "s1")
+	done := e.wait("s1", stepA, step.StateDone)
+	if done.attempts != 1 || calls.Load() != Tries+1 {
+		t.Fatalf("done after %d runs with %d tries counted, want %d runs and 1", calls.Load(), done.attempts, Tries+1)
+	}
+	var n int
+	if err := e.s.DB.QueryRow(`SELECT count(*) FROM incidents`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d incidents, %v", n, err)
+	}
+}
+
 // A step that needs a key nobody saved waits; every step waiting on the key
 // shares one incident, and saving a key runs them all by itself.
 func TestAStepWaitingOnTheKeyRunsOnceAKeyIsSaved(t *testing.T) {

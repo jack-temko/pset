@@ -4,7 +4,7 @@
 
 Every error PSet can show. An id is stable; the words are read from the catalog when shown. How to add one, and how a chain of errors is composed, is in `design/backend.md`, Errors.
 
-172 entries.
+173 entries.
 
 | Id | What | Why | Fix | Action | Scope | Owner |
 |---|---|---|---|---|---|---|
@@ -172,6 +172,7 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `work.no_drafts` | Write at least one question. |  |  |  | field | work |
 | `work.no_groups` | Pick at least one due date to add. |  |  |  | field | work |
 | `work.no_homework_found` | Didn't find any homework in it. | The model read it and found no problems to do. | If the homework is there, upload just the pages with it. |  | inline | work |
+| `work.not_found` | Couldn't find {name}. | PSet looked in the course's textbooks and earlier assignments and didn't see it. | Show where it is on the page, give its printed page, or write it out. |  | inline | work |
 | `work.note_too_long` | Keep each note under {max} characters. |  |  |  | field | work |
 | `work.nothing_to_add` | There's nothing left to add or change in those. |  |  |  | field | work |
 | `work.pdf_unreadable` | That PDF couldn't be read. | PSet couldn't get any text or pages out of it. | Upload a clearer copy of the sheet. |  | inline | work |

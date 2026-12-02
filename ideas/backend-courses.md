@@ -249,6 +249,13 @@ sheets; then web pages as text materials.
   set ("HW 3 #4") is matched against set titles and positions; else the earlier
   sheets are searched. The evals run on a key Jack pastes in the environment's
   secure form, capped at $5.
+- **5b, part 1: finds** (branch `finds`). The find step on the old finder's craft,
+  over material versions; the order above; see `design/backend.md`, "Finds". Left
+  for later in 5b: readings, figure crops, boxing by hand, editing a question's
+  text or pin (a new find), ranking and the worksheet; the eval on a real library.
+  When boxing by hand lands, the find step must not write over a find the student
+  made (the upsert writes the Student columns and clears `removed_at`): it writes
+  only where no live student-made find is, or a student find marks itself.
 
 **6. Ask.** Turns per course on the same documents and stream; memory.
 

@@ -193,7 +193,7 @@ func (s *Service) locateOnce(ctx context.Context, m model, book Book, q row, pag
 	if shown == 0 {
 		return location{}, false, nil
 	}
-	reply, err := m.client.ChatOnce(ctx, llm.Finder.Ask(llm.ChatRequest{Messages: []llm.Message{
+	reply, err := m.chatOnce(ctx, llm.Finder.Ask(llm.ChatRequest{Messages: []llm.Message{
 		llm.TextMessage("system", locatePrompt),
 		{Role: "user", Content: content},
 	}}))
@@ -403,7 +403,7 @@ func (s *Service) writeOut(ctx context.Context, m model, book Book, loc location
 		llm.TextPart(fmt.Sprintf("Write out %s, on %s:", statementName(book, loc, q), book.Pages.Name(loc.Page))),
 		llm.ImagePart(pageURL),
 	)
-	reply, err := m.client.ChatOnce(ctx, llm.Reader.Ask(llm.ChatRequest{ReasoningEffort: "low", Messages: []llm.Message{
+	reply, err := m.chatOnce(ctx, llm.Reader.Ask(llm.ChatRequest{ReasoningEffort: "low", Messages: []llm.Message{
 		llm.TextMessage("system", statementPrompt),
 		{Role: "user", Content: content},
 	}}))

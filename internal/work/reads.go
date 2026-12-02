@@ -8,8 +8,10 @@ import (
 	"net/http"
 
 	"github.com/jackt/pset/internal/change"
+	"github.com/jackt/pset/internal/cleanup"
 	"github.com/jackt/pset/internal/doc"
 	"github.com/jackt/pset/internal/errs"
+	"github.com/jackt/pset/internal/homework"
 	"github.com/jackt/pset/internal/httpx"
 	"github.com/jackt/pset/internal/step"
 	"github.com/jackt/pset/internal/store"
@@ -141,7 +143,46 @@ func (s *Service) Detail(ctx context.Context, id string) (Detail, error) {
 			}
 		}
 	}
+	if out.Finds, err = s.finds(ctx, id); err != nil {
+		return Detail{}, err
+	}
 	return out, nil
+}
+
+// finds are the finds of a set's questions still there.
+func (s *Service) finds(ctx context.Context, setID string) ([]Find, error) {
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT f.id, f.seq, f.question_id, coalesce(v.material_id, ''), f.version_id, f.page,
+		f.earlier_id, f.label, f.boxes, f.figures, f.statement
+		FROM finds f JOIN questions q ON q.id = f.question_id LEFT JOIN versions v ON v.id = f.version_id
+		WHERE q.set_id = ? AND q.removed_at = '' AND f.removed_at = '' ORDER BY q.position, q.id`, setID)
+	if err != nil {
+		return nil, errs.Database.Wrap(err)
+	}
+	defer cleanup.Close(rows)
+	out := []Find{}
+	for rows.Next() {
+		var f Find
+		var page int
+		var boxes, figures, statement string
+		if err := rows.Scan(&f.ID, &f.Seq, &f.QuestionID, &f.MaterialID, &f.VersionID, &page, &f.EarlierID, &f.Label,
+			&boxes, &figures, &statement); err != nil {
+			return nil, errs.Database.Wrap(err)
+		}
+		if f.VersionID != "" {
+			f.Page = &page
+		}
+		var figs []homework.FoundFigure
+		if err := errors.Join(json.Unmarshal([]byte(boxes), &f.Boxes), json.Unmarshal([]byte(figures), &figs),
+			json.Unmarshal([]byte(statement), &f.Statement)); err != nil {
+			return nil, errs.Data.Wrap(err)
+		}
+		f.Figures = []Figure{}
+		for _, g := range figs {
+			f.Figures = append(f.Figures, Figure{Label: g.Label, W: g.Rect.W, H: g.Rect.H})
+		}
+		out = append(out, f)
+	}
+	return out, errs.Database.Of(rows.Err())
 }
 
 // Routes mounts the reads; every change to sets and questions is an action.

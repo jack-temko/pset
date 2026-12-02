@@ -387,6 +387,30 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   old homework's rules and words are kept (titles, dates, caps, notes); its pure
   reference and notes parsing is copied, until the cut-over deletes the old.
 
+- **Finds** (`internal/work/find.go`, track 5b): a looked-up question's `find` step
+  starts in the write that adds it (`question.add`, `read.import`). It tries, in
+  order: text naming an earlier set ("HW 3 #4", "problem 4 of homework 3") is that
+  set's problem, by its label or its place (a title naming the number as the set's,
+  "HW 3", wins over one where it is just a number); the course's textbooks, the one
+  this set's other problems were found in first, then the others oldest first (a
+  reference only where the book's numbering places it; an unplaceable one is first
+  rewritten by the model in the book's form); a label no textbook had is the newest
+  earlier set's problem with it; the three newest earlier sets' sheets, searched,
+  never the set's own. "Earlier" is a set added before this one, so two sets never
+  point at each other. A pinned page is looked at in the first textbook only, and
+  nothing else is tried. The two rules call no model. While a textbook is still
+  being read in, or an earlier problem it names is still being found, the step
+  waits and looks again (`runner.Later`: no try counted, no failure said); an
+  earlier problem looked up and not found is not built on. The looking
+  is the old finder's own ladder, exported from `internal/homework` (`craft.go`)
+  with its model calls keyed to the step, over material versions served as books
+  (`material.Service.Books`). A find is on a version (`versionId`) or an earlier
+  question (`earlierId`, its statement and figures copied), with its printed
+  label, its box and figures; nothing found fails the step as `work.not_found`
+  (cant), saying how to point it out. A question's find is read with its set's
+  detail. Not yet: two textbooks that both place a reference show both for the
+  student to pick (D11); the step takes the first that finds it.
+
 - **Time spent** (`internal/study`): the old activity on courses, in the store's
   `study` table (not logged; it goes with its course). Overlapping stretches count
   once; a removed course's time is left out. `time.clear` forgets it all (not

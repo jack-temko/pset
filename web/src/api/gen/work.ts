@@ -273,6 +273,17 @@ export interface Find {
    */
   materialId?: string;
   /**
+   * VersionID is the version of that material it was found in: its page
+   * images are served by it (/api/versions/{id}/pages/{n}/image), so a find
+   * keeps showing the page it was found on after a newer version comes.
+   */
+  versionId?: string;
+  /**
+   * Label is the problem's label as printed ("2.14"), when the finder read
+   * one.
+   */
+  label?: string;
+  /**
    * Page is the PDF page of that material it starts on: the page link
    * ("p. 112").
    */

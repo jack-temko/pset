@@ -168,6 +168,13 @@ type Find struct {
 	QuestionID string `json:"questionId"`
 	// MaterialID is the material it was found in, when it was found in one.
 	MaterialID string `json:"materialId,omitempty"`
+	// VersionID is the version of that material it was found in: its page
+	// images are served by it (/api/versions/{id}/pages/{n}/image), so a find
+	// keeps showing the page it was found on after a newer version comes.
+	VersionID string `json:"versionId,omitempty"`
+	// Label is the problem's label as printed ("2.14"), when the finder read
+	// one.
+	Label string `json:"label,omitempty"`
 	// Page is the PDF page of that material it starts on: the page link
 	// ("p. 112").
 	Page *int `json:"page,omitempty"`
