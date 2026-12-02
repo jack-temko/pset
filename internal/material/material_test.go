@@ -951,12 +951,32 @@ func TestANewVersionLeavesTheOldOneWhole(t *testing.T) {
 		t.Fatalf("the replaced version's page image: %v", err)
 	}
 
-	if _, err := e.c.Undo(bg, done.Action, false); err != nil {
+	mark := e.count(`SELECT ifnull(max(seq), 0) FROM changes`)
+	undone, err := e.c.Undo(bg, done.Action, false)
+	if err != nil {
 		t.Fatal(err)
 	}
 	if e.vid(id) != first || e.count(`SELECT count(*) FROM versions WHERE id = ? AND removed_at = ''`, first) != 1 ||
 		e.count(`SELECT count(*) FROM versions WHERE id = ? AND removed_at != ''`, second) != 1 {
 		t.Fatal("Undo did not put the first version back")
+	}
+	if text, err := e.svc.PageText(bg, first, 1); err != nil || text != oldText {
+		t.Fatalf("the first version's page after the undo: %q %v", text, err)
+	}
+	// The page reads the material again for the facts of the version it is
+	// back on: the versions' removals echo to it.
+	if e.count(`SELECT count(*) FROM changes WHERE seq > ? AND kind = 'material' AND res_id = ? AND echo = 1`, mark, id) == 0 {
+		t.Fatal("the undo did not echo to the material")
+	}
+	redone, err := e.c.Undo(bg, undone.Undo, false)
+	if err != nil {
+		t.Fatalf("redoing the new version: %v", err)
+	}
+	if e.vid(id) != second || e.count(`SELECT count(*) FROM versions WHERE id = ? AND removed_at != ''`, first) != 1 {
+		t.Fatal("the redo did not move the material to the new version")
+	}
+	if _, err := e.c.Undo(bg, redone.Undo, false); err != nil {
+		t.Fatalf("undoing it again: %v", err)
 	}
 
 	// The current version's own file again: nothing changes, and the copy
@@ -1058,12 +1078,25 @@ func TestUndoingAnAddWhileItIsReadIn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.c.Undo(bg, done.Action, false); err != nil {
+	undone, err := e.c.Undo(bg, done.Action, false)
+	if err != nil {
 		t.Fatalf("undoing an add with its import started: %v", err)
 	}
 	if e.count(`SELECT count(*) FROM materials WHERE id = ? AND removed_at != ''`, done.ID) != 1 {
 		t.Fatal("the material is not hidden")
 	}
+	// It still names its version, so a removed material stays readable.
+	if e.vid(done.ID) == "" {
+		t.Fatal("undoing the add emptied the material's version")
+	}
+	if _, err := e.c.Undo(bg, undone.Undo, false); err != nil {
+		t.Fatalf("redoing the add: %v", err)
+	}
+	if e.count(`SELECT count(*) FROM materials m JOIN versions v ON v.id = m.version_id
+		WHERE m.id = ? AND m.removed_at = '' AND v.removed_at = ''`, done.ID) != 1 {
+		t.Fatal("the redo did not bring the material and its version back")
+	}
+	e.wait(done.ID, step.NameSearch, step.StateDone)
 }
 
 // A step of a version already replaced (one running when the new version
@@ -1103,5 +1136,24 @@ func TestAReplacedVersionSpeaksForNothing(t *testing.T) {
 	}
 	if e.count(`SELECT count(*) FROM materials WHERE id = 'm1' AND title = 'New title' AND textbook = 1`) != 1 {
 		t.Fatal("the current version did not name and shelve its material")
+	}
+}
+
+// A new version that is already another material's file in the course is
+// refused, as adding it twice is.
+func TestANewVersionThatIsAnotherMaterialIsRefused(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	id := e.add("sample-digital.pdf")
+	other := e.add("sample-flat.pdf")
+	in, err := json.Marshal(NewVersion{ID: id, UploadID: e.stage("sample-flat.pdf")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.c.Run(bg, "material.version", in); !errors.Is(err, duplicate) || errs.Resolve(err).Ref != other {
+		t.Fatalf("a new version that is %s's file: %v, want the duplicate refusal", other, err)
+	}
+	if e.count(`SELECT count(*) FROM versions WHERE material_id = ?`, id) != 1 {
+		t.Fatal("a refused version was added")
 	}
 }

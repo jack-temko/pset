@@ -226,9 +226,9 @@ func (s *Service) newVersion(ctx context.Context, do *action.Do, in NewVersion) 
 		return err
 	}
 	err = do.Write(ctx, change.ResourceMaterial, in.ID, func(tx *sql.Tx) error {
-		var old, hash string
-		err := tx.QueryRowContext(ctx, `SELECT m.version_id, v.file_hash FROM materials m JOIN versions v ON v.id = m.version_id
-			WHERE m.id = ? AND `+store.Visible(change.ResourceMaterial, "m.id"), in.ID).Scan(&old, &hash)
+		var old, hash, courseID string
+		err := tx.QueryRowContext(ctx, `SELECT m.version_id, v.file_hash, m.course_id FROM materials m JOIN versions v ON v.id = m.version_id
+			WHERE m.id = ? AND `+store.Visible(change.ResourceMaterial, "m.id"), in.ID).Scan(&old, &hash, &courseID)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return errs.Gone.New("thing", "material")
@@ -238,10 +238,21 @@ func (s *Service) newVersion(ctx context.Context, do *action.Do, in NewVersion) 
 			up.reused = true
 			return action.ErrUnchanged
 		}
+		// Another material in the course already is this file: the same
+		// refusal as adding it twice.
+		var other, title string
+		err = tx.QueryRowContext(ctx, `SELECT m.id, m.title FROM materials m JOIN versions v ON v.id = m.version_id
+			WHERE m.course_id = ? AND m.id != ? AND v.file_hash = ? AND m.removed_at = ''`, courseID, in.ID, up.st.Hash).Scan(&other, &title)
+		switch {
+		case err == nil:
+			return duplicate.New("title", title).About(other)
+		case !errors.Is(err, sql.ErrNoRows):
+			return errs.Database.Wrap(err)
+		}
 		if _, err := tx.ExecContext(ctx, `UPDATE versions SET removed_at = ? WHERE id = ?`, db.Now(), old); err != nil {
 			return errs.Database.Wrap(err)
 		}
-		return up.insertVersion(ctx, tx, in.ID)
+		return up.insertVersion(ctx, tx, in.ID, true)
 	})
 	up.Settle(err)
 	return err
@@ -315,22 +326,28 @@ func (a *Adopted) Insert(ctx context.Context, tx *sql.Tx, courseID string, reuse
 	}
 	// A sheet is pinned under Materials: detection never makes one the
 	// course's textbook, however many references it lists.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO materials (id, course_id, title, textbook_set, added_at) VALUES (?, ?, ?, ?, ?)`,
-		a.ID, courseID, library.FilenameTitle(a.st.Name), reuse, db.Now()); err != nil {
+	// The material names its version from the start, in the row it is
+	// created with: an Undo of the add hides it and leaves the name, so a
+	// removed material stays readable.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO materials (id, course_id, title, version_id, textbook_set, added_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		a.ID, courseID, library.FilenameTitle(a.st.Name), a.VersionID, reuse, db.Now()); err != nil {
 		return "", errs.Database.Wrap(err)
 	}
-	return a.ID, a.insertVersion(ctx, tx, a.ID)
+	return a.ID, a.insertVersion(ctx, tx, a.ID, false)
 }
 
-// insertVersion adds the file as a version of materialID, makes it the
-// material's current one, and starts reading it in.
-func (a *Adopted) insertVersion(ctx context.Context, tx *sql.Tx, materialID string) error {
+// insertVersion adds the file as a version of materialID and starts
+// reading it in; move makes it the material's current one, for a material
+// that already names another.
+func (a *Adopted) insertVersion(ctx context.Context, tx *sql.Tx, materialID string, move bool) error {
 	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (id, material_id, file_hash, added_at) VALUES (?, ?, ?, ?)`,
 		a.VersionID, materialID, a.st.Hash, db.Now()); err != nil {
 		return errs.Database.Wrap(err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE materials SET version_id = ? WHERE id = ?`, a.VersionID, materialID); err != nil {
-		return errs.Database.Wrap(err)
+	if move {
+		if _, err := tx.ExecContext(ctx, `UPDATE materials SET version_id = ? WHERE id = ?`, a.VersionID, materialID); err != nil {
+			return errs.Database.Wrap(err)
+		}
 	}
 	if a.s.c.Runner == nil {
 		return nil

@@ -92,8 +92,8 @@ func (s *Service) PageText(ctx context.Context, versionID string, page int) (str
 // full-text and vector rankings merged, as the old library searched. When
 // the embedder can't answer, the words alone rank. New finds search a
 // material's current version (its VersionID).
-func (s *Service) Search(ctx context.Context, id, query string, k int) ([]int, error) {
-	fts, err := s.searchWords(ctx, id, query, library.SearchDepth)
+func (s *Service) Search(ctx context.Context, versionID, query string, k int) ([]int, error) {
+	fts, err := s.searchWords(ctx, versionID, query, library.SearchDepth)
 	if err != nil {
 		return nil, err
 	}
@@ -104,9 +104,9 @@ func (s *Service) Search(ctx context.Context, id, query string, k int) ([]int, e
 		case ctx.Err() != nil:
 			return nil, fmt.Errorf("stopped: %w", ctx.Err())
 		case err != nil || len(q) != 1:
-			slog.Warn("search: embedding the query failed; ranking by text alone", "version", id, "err", err)
+			slog.Warn("search: embedding the query failed; ranking by text alone", "version", versionID, "err", err)
 		default:
-			rows, err := s.vectors(ctx, id)
+			rows, err := s.vectors(ctx, versionID)
 			if err != nil {
 				return nil, err
 			}
@@ -118,9 +118,9 @@ func (s *Service) Search(ctx context.Context, id, query string, k int) ([]int, e
 
 // searchWords ranks pages by full-text match, best first, running the match
 // expressions from most to least exact, each confined to the version.
-func (s *Service) searchWords(ctx context.Context, id, query string, limit int) ([]int, error) {
+func (s *Service) searchWords(ctx context.Context, versionID, query string, limit int) ([]int, error) {
 	out := []int{}
-	mat := library.FTSWords(id)
+	mat := library.FTSWords(versionID)
 	if mat == "" {
 		return out, nil
 	}
@@ -156,10 +156,10 @@ func (s *Service) searchWords(ctx context.Context, id, query string, limit int) 
 
 // vectors is a version's vectors in the embedder's space, for pages with
 // text: a blank page's vector describes nothing and crowds out real hits.
-func (s *Service) vectors(ctx context.Context, id string) ([]library.VectorRow, error) {
+func (s *Service) vectors(ctx context.Context, versionID string) ([]library.VectorRow, error) {
 	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT e.number, e.vector FROM embeddings e
 		JOIN pages p ON p.version_id = e.version_id AND p.number = e.number
-		WHERE e.version_id = ? AND e.model = ? AND p.status = 'text'`, id, s.c.EmbedModel)
+		WHERE e.version_id = ? AND e.model = ? AND p.status = 'text'`, versionID, s.c.EmbedModel)
 	if err != nil {
 		return nil, errs.Database.Wrap(err)
 	}

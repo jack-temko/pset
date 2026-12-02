@@ -494,6 +494,27 @@ func TestUndoingAnActionThatStartedStepsLeavesThem(t *testing.T) {
 	}
 }
 
+func TestAStepStartedOnAnOlderThingIsNotLeft(t *testing.T) {
+	s := open(t)
+	seed(t, s)
+	exec(t, s, change.ActorStudent, "add", `INSERT INTO questions (id, set_id, position, text, created_at) VALUES ('q7', 's1', 6, '2.3', 'now')`)
+	// An edit that starts a step on a problem it did not make: undoing it
+	// would leave the step running on a problem still there.
+	must(t, s.Write(bg, change.ActorStudent, "edit", func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE questions SET text = '2.4' WHERE id = 'q7'`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO steps (id, subject_kind, subject_id, name, position, state, created_at) VALUES ('st7', 'question', 'q7', 'find', 0, 'waiting', 'now')`)
+		return err
+	}))
+	if _, err := s.Undo(bg, "edit", "u"); !is(err, NotUndoable) {
+		t.Fatalf("undoing an edit that started a step on its problem: %v, want not undoable", err)
+	}
+	if count(t, s, `SELECT count(*) FROM questions WHERE id = 'q7' AND text = '2.4'`) != 1 {
+		t.Fatal("a refused undo changed the problem")
+	}
+}
+
 func TestAThingMadeAndChangedInOneBatchIsNew(t *testing.T) {
 	s := open(t)
 	mark := seed(t, s)

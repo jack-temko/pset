@@ -459,6 +459,9 @@ var (
 			Removed: "removed_at",
 			JSON:    []string{"page_runs", "problems"},
 			// The material carries its version's page facts and progress.
+			// removed_at is among them: an Undo of a new version swaps which
+			// version is removed, and the page reads the material again for
+			// the facts of the one it is back on.
 			Echo: &Echo{
 				Table: "materials", Kind: change.ResourceMaterial,
 				ID: "{r}.material_id", CourseID: "(SELECT course_id FROM materials WHERE id = {r}.material_id)",
