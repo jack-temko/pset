@@ -91,9 +91,17 @@ func finder(req llm.ChatRequest) llmtest.Reply {
 		if m := regexp.MustCompile(`\d+\.\d+`).FindString(user[0].Text); m != "" {
 			label = m
 		}
-		return llmtest.Reply{Text: `{"image": 1, "label": "` + label + `", "question_rect": {"x": 0.1, "y": 0.2, "w": 0.8, "h": 0.2}}`}
+		figures := ""
+		if strings.Contains(user[0].Text, "Figure") {
+			figures = `, "figures": [{"label": "Figure 2.7", "rect": {"x": 0.1, "y": 0.5, "w": 0.4, "h": 0.3}}]`
+		}
+		return llmtest.Reply{Text: `{"image": 1, "label": "` + label + `", "question_rect": {"x": 0.1, "y": 0.2, "w": 0.8, "h": 0.2}` + figures + `}`}
 	case strings.Contains(sys, "You write out one homework problem"):
 		return llmtest.Reply{Text: "Find the voltage across $R_2$."}
+	case strings.Contains(sys, "You read the figures"):
+		return llmtest.Reply{Text: "- Node A: top of $R_1$.\n- 2 A current source from B to A."}
+	case strings.Contains(sys, "several readings"):
+		return llmtest.Reply{Text: "- Node A: top of $R_1$.\n- 2 A current source from A to B.\n\nDiffered:\n- The source's direction: B to A, or A to B."}
 	}
 	return llmtest.Reply{Text: "{}"}
 }
@@ -166,16 +174,22 @@ func (e *findEnv) set(title, created string, texts ...string) (string, []string)
 // settle waits for a question's find step to end, and says how.
 func (e *findEnv) settle(id string) string {
 	e.t.Helper()
+	return e.settleStep(id, "find")
+}
+
+// settleStep waits for one of a question's steps to end, and says how.
+func (e *findEnv) settleStep(id, name string) string {
+	e.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		var state string
-		err := e.s.DB.QueryRow(`SELECT state FROM steps WHERE subject_kind = 'question' AND subject_id = ? AND name = 'find'`, id).Scan(&state)
+		err := e.s.DB.QueryRow(`SELECT state FROM steps WHERE subject_kind = 'question' AND subject_id = ? AND name = ?`, id, name).Scan(&state)
 		if err == nil && (state == "done" || state == "failed") {
 			return state
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	e.t.Fatalf("the find of %s did not end", id)
+	e.t.Fatalf("the %s step of %s did not end", name, id)
 	return ""
 }
 

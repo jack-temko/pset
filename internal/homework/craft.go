@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 
+	"github.com/jackt/pset/internal/doc"
 	"github.com/jackt/pset/internal/llm"
+	"github.com/jackt/pset/internal/pdf"
 )
 
 // The finder's craft, for the new backend's find step (track 5b of
@@ -80,4 +82,33 @@ func RewriteReference(ctx context.Context, m FindModel, book Book, p Problem) (s
 		}
 	}
 	return "", nil
+}
+
+// ReadFigures reads a found problem's figures into facts, a line each, and
+// the points its readings disagreed on (doubts), as the old guide did: three
+// quick readings at once, settled into one with more thought. None when it
+// has no figures. id names the problem in the log; activity is told what it
+// is doing.
+func ReadFigures(ctx context.Context, m FindModel, lib Library, book Book, id string, page int, statement []doc.Run, figures []FoundFigure, activity func(string)) (lines, doubts []string, err error) {
+	s := &Service{c: Config{Library: lib, Activity: activity}}
+	q := row{Question: Question{ID: id, Page: &page, Statement: statement}, FigRect: figures}
+	return s.readFigures(ctx, m, book, q, "")
+}
+
+// CropFigure is a figure cut from its page, padded as the old worksheet
+// padded it, a JPEG width pixels across.
+func CropFigure(ctx context.Context, lib Library, bookID string, page int, r pdf.Rect, width int) ([]byte, error) {
+	s := &Service{c: Config{Library: lib}}
+	return s.crop(ctx, bookID, page, r, width)
+}
+
+// FigureWidth is how wide a figure is cropped for the page.
+const FigureWidth = modelCropWidth
+
+// PageOf is the page a figure is on: its own, else the problem's.
+func (f figure) PageOf(problemPage int) int {
+	if f.Page > 0 {
+		return f.Page
+	}
+	return problemPage
 }
