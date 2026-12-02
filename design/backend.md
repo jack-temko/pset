@@ -335,8 +335,12 @@ GET  /api/versions/{id}/pages/{n}/image?w=   a page of a version (current or not
                               JPEG, cached for good: a version never changes
 GET  /api/courses/{id}/sets   a course's sets, due soonest first, undated last
 GET  /api/sets                every course's sets not turned in, for Home
-GET  /api/sets/{id}           a set's detail: its questions in order (finds and
-                              readings come with track 5b)
+GET  /api/sets/{id}           a set's detail: its questions in order, their finds
+                              and their figures' readings
+GET  /api/finds/{id}/figures/{n}
+                              a find's figure n (from 0), cropped from its page
+                              (a JPEG; an earlier problem's find crops from where
+                              that problem was found)
 GET  /api/changes             the store's change stream (server-sent events): every
                               change after ?after= or Last-Event-ID, then each as it
                               is logged, and the unlogged events while connected.
@@ -410,6 +414,14 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   (cant), saying how to point it out. A question's find is read with its set's
   detail. Not yet: two textbooks that both place a reference show both for the
   student to pick (D11); the step takes the first that finds it.
+
+- **Readings** (`internal/work/figures.go`, track 5b): after a find, a question's
+  `figures` step reads its figures as the old guide did, three quick Reader
+  readings settled into one, the points they disagreed on kept as doubts for the
+  student to check. A find on an earlier problem is followed to where that problem
+  was found. A reading that fails leaves none (only a help: the guide reads the
+  figures itself), and one the student corrected is never written over. Found
+  again, a problem is read again (the step's input is its find).
 
 - **Time spent** (`internal/study`): the old activity on courses, in the store's
   `study` table (not logged; it goes with its course). Overlapping stretches count

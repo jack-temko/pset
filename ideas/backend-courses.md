@@ -249,6 +249,8 @@ sheets; then web pages as text materials.
   set ("HW 3 #4") is matched against set titles and positions; else the earlier
   sheets are searched. The evals run on a key Jack pastes in the environment's
   secure form, capped at $5.
+- **5b, part 2: readings** (branch `readings`): the figures step and the figure
+  crop route; see `design/backend.md`, "Readings".
 - **5b, part 1: finds** (branch `finds`). The find step on the old finder's craft,
   over material versions; the order above; see `design/backend.md`, "Finds". Left
   for later in 5b: readings, figure crops, boxing by hand, editing a question's
