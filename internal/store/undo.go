@@ -163,6 +163,9 @@ func stillNewest(ctx context.Context, tx *sql.Tx, action string, c logged, later
 	if !ok {
 		return errs.Data.Wrap(fmt.Errorf("store: undo of an unknown kind %q", c.kind))
 	}
+	if startedSteps(c) {
+		return nil
+	}
 	if c.op == change.OpCreated && t.Removed == "" {
 		// Nothing to hide it with; deleting is the purge's alone. Only PSet
 		// makes rows in such a table, so this is a bug, said plainly.
@@ -264,9 +267,20 @@ func sortedKeys(m map[string]json.RawMessage) []string {
 	return out
 }
 
+// startedSteps is a step an action started (adding a material starts its
+// import). Undo leaves it: undoing the action hides the step's subject,
+// which pauses it, a redo carries it on, and the purge sweeps it with its
+// subject.
+func startedSteps(c logged) bool {
+	return c.op == change.OpCreated && c.kind == string(change.ResourceStep)
+}
+
 // revert writes c's before values back; what c created gets its removal
 // marker instead.
 func revert(ctx context.Context, tx *sql.Tx, c logged) error {
+	if startedSteps(c) {
+		return nil
+	}
 	t, _ := tableOf(c.kind)
 	if c.op == change.OpCreated {
 		_, err := tx.ExecContext(ctx, fmt.Sprintf(`UPDATE %s SET %s = ? WHERE id = ?`, t.Name, t.Removed), db.Now(), c.id)

@@ -36,8 +36,12 @@ func world(t *testing.T) (*store.Store, *action.Catalog, action.Seed) {
 		if _, err := tx.Exec(`INSERT INTO courses (id, name, created_at) VALUES (?, 'ECE 210', ?)`, seed.CourseID, db.Now()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO materials (id, course_id, title, file_hash, added_at) VALUES (?, ?, 'Oppenheim', 'h1', ?)`,
+		if _, err := tx.Exec(`INSERT INTO materials (id, course_id, title, version_id, added_at) VALUES (?, ?, 'Oppenheim', 'v1', ?)`,
 			seed.MaterialID, seed.CourseID, db.Now()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO versions (id, material_id, file_hash, added_at) VALUES ('v1', ?, 'h1', ?)`,
+			seed.MaterialID, db.Now()); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO sets (id, course_id, title, created_at) VALUES (?, ?, 'Problem set 4', ?)`,

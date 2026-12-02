@@ -30,17 +30,11 @@ CREATE TABLE materials (
 	id         TEXT PRIMARY KEY,
 	course_id  TEXT NOT NULL REFERENCES courses (id) ON DELETE CASCADE,
 	title      TEXT NOT NULL,
-	file_hash  TEXT NOT NULL DEFAULT '',
-	page_count INTEGER NOT NULL DEFAULT 0,
-	aspect     REAL NOT NULL DEFAULT 0,
-	page_runs  TEXT NOT NULL DEFAULT '[]',
-	problems   TEXT NOT NULL DEFAULT 'null',
+	-- The version the material is now: its file and pages
+	-- (ideas/material-sources-grill.md, D7). The student's, so Undo of a new
+	-- version moves it back.
+	version_id TEXT NOT NULL DEFAULT '',
 	textbook   INTEGER NOT NULL DEFAULT 0,
-	pages_read INTEGER NOT NULL DEFAULT 0,
-	-- digital (a text layer worth reading) or scanned, once examined.
-	kind       TEXT NOT NULL DEFAULT '',
-	-- A page's width in points, for rendering it at a width in pixels.
-	page_width REAL NOT NULL DEFAULT 0,
 	-- 1 once the student renamed it: reading its title never writes over
 	-- theirs. The student's, so undoing the rename lets PSet name it again.
 	renamed    INTEGER NOT NULL DEFAULT 0,
@@ -53,46 +47,70 @@ CREATE TABLE materials (
 );
 CREATE INDEX materials_course ON materials (course_id);
 
--- A material's pages and contents are logged through the material (its
+-- A version is one file of a material, as it was added: its pages, contents
+-- and search never change once read, so a find keeps showing what it was
+-- found on after a newer version replaces it. A version replaced is marked
+-- removed (by the action that replaced it, so Undo brings it back) and is
+-- purged once nothing refers to it.
+CREATE TABLE versions (
+	id          TEXT PRIMARY KEY,
+	material_id TEXT NOT NULL REFERENCES materials (id) ON DELETE CASCADE,
+	file_hash   TEXT NOT NULL DEFAULT '',
+	page_count  INTEGER NOT NULL DEFAULT 0,
+	aspect      REAL NOT NULL DEFAULT 0,
+	page_runs   TEXT NOT NULL DEFAULT '[]',
+	problems    TEXT NOT NULL DEFAULT 'null',
+	pages_read  INTEGER NOT NULL DEFAULT 0,
+	-- digital (a text layer worth reading) or scanned, once examined.
+	kind        TEXT NOT NULL DEFAULT '',
+	-- A page's width in points, for rendering it at a width in pixels.
+	page_width  REAL NOT NULL DEFAULT 0,
+	added_at    TEXT NOT NULL,
+	removed_at  TEXT NOT NULL DEFAULT '',
+	seq         INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX versions_material ON versions (material_id);
+
+-- A version's pages and contents are logged through the version (its
 -- pages_read and page_count), never row by row: per row, a 700-page import
 -- was a quarter to a half slower (the change-log spike, 2026-11-17).
 CREATE TABLE pages (
-	material_id TEXT NOT NULL REFERENCES materials (id) ON DELETE CASCADE,
+	version_id  TEXT NOT NULL REFERENCES versions (id) ON DELETE CASCADE,
 	number      INTEGER NOT NULL,
 	text        TEXT NOT NULL DEFAULT '',
 	-- text, blank, or failed (the reader choked on it): reading a scan
 	-- skips what is settled, so a stopped read resumes.
 	status      TEXT NOT NULL DEFAULT 'text' CHECK (status IN ('text', 'blank', 'failed')),
-	PRIMARY KEY (material_id, number)
+	PRIMARY KEY (version_id, number)
 );
 
--- Full-text search over pages, kept by triggers. material_id and number
+-- Full-text search over pages, kept by triggers. version_id and number
 -- are indexed so a search and a removal are column matches, as the old
 -- library's were.
-CREATE VIRTUAL TABLE pages_fts USING fts5(material_id, number, text);
+CREATE VIRTUAL TABLE pages_fts USING fts5(version_id, number, text);
 CREATE TRIGGER pages_fts_insert AFTER INSERT ON pages BEGIN
-	INSERT INTO pages_fts (material_id, number, text) VALUES (new.material_id, new.number, new.text);
+	INSERT INTO pages_fts (version_id, number, text) VALUES (new.version_id, new.number, new.text);
 END;
 CREATE TRIGGER pages_fts_update AFTER UPDATE OF text ON pages BEGIN
-	DELETE FROM pages_fts WHERE pages_fts MATCH 'material_id:"' || replace(old.material_id, '"', '""') || '" AND number:"' || old.number || '"';
-	INSERT INTO pages_fts (material_id, number, text) VALUES (new.material_id, new.number, new.text);
+	DELETE FROM pages_fts WHERE pages_fts MATCH 'version_id:"' || replace(old.version_id, '"', '""') || '" AND number:"' || old.number || '"';
+	INSERT INTO pages_fts (version_id, number, text) VALUES (new.version_id, new.number, new.text);
 END;
 CREATE TRIGGER pages_fts_delete AFTER DELETE ON pages BEGIN
-	DELETE FROM pages_fts WHERE pages_fts MATCH 'material_id:"' || replace(old.material_id, '"', '""') || '" AND number:"' || old.number || '"';
+	DELETE FROM pages_fts WHERE pages_fts MATCH 'version_id:"' || replace(old.version_id, '"', '""') || '" AND number:"' || old.number || '"';
 END;
 
 -- One vector per page with text, in one embedding model's space.
 CREATE TABLE embeddings (
-	material_id TEXT NOT NULL REFERENCES materials (id) ON DELETE CASCADE,
+	version_id  TEXT NOT NULL REFERENCES versions (id) ON DELETE CASCADE,
 	number      INTEGER NOT NULL,
 	model       TEXT NOT NULL,
 	vector      BLOB NOT NULL,
-	PRIMARY KEY (material_id, number)
+	PRIMARY KEY (version_id, number)
 );
 
 CREATE TABLE sections (
 	id          TEXT PRIMARY KEY,
-	material_id TEXT NOT NULL REFERENCES materials (id) ON DELETE CASCADE,
+	version_id  TEXT NOT NULL REFERENCES versions (id) ON DELETE CASCADE,
 	parent_id   TEXT NOT NULL DEFAULT '',
 	title       TEXT NOT NULL,
 	page        INTEGER NOT NULL,
@@ -102,7 +120,7 @@ CREATE TABLE sections (
 	level       INTEGER NOT NULL DEFAULT 1,
 	position    INTEGER NOT NULL
 );
-CREATE INDEX sections_material ON sections (material_id, position);
+CREATE INDEX sections_version ON sections (version_id, position);
 
 CREATE TABLE sets (
 	id           TEXT PRIMARY KEY,
@@ -142,7 +160,9 @@ CREATE INDEX questions_set ON questions (set_id, position);
 CREATE TABLE finds (
 	id          TEXT PRIMARY KEY,
 	question_id TEXT NOT NULL UNIQUE REFERENCES questions (id) ON DELETE CASCADE,
-	material_id TEXT NOT NULL DEFAULT '',
+	-- The version of a material it was found in, and the page: a newer
+	-- version never moves it.
+	version_id  TEXT NOT NULL DEFAULT '',
 	page        INTEGER NOT NULL DEFAULT 0,
 	earlier_id  TEXT NOT NULL DEFAULT '',
 	boxes       TEXT NOT NULL DEFAULT '[]',
@@ -423,12 +443,27 @@ var (
 		{
 			Name: "materials", Kind: change.ResourceMaterial,
 			CourseID: "{r}.course_id",
-			Student:  []string{"title", "textbook", "removed_at", "renamed", "textbook_set"},
-			PSet:     []string{"course_id", "file_hash", "page_count", "aspect", "page_runs", "problems", "pages_read", "kind", "page_width"},
+			Student:  []string{"title", "textbook", "removed_at", "renamed", "textbook_set", "version_id"},
+			PSet:     []string{"course_id"},
 			Meta:     []string{"added_at", "seq"},
 			Removed:  "removed_at",
-			JSON:     []string{"page_runs", "problems"},
 			Wire:     map[string]Field{"textbook": {"textbook", truth}},
+		},
+		{
+			Name: "versions", Kind: change.ResourceVersion,
+			CourseID: "(SELECT course_id FROM materials WHERE id = {r}.material_id)",
+			// Replacing a version removes it, in the student's action.
+			Student: []string{"removed_at"},
+			PSet:    []string{"material_id", "file_hash", "page_count", "aspect", "page_runs", "problems", "pages_read", "kind", "page_width"},
+			Meta:    []string{"added_at", "seq"},
+			Removed: "removed_at",
+			JSON:    []string{"page_runs", "problems"},
+			// The material carries its version's page facts and progress.
+			Echo: &Echo{
+				Table: "materials", Kind: change.ResourceMaterial,
+				ID: "{r}.material_id", CourseID: "(SELECT course_id FROM materials WHERE id = {r}.material_id)",
+				Cols: []string{"page_count", "aspect", "page_runs", "problems", "pages_read", "kind", "page_width", "removed_at"},
+			},
 		},
 		{
 			Name: "sets", Kind: change.ResourceSet,
@@ -457,7 +492,7 @@ var (
 			SetID:    ofQuestion(questionSet, "question_id"),
 			CourseID: ofQuestion(questionCourse, "question_id"),
 			// Boxing a problem by hand says where it is: material, page, boxes.
-			Student: []string{"material_id", "page", "boxes", "removed_at"},
+			Student: []string{"version_id", "page", "boxes", "removed_at"},
 			PSet:    []string{"question_id", "earlier_id", "figures", "statement"},
 			Meta:    []string{"seq"},
 			// A find the student made by boxing is taken back by Undo.
@@ -543,8 +578,9 @@ var (
 				" WHEN 'set' THEN {r}.subject_id END",
 			CourseID: "CASE {r}.subject_kind WHEN 'question' THEN " + ofQuestion(questionCourse, "subject_id") +
 				" WHEN 'set' THEN (SELECT course_id FROM sets WHERE id = {r}.subject_id)" +
-				" WHEN 'material' THEN (SELECT course_id FROM materials WHERE id = {r}.subject_id)" +
-				" WHEN 'turn' THEN (SELECT course_id FROM turns WHERE id = {r}.subject_id) END",
+				" WHEN 'version' THEN (SELECT m.course_id FROM versions v JOIN materials m ON m.id = v.material_id WHERE v.id = {r}.subject_id)" +
+				" WHEN 'turn' THEN (SELECT course_id FROM turns WHERE id = {r}.subject_id)" +
+				" WHEN 'read' THEN (SELECT course_id FROM reads WHERE id = {r}.subject_id) END",
 			PSet: []string{"subject_kind", "subject_id", "name", "position", "state", "attempts", "retry_at",
 				"incident_id", "started_at", "ended_at"},
 			// Which goes first and what its inputs were are the runner's own.
@@ -557,7 +593,7 @@ var (
 		},
 	}
 
-	// throughParent are the tables logged through their material: only their
+	// throughParent are the tables logged through their version: only their
 	// deletes are guarded.
 	throughParent = []string{"pages", "sections"}
 )

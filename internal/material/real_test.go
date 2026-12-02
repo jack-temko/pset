@@ -152,11 +152,15 @@ func TestARealPDFIsReadIn(t *testing.T) {
 		t.Fatal(err)
 	}
 	id := added.ID
+	var vid string
+	if err := s.DB.QueryRow(`SELECT version_id FROM materials WHERE id = ?`, id).Scan(&vid); err != nil {
+		t.Fatal(err)
+	}
 
 	// finished is whether every step is done; it fails the test on one
 	// that failed.
 	finished := func() bool {
-		steps, err := r.Steps(bg, change.ResourceMaterial, id)
+		steps, err := r.Steps(bg, change.ResourceVersion, vid)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -180,7 +184,7 @@ func TestARealPDFIsReadIn(t *testing.T) {
 		mu.Lock()
 		before := len(ocrRuns)
 		mu.Unlock()
-		steps, err := r.Steps(bg, change.ResourceMaterial, id)
+		steps, err := r.Steps(bg, change.ResourceVersion, vid)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -210,7 +214,7 @@ func TestARealPDFIsReadIn(t *testing.T) {
 		}
 		t.Logf("the material:\n%s", raw)
 		var pages, empty int
-		if err := s.DB.QueryRow(`SELECT count(*), count(*) FILTER (WHERE trim(text) = '') FROM pages WHERE material_id = ?`, id).Scan(&pages, &empty); err != nil {
+		if err := s.DB.QueryRow(`SELECT count(*), count(*) FILTER (WHERE trim(text) = '') FROM pages WHERE version_id = ?`, vid).Scan(&pages, &empty); err != nil {
 			t.Error(err)
 			return
 		}
@@ -235,7 +239,7 @@ func TestARealPDFIsReadIn(t *testing.T) {
 		if time.Now().After(next) {
 			next = next.Add(time.Minute)
 			var read, of int
-			if err := s.DB.QueryRow(`SELECT pages_read, page_count FROM materials WHERE id = ?`, id).Scan(&read, &of); err == nil {
+			if err := s.DB.QueryRow(`SELECT pages_read, page_count FROM versions WHERE id = ?`, vid).Scan(&read, &of); err == nil {
 				t.Logf("%s: %d of %d pages read", time.Since(began).Round(time.Second), read, of)
 			}
 		}
@@ -244,7 +248,7 @@ func TestARealPDFIsReadIn(t *testing.T) {
 	t.Logf("read in after %s (the kill and restart included)", time.Since(began).Round(time.Second))
 	report()
 	var pages int
-	if err := s.DB.QueryRow(`SELECT count(*) FROM pages WHERE material_id = ?`, id).Scan(&pages); err != nil || pages == 0 {
+	if err := s.DB.QueryRow(`SELECT count(*) FROM pages WHERE version_id = ?`, vid).Scan(&pages); err != nil || pages == 0 {
 		t.Fatalf("no pages were read (%v)", err)
 	}
 
@@ -281,13 +285,13 @@ func TestARealPDFIsReadIn(t *testing.T) {
 		if q = strings.TrimSpace(q); q == "" {
 			continue
 		}
-		hits, err := svc.Search(bg, id, q, 5)
+		hits, err := svc.Search(bg, vid, q, 5)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var b strings.Builder
 		for _, p := range hits {
-			text, err := svc.PageText(bg, id, p)
+			text, err := svc.PageText(bg, vid, p)
 			if err != nil {
 				t.Fatal(err)
 			}

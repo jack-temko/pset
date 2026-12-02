@@ -13,9 +13,9 @@ import (
 // rowsOwned are the rows that are no thing of the change log but go with
 // their owner: by a cascading foreign key, not the map.
 var rowsOwned = []struct{ table, column, parent string }{
-	{"pages", "material_id", "materials"},
-	{"sections", "material_id", "materials"},
-	{"embeddings", "material_id", "materials"},
+	{"pages", "version_id", "versions"},
+	{"sections", "version_id", "versions"},
+	{"embeddings", "version_id", "versions"},
 	{"calls", "step_id", "steps"},
 	{"study", "course_id", "courses"},
 }
@@ -32,6 +32,7 @@ var notLinks = map[string]string{
 	"steps.incident_id":    "the incident holding a step, while it is open; not a link",
 	"places.owner_id":      "a place goes with its owner: the purge sweeps places whose owner is gone",
 	"places.tab_id":        "a browser tab, not a row",
+	"materials.version_id": "a material names its own version, inside it: no link outside it to keep or hide",
 }
 
 // Every link names a table and column that exist; every owns-link to a
@@ -95,11 +96,12 @@ func world(t *testing.T, s *Store) {
 	now := db.Now()
 	for _, q := range []string{
 		`INSERT INTO courses (id, name, created_at) VALUES ('c', 'ECE 210', ?1)`,
-		`INSERT INTO materials (id, course_id, title, added_at) VALUES ('m', 'c', 'Book', ?1)`,
+		`INSERT INTO materials (id, course_id, title, version_id, added_at) VALUES ('m', 'c', 'Book', 'v', ?1)`,
+		`INSERT INTO versions (id, material_id, added_at) VALUES ('v', 'm', ?1)`,
 		`INSERT INTO sets (id, course_id, title, created_at) VALUES ('s1', 'c', 'Set 1', ?1), ('s2', 'c', 'Set 2', ?1)`,
 		`INSERT INTO questions (id, set_id, position, text, created_at) VALUES ('q1', 's1', 0, '3.12', ?1), ('q2', 's2', 0, 'Redo 3.12', ?1)`,
-		`INSERT INTO finds (id, question_id, material_id, page) VALUES ('f1', 'q1', 'm', 95)`,
-		`INSERT INTO finds (id, question_id, material_id, page, earlier_id) VALUES ('f2', 'q2', 'm', 95, 'f1')`,
+		`INSERT INTO finds (id, question_id, version_id, page) VALUES ('f1', 'q1', 'v', 95)`,
+		`INSERT INTO finds (id, question_id, version_id, page, earlier_id) VALUES ('f2', 'q2', 'v', 95, 'f1')`,
 		`INSERT INTO documents (id, owner_kind, owner_id) VALUES ('g1', 'question', 'q1')`,
 		`INSERT INTO turns (id, course_id, question, created_at) VALUES ('t', 'c', 'why?', ?1)`,
 		`INSERT INTO documents (id, owner_kind, owner_id) VALUES ('a', 'turn', 't')`,
@@ -219,7 +221,7 @@ func TestThePurgeKeepsACourseOthersPointInto(t *testing.T) {
 	write(t, s, `INSERT INTO courses (id, name, created_at) VALUES ('c2', 'MATH 285', ?)`, now)
 	write(t, s, `INSERT INTO sets (id, course_id, title, created_at) VALUES ('s3', 'c2', 'Set 1', ?)`, now)
 	write(t, s, `INSERT INTO questions (id, set_id, position, text, created_at) VALUES ('q3', 's3', 0, '1.1', ?)`, now)
-	write(t, s, `INSERT INTO finds (id, question_id, material_id, page) VALUES ('f3', 'q3', 'm', 3)`)
+	write(t, s, `INSERT INTO finds (id, question_id, version_id, page) VALUES ('f3', 'q3', 'v', 3)`)
 	write(t, s, `UPDATE courses SET removed_at = ? WHERE id = 'c'`, db.At(time.Now().Add(-2*Keep)))
 	must(t, s.Purge(bg, time.Now()))
 	var n int

@@ -20,6 +20,11 @@ export const ResourceCourse = "course";
  */
 export const ResourceMaterial = "material";
 /**
+ * ResourceVersion is one file of a material, as it was added: its pages
+ * and contents never change, so what was found on it stays put.
+ */
+export const ResourceVersion = "version";
+/**
  * ResourceSet is a problem set: the work.
  */
 export const ResourceSet = "set";
@@ -69,7 +74,7 @@ export const ResourceCondition = "condition";
  * they had not sent, for one thing.
  */
 export const ResourcePlace = "place";
-export type Resource = typeof ResourceCourse | typeof ResourceMaterial | typeof ResourceSet | typeof ResourceQuestion | typeof ResourceFind | typeof ResourceReading | typeof ResourceDocument | typeof ResourceTurn | typeof ResourceRead | typeof ResourceMemory | typeof ResourceStep | typeof ResourceIncident | typeof ResourceCondition | typeof ResourcePlace;
+export type Resource = typeof ResourceCourse | typeof ResourceMaterial | typeof ResourceVersion | typeof ResourceSet | typeof ResourceQuestion | typeof ResourceFind | typeof ResourceReading | typeof ResourceDocument | typeof ResourceTurn | typeof ResourceRead | typeof ResourceMemory | typeof ResourceStep | typeof ResourceIncident | typeof ResourceCondition | typeof ResourcePlace;
 /**
  * Op is what happened to a thing.
  */

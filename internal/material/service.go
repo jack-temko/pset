@@ -75,6 +75,13 @@ func New(c Config) *Service {
 		Run: s.add,
 		Try: func(sd action.Seed) Add { return Add{CourseID: sd.CourseID, UploadID: sd.UploadID} },
 	})
+	action.Add(c.Actions, action.Def[NewVersion]{
+		ID: "material.version", Name: "Upload a new version", Undoable: true, Costs: true,
+		Needs:  []condition.ID{condition.IDPDFReader},
+		Undone: "{name} is back to the version before.", Redone: "Put the new version of {name} back.",
+		Run: s.newVersion,
+		Try: func(sd action.Seed) NewVersion { return NewVersion{ID: sd.MaterialID, UploadID: sd.UploadID} },
+	})
 	action.Add(c.Actions, action.Def[Rename]{
 		ID: "material.rename", Name: "Rename material", Undoable: true,
 		Undone: "Renamed back to {name}.", Redone: "Renamed to {name} again.",
@@ -99,12 +106,21 @@ func New(c Config) *Service {
 	return s
 }
 
-func (s *Service) uploadsDir() string    { return filepath.Join(s.c.DataDir, "uploads") }
-func (s *Service) filesDir() string      { return filepath.Join(s.c.DataDir, "materials") }
-func (s *Service) path(id string) string { return filepath.Join(s.filesDir(), id+".pdf") }
+func (s *Service) uploadsDir() string { return filepath.Join(s.c.DataDir, "uploads") }
+func (s *Service) filesDir() string   { return filepath.Join(s.c.DataDir, "materials") }
 
-// File is where a material's PDF is kept.
-func (s *Service) File(id string) string       { return s.path(id) }
+// path is where a version's PDF is kept: a version's file never changes.
+func (s *Service) path(versionID string) string { return filepath.Join(s.filesDir(), versionID+".pdf") }
+
+// File is where a material's current version's PDF is kept.
+func (s *Service) File(ctx context.Context, materialID string) (string, error) {
+	r, err := s.get(ctx, materialID)
+	if err != nil {
+		return "", err
+	}
+	return s.path(r.VersionID), nil
+}
+
 func (s *Service) staged(id string) string     { return filepath.Join(s.uploadsDir(), id+".pdf") }
 func (s *Service) stagedMeta(id string) string { return filepath.Join(s.uploadsDir(), id+".json") }
 
@@ -199,15 +215,49 @@ func (s *Service) add(ctx context.Context, do *action.Do, in Add) error {
 	return err
 }
 
-// Adopted is an upload moved in as a material's file, waiting for its row:
+// newVersion makes a staged upload the material's current version, in the
+// student's action: the version it replaces is marked removed, so it stays
+// for whatever was found on it and Undo puts it back (ideas/material-
+// sources-grill.md, D7). The same file as the current version changes
+// nothing.
+func (s *Service) newVersion(ctx context.Context, do *action.Do, in NewVersion) error {
+	up, err := s.Adopt(in.UploadID)
+	if err != nil {
+		return err
+	}
+	err = do.Write(ctx, change.ResourceMaterial, in.ID, func(tx *sql.Tx) error {
+		var old, hash string
+		err := tx.QueryRowContext(ctx, `SELECT m.version_id, v.file_hash FROM materials m JOIN versions v ON v.id = m.version_id
+			WHERE m.id = ? AND `+store.Visible(change.ResourceMaterial, "m.id"), in.ID).Scan(&old, &hash)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			return errs.Gone.New("thing", "material")
+		case err != nil:
+			return errs.Database.Wrap(err)
+		case hash == up.st.Hash:
+			up.reused = true
+			return action.ErrUnchanged
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE versions SET removed_at = ? WHERE id = ?`, db.Now(), old); err != nil {
+			return errs.Database.Wrap(err)
+		}
+		return up.insertVersion(ctx, tx, in.ID)
+	})
+	up.Settle(err)
+	return err
+}
+
+// Adopted is an upload moved in as a version's file, waiting for its rows:
 // Insert it inside the write that makes the material, then Settle.
 type Adopted struct {
 	// ID is the material it becomes.
-	ID     string
-	s      *Service
-	upload string
-	st     staging
-	reused bool
+	ID string
+	// VersionID is the version it is the file of.
+	VersionID string
+	s         *Service
+	upload    string
+	st        staging
+	reused    bool
 }
 
 // Adopt moves a staged upload in as a new material's file, before the write
@@ -220,20 +270,20 @@ func (s *Service) Adopt(uploadID string) (*Adopted, error) {
 	if err != nil {
 		return nil, uploadGone.New()
 	}
-	a := &Adopted{ID: uuid.NewString(), s: s, upload: uploadID}
+	a := &Adopted{ID: uuid.NewString(), VersionID: uuid.NewString(), s: s, upload: uploadID}
 	if err := json.Unmarshal(raw, &a.st); err != nil {
 		return nil, errs.Data.Wrap(err)
 	}
 	if err := os.MkdirAll(s.filesDir(), 0o700); err != nil {
 		return nil, errs.Disk.Wrap(err)
 	}
-	if err := os.Rename(s.staged(uploadID), s.path(a.ID)); err != nil {
+	if err := os.Rename(s.staged(uploadID), s.path(a.VersionID)); err != nil {
 		return nil, uploadGone.Wrap(err)
 	}
 	// A rename keeps the upload's time; the sweep spares a file by its age,
 	// so it is made new as it moves in.
 	now := time.Now()
-	cleanup.Log("material: date a file moved in", os.Chtimes(s.path(a.ID), now, now))
+	cleanup.Log("material: date a file moved in", os.Chtimes(s.path(a.VersionID), now, now))
 	return a, nil
 }
 
@@ -252,8 +302,8 @@ func (a *Adopted) Insert(ctx context.Context, tx *sql.Tx, courseID string, reuse
 		return "", errs.Gone.New("thing", "course")
 	}
 	var have, title string
-	err := tx.QueryRowContext(ctx, `SELECT id, title FROM materials WHERE course_id = ? AND file_hash = ? AND removed_at = ''`,
-		courseID, a.st.Hash).Scan(&have, &title)
+	err := tx.QueryRowContext(ctx, `SELECT m.id, m.title FROM materials m JOIN versions v ON v.id = m.version_id
+		WHERE m.course_id = ? AND v.file_hash = ? AND m.removed_at = ''`, courseID, a.st.Hash).Scan(&have, &title)
 	switch {
 	case err == nil && reuse:
 		a.reused = true
@@ -265,28 +315,41 @@ func (a *Adopted) Insert(ctx context.Context, tx *sql.Tx, courseID string, reuse
 	}
 	// A sheet is pinned under Materials: detection never makes one the
 	// course's textbook, however many references it lists.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO materials (id, course_id, title, file_hash, textbook_set, added_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		a.ID, courseID, library.FilenameTitle(a.st.Name), a.st.Hash, reuse, db.Now()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO materials (id, course_id, title, textbook_set, added_at) VALUES (?, ?, ?, ?, ?)`,
+		a.ID, courseID, library.FilenameTitle(a.st.Name), reuse, db.Now()); err != nil {
 		return "", errs.Database.Wrap(err)
 	}
-	if a.s.c.Runner == nil {
-		return a.ID, nil
+	return a.ID, a.insertVersion(ctx, tx, a.ID)
+}
+
+// insertVersion adds the file as a version of materialID, makes it the
+// material's current one, and starts reading it in.
+func (a *Adopted) insertVersion(ctx context.Context, tx *sql.Tx, materialID string) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (id, material_id, file_hash, added_at) VALUES (?, ?, ?, ?)`,
+		a.VersionID, materialID, a.st.Hash, db.Now()); err != nil {
+		return errs.Database.Wrap(err)
 	}
-	return a.ID, a.s.c.Runner.Start(ctx, tx, change.ResourceMaterial, a.ID)
+	if _, err := tx.ExecContext(ctx, `UPDATE materials SET version_id = ? WHERE id = ?`, a.VersionID, materialID); err != nil {
+		return errs.Database.Wrap(err)
+	}
+	if a.s.c.Runner == nil {
+		return nil
+	}
+	return a.s.c.Runner.Start(ctx, tx, change.ResourceVersion, a.VersionID)
 }
 
 // Name is the upload's own file name.
 func (a *Adopted) Name() string { return a.st.Name }
 
 // Settle finishes after the write: a failed write puts the upload back to
-// add again, a material reused drops the copy, and a new one is read in.
+// add again, a file already there drops the copy, and a new one is read in.
 func (a *Adopted) Settle(err error) {
 	switch {
 	case err != nil:
-		cleanup.Log("material: put an upload back", os.Rename(a.s.path(a.ID), a.s.staged(a.upload)))
+		cleanup.Log("material: put an upload back", os.Rename(a.s.path(a.VersionID), a.s.staged(a.upload)))
 		return
 	case a.reused:
-		cleanup.Remove(a.s.path(a.ID))
+		cleanup.Remove(a.s.path(a.VersionID))
 	}
 	cleanup.Remove(a.s.stagedMeta(a.upload))
 	if a.s.c.Runner != nil {
@@ -362,7 +425,8 @@ func (s *Service) textbook(ctx context.Context, do *action.Do, in Textbook) erro
 	})
 }
 
-// row is a material as the steps read it.
+// row is a material with one of its versions (its current one, unless read
+// by version), as the steps read it.
 type row struct {
 	Material
 	Kind      string
@@ -371,12 +435,18 @@ type row struct {
 	pagesRead int
 }
 
-const columns = `id, seq, course_id, title, page_count, aspect, page_runs, problems, textbook, pages_read, added_at, removed_at, kind, page_width, renamed`
+// columns read a material m with a version v; the seq is the higher of the
+// two, as a version's change echoes to its material.
+const columns = `m.id, max(m.seq, v.seq), m.course_id, m.title, v.id, v.page_count, v.aspect, v.page_runs, v.problems, m.textbook,
+	v.pages_read, m.added_at, m.removed_at, v.kind, v.page_width, m.renamed`
+
+// withVersion joins each material to its current version.
+const withVersion = ` FROM materials m JOIN versions v ON v.id = m.version_id`
 
 func scanRow(sc interface{ Scan(...any) error }) (row, error) {
 	var r row
 	var runs, problems string
-	err := sc.Scan(&r.ID, &r.Seq, &r.CourseID, &r.Title, &r.PageCount, &r.Aspect, &runs, &problems, &r.Textbook,
+	err := sc.Scan(&r.ID, &r.Seq, &r.CourseID, &r.Title, &r.VersionID, &r.PageCount, &r.Aspect, &runs, &problems, &r.Textbook,
 		&r.pagesRead, &r.AddedAt, &r.RemovedAt, &r.Kind, &r.PageWidth, &r.Renamed)
 	if err != nil {
 		return row{}, err
@@ -395,12 +465,22 @@ func scanRow(sc interface{ Scan(...any) error }) (row, error) {
 	return r, nil
 }
 
-// get is one material, removed or not: a removed one stays readable while
-// a set uses it (D13).
+// get is one material with its current version, removed or not: a removed
+// one stays readable while a set uses it (D13).
 func (s *Service) get(ctx context.Context, id string) (row, error) {
-	r, err := scanRow(s.c.Store.DB.QueryRowContext(ctx, `SELECT `+columns+` FROM materials WHERE id = ?`, id))
+	r, err := scanRow(s.c.Store.DB.QueryRowContext(ctx, `SELECT `+columns+withVersion+` WHERE m.id = ?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return row{}, errs.Gone.New("thing", "material")
+	}
+	return r, errs.Database.Of(err)
+}
+
+// version is one version with its material, current or not: what a step and
+// an old find read.
+func (s *Service) version(ctx context.Context, id string) (row, error) {
+	r, err := scanRow(s.c.Store.DB.QueryRowContext(ctx, `SELECT `+columns+` FROM versions v JOIN materials m ON m.id = v.material_id WHERE v.id = ?`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return row{}, errs.Gone.New("thing", "version")
 	}
 	return r, errs.Database.Of(err)
 }
@@ -421,12 +501,12 @@ func (s *Service) List(ctx context.Context, courseID string) (Materials, error) 
 	// (track 5a); it is still a material, found and opened by its id. A
 	// sheet whose set and reads are all gone is listed again, and a
 	// textbook named as a sheet stays under Textbooks.
-	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT `+columns+` FROM materials
-		WHERE course_id = ? AND removed_at = ''
-		AND (textbook = 1 OR (
-			NOT EXISTS (SELECT 1 FROM sets WHERE sets.sheet_id = materials.id AND sets.removed_at = '')
-			AND NOT EXISTS (SELECT 1 FROM reads WHERE reads.sheet_id = materials.id AND reads.removed_at = '')))
-		ORDER BY added_at, id`, courseID)
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT `+columns+withVersion+`
+		WHERE m.course_id = ? AND m.removed_at = ''
+		AND (m.textbook = 1 OR (
+			NOT EXISTS (SELECT 1 FROM sets WHERE sets.sheet_id = m.id AND sets.removed_at = '')
+			AND NOT EXISTS (SELECT 1 FROM reads WHERE reads.sheet_id = m.id AND reads.removed_at = '')))
+		ORDER BY m.added_at, m.id`, courseID)
 	if err != nil {
 		return Materials{}, errs.Database.Wrap(err)
 	}
@@ -460,7 +540,7 @@ func (s *Service) wire(ctx context.Context, r row) (Material, error) {
 	m := r.Material
 	m.Steps = []step.Step{}
 	if s.c.Runner != nil {
-		steps, err := s.c.Runner.Steps(ctx, change.ResourceMaterial, r.ID)
+		steps, err := s.c.Runner.Steps(ctx, change.ResourceVersion, r.VersionID)
 		if err != nil {
 			return Material{}, err
 		}
@@ -486,7 +566,7 @@ func progress(done, total int, started string) *Progress {
 	return p
 }
 
-// Sweep clears files nothing names: a material purged from the store, and
+// Sweep clears files nothing names: a version purged from the store, and
 // uploads kept past a day. Run at start and with the daily purge.
 func (s *Service) Sweep(ctx context.Context) error {
 	entries, err := os.ReadDir(s.filesDir())
@@ -499,7 +579,7 @@ func (s *Service) Sweep(ctx context.Context) error {
 			continue
 		}
 		var n int
-		if err := s.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM materials WHERE id = ?`, id).Scan(&n); err != nil {
+		if err := s.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM versions WHERE id = ?`, id).Scan(&n); err != nil {
 			return errs.Database.Wrap(err)
 		}
 		// A file younger than a minute may be a material being added, its

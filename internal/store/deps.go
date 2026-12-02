@@ -43,6 +43,7 @@ type Link struct {
 // (rowsOwned).
 var Links = []Link{
 	{Child: change.ResourceMaterial, Parent: change.ResourceCourse, Table: "materials", Column: "course_id"},
+	{Child: change.ResourceVersion, Parent: change.ResourceMaterial, Table: "versions", Column: "material_id"},
 	{Child: change.ResourceSet, Parent: change.ResourceCourse, Table: "sets", Column: "course_id"},
 	{Child: change.ResourceTurn, Parent: change.ResourceCourse, Table: "turns", Column: "course_id"},
 	{Child: change.ResourceMemory, Parent: change.ResourceCourse, Table: "memories", Column: "course_id"},
@@ -53,7 +54,7 @@ var Links = []Link{
 	{Child: change.ResourceDocument, Parent: change.ResourceQuestion, Table: "documents", Column: "owner_id", KindColumn: "owner_kind"},
 	{Child: change.ResourceDocument, Parent: change.ResourceTurn, Table: "documents", Column: "owner_id", KindColumn: "owner_kind"},
 
-	{Child: change.ResourceFind, Parent: change.ResourceMaterial, Table: "finds", Column: "material_id", Kind: Refers},
+	{Child: change.ResourceFind, Parent: change.ResourceVersion, Table: "finds", Column: "version_id", Kind: Refers},
 	{Child: change.ResourceFind, Parent: change.ResourceFind, Table: "finds", Column: "earlier_id", Kind: Refers},
 	{Child: change.ResourceSet, Parent: change.ResourceMaterial, Table: "sets", Column: "sheet_id", Kind: Refers},
 	{Child: change.ResourceTurn, Parent: change.ResourceDocument, Table: "turns", Column: "answer_id", Kind: Refers},
@@ -225,8 +226,9 @@ type Count struct {
 }
 
 // uncounted are the kinds a removal's notice leaves out: a reading under
-// way is not something the student keeps, though it goes with its course.
-var uncounted = map[change.Resource]bool{change.ResourceRead: true}
+// way is not something the student keeps, though it goes with its course;
+// a material's versions are the material itself.
+var uncounted = map[change.Resource]bool{change.ResourceRead: true, change.ResourceVersion: true}
 
 // Owned counts what the thing of kind k with the id owns directly and is not
 // removed on its own: what a removal takes with it, for its notice ("and its

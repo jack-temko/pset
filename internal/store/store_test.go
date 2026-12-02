@@ -40,7 +40,7 @@ func must(t *testing.T, err error) {
 var ids = map[string]string{
 	"courses": "c1", "materials": "m1", "sets": "s1", "questions": "q1", "finds": "f1",
 	"readings": "r1", "documents": "d1", "turns": "t1", "memories": "y1", "incidents": "INC001",
-	"conditions": "key", "steps": "st1", "places": "pl1", "reads": "rd1",
+	"conditions": "key", "steps": "st1", "places": "pl1", "reads": "rd1", "versions": "v1",
 }
 
 // seed fills every logged table with one row, and a page and a section, as
@@ -51,13 +51,14 @@ func seed(t *testing.T, s *Store) int64 {
 	must(t, s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
 		for _, q := range []string{
 			`INSERT INTO courses (id, name, created_at) VALUES ('c1', 'Signals', '` + now + `')`,
-			`INSERT INTO materials (id, course_id, title, page_count, aspect, page_runs, added_at) VALUES ('m1', 'c1', 'Oppenheim', 3, 1.29, '[{"from":1,"to":3}]', '` + now + `')`,
-			`INSERT INTO pages (material_id, number, text) VALUES ('m1', 1, 'one'), ('m1', 2, 'two')`,
-			`INSERT INTO sections (id, material_id, title, page, position) VALUES ('sec1', 'm1', 'Chapter 1', 1, 0)`,
+			`INSERT INTO materials (id, course_id, title, version_id, added_at) VALUES ('m1', 'c1', 'Oppenheim', 'v1', '` + now + `')`,
+			`INSERT INTO versions (id, material_id, page_count, aspect, page_runs, added_at) VALUES ('v1', 'm1', 3, 1.29, '[{"from":1,"to":3}]', '` + now + `')`,
+			`INSERT INTO pages (version_id, number, text) VALUES ('v1', 1, 'one'), ('v1', 2, 'two')`,
+			`INSERT INTO sections (id, version_id, title, page, position) VALUES ('sec1', 'v1', 'Chapter 1', 1, 0)`,
 			`INSERT INTO sets (id, course_id, title, due, created_at) VALUES ('s1', 'c1', 'Problem set 4', '2026-11-20', '` + now + `')`,
 			`INSERT INTO questions (id, set_id, position, text, label, notes, created_at) VALUES ('q1', 's1', 0, '1.3', '1.3', '[["Show work"]]', '` + now + `')`,
 			`INSERT INTO questions (id, set_id, position, text, label, created_at) VALUES ('q2', 's1', 1, '1.4', '1.4', '` + now + `')`,
-			`INSERT INTO finds (id, question_id, material_id, page, boxes, statement) VALUES ('f1', 'q1', 'm1', 2, '[{"page":2,"x":0.1}]', '[["Find x."]]')`,
+			`INSERT INTO finds (id, question_id, version_id, page, boxes, statement) VALUES ('f1', 'q1', 'v1', 2, '[{"page":2,"x":0.1}]', '[["Find x."]]')`,
 			`INSERT INTO readings (id, question_id, lines, doubts) VALUES ('r1', 'q1', '[["R = 2 ohm"]]', '[0]')`,
 			`INSERT INTO documents (id, owner_kind, owner_id, blocks, state) VALUES ('d1', 'question', 'q1', '[{"type":"para"}]', 'done')`,
 			`INSERT INTO turns (id, course_id, question, about, created_at) VALUES ('t1', 'c1', 'What is a pole?', '{"label":"1.3"}', '` + now + `')`,
@@ -167,6 +168,7 @@ var fixed = map[string]any{
 	"documents.state": "stopped", "steps.state": "failed", "documents.owner_kind": "turn",
 	"materials.course_id": nil, "sets.course_id": nil, "questions.set_id": nil, "finds.question_id": nil,
 	"readings.question_id": nil, "turns.course_id": nil, "memories.course_id": nil, "reads.course_id": nil,
+	"versions.material_id": nil,
 }
 
 func readFile(name string) (string, error) {

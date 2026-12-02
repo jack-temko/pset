@@ -19,6 +19,10 @@ type Material struct {
 	// Title is its name as the student sees it: the file's own title, until
 	// the student renames it.
 	Title string `json:"title"`
+	// VersionID is its current version: the file its pages, contents and
+	// steps are of. Its page images are served by version, so a newer version
+	// never shows under an old find (GET /api/versions/{id}/pages/{n}/image).
+	VersionID string `json:"versionId"`
 	// PageCount is how many pages it has; 0 until it has been examined.
 	PageCount int `json:"pageCount"`
 	// Aspect is a page's height over its width, so a page holds its box
@@ -38,8 +42,8 @@ type Material struct {
 	// Progress is how far its import has got, while it is being read in;
 	// absent once its pages are all read.
 	Progress *Progress `json:"progress,omitempty"`
-	// Steps is its import, in order: examine, read pages, contents,
-	// numbering, search. Never null.
+	// Steps is its current version's import, in order: examine, read pages,
+	// contents, numbering, search. Never null.
 	Steps []step.Step `json:"steps"`
 	// AddedAt is when it was added (RFC 3339).
 	AddedAt string `json:"addedAt"`
@@ -87,6 +91,8 @@ type ContentsEntry struct {
 type Contents struct {
 	// MaterialID is the material they belong to.
 	MaterialID string `json:"materialId"`
+	// VersionID is the version they were read from: its current one.
+	VersionID string `json:"versionId"`
 	// Entries is the top-level headings. Never null.
 	Entries []ContentsEntry `json:"entries"`
 }
@@ -106,6 +112,13 @@ type (
 	// reading it in.
 	Add struct {
 		CourseID string `json:"courseId"`
+		UploadID string `json:"uploadId"`
+	}
+	// NewVersion makes a staged upload the material's current version: a
+	// corrected sheet or a new edition. What was found on the version before
+	// stays on it; Undo puts the version before back.
+	NewVersion struct {
+		ID       string `json:"id"`
 		UploadID string `json:"uploadId"`
 	}
 	// Rename gives a material a new title; reading it in never writes

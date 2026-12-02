@@ -143,7 +143,7 @@ func TestUndoingAnAddRemovesIt(t *testing.T) {
 	exec(t, s, change.ActorStudent, "box",
 		`INSERT INTO questions (id, set_id, position, text, created_at) VALUES ('q4', 's1', 3, '1.6', 'now')`,
 		`INSERT INTO readings (id, question_id) VALUES ('r4', 'q4')`,
-		`INSERT INTO finds (id, question_id, material_id, page) VALUES ('f4', 'q4', 'm1', 1)`)
+		`INSERT INTO finds (id, question_id, version_id, page) VALUES ('f4', 'q4', 'v1', 1)`)
 	if _, err := s.Undo(bg, "box", "u2"); err != nil {
 		t.Fatalf("undoing an add with its reading and find: %v", err)
 	}
@@ -467,6 +467,33 @@ func TestUndoingAnAddIgnoresWhatPSetWroteToIt(t *testing.T) {
 	}
 }
 
+// An action that started steps (adding a problem starts its find) undoes:
+// the steps stay, paused while their subject is hidden, and a redo carries
+// them on.
+func TestUndoingAnActionThatStartedStepsLeavesThem(t *testing.T) {
+	s := open(t)
+	seed(t, s)
+	must(t, s.Write(bg, change.ActorStudent, "add", func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO questions (id, set_id, position, text, created_at) VALUES ('q7', 's1', 6, '2.3', 'now')`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO steps (id, subject_kind, subject_id, name, position, state, created_at) VALUES ('st7', 'question', 'q7', 'find', 0, 'waiting', 'now')`)
+		return err
+	}))
+	if _, err := s.Undo(bg, "add", "u"); err != nil {
+		t.Fatalf("undoing an add that started a step: %v", err)
+	}
+	if count(t, s, `SELECT count(*) FROM questions WHERE id = 'q7' AND removed_at != ''`) != 1 || count(t, s, `SELECT count(*) FROM steps WHERE id = 'st7'`) != 1 {
+		t.Fatal("the undo did not hide the problem, or took its step")
+	}
+	if _, err := s.Undo(bg, "u", "r"); err != nil {
+		t.Fatalf("redoing it: %v", err)
+	}
+	if count(t, s, `SELECT count(*) FROM questions WHERE id = 'q7' AND removed_at = ''`) != 1 {
+		t.Fatal("the redo did not bring the problem back")
+	}
+}
+
 func TestAThingMadeAndChangedInOneBatchIsNew(t *testing.T) {
 	s := open(t)
 	mark := seed(t, s)
@@ -618,7 +645,7 @@ func TestPurgeTakesARemovedCourseWholeAndKeepsOpenIncidents(t *testing.T) {
 		`INSERT INTO incidents (id, error, kind, born, first_at, last_at, state, resolved_at) VALUES ('NEW001', '{}', 'ours', 'step', 'x', 'x', 'healed', '`+db.Now()+`')`)
 	exec(t, s, change.ActorStudent, "rm", `UPDATE courses SET removed_at = '`+old+`' WHERE id = 'c1'`)
 	must(t, s.Purge(bg, time.Now()))
-	for _, name := range []string{"courses", "materials", "pages", "sections", "sets", "questions", "finds", "readings", "documents", "turns", "memories", "steps", "calls"} {
+	for _, name := range []string{"courses", "materials", "versions", "pages", "sections", "sets", "questions", "finds", "readings", "documents", "turns", "memories", "steps", "calls"} {
 		if n := count(t, s, `SELECT count(*) FROM `+name); n != 0 {
 			t.Errorf("%d rows of %s outlived their course", n, name)
 		}
