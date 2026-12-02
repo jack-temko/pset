@@ -361,6 +361,15 @@ offers Undo only when the action's reply carries an `action`.
     its steps has `incidentId` equal to the incident's id. The backend offered
     `waiting: Step[]` on the trace; not needed while the material view shows it.
 
+**Backend changes the screens follow** (from the backend session):
+
+- Material versions (#123, `ideas/material-sources-grill.md` D7): a material's pages
+  are shown under its `versionId`, from `GET /api/versions/{versionId}/pages/{n}/image?w=`
+  (cached for good), not `/api/materials/{id}/pages/...`. `material.version
+  {id, uploadId}` uploads a new version (undoable, stages through `POST /api/uploads`).
+  Import steps are on subject kind `version`; `Material.steps` is still where to read
+  them. Undo of `material.add` works while it is being read in.
+
 **9. Cut over.**
 
 - The old screens and their API go. `tools/testlib`, `fixturelib`, `samplegen` and
