@@ -179,6 +179,17 @@ func (e *env) vid(id string) string {
 	return v
 }
 
+// write runs one statement as PSet, as a step would.
+func (e *env) write(q string, args ...any) {
+	e.t.Helper()
+	if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
+		_, err := tx.Exec(q, args...)
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
 func (e *env) count(q string, args ...any) int {
 	e.t.Helper()
 	var n int
@@ -558,7 +569,7 @@ func TestDetectionShelvesUntilTheStudentMovesIt(t *testing.T) {
 		}
 	}
 	textbook := func(id string) bool {
-		return e.count(`SELECT textbook FROM materials WHERE id = ?`, id) == 1
+		return e.count(`SELECT `+store.MaterialTextbook+` FROM materials m JOIN versions v ON v.id = m.version_id WHERE m.id = ?`, id) == 1
 	}
 	if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
 		for _, id := range []string{"m1", "m2", "m3"} {
@@ -1099,43 +1110,44 @@ func TestUndoingAnAddWhileItIsReadIn(t *testing.T) {
 	e.wait(done.ID, step.NameSearch, step.StateDone)
 }
 
-// A step of a version already replaced (one running when the new version
-// came) names and shelves nothing: only the current version speaks for its
-// material.
-func TestAReplacedVersionSpeaksForNothing(t *testing.T) {
+// The title and shelf the import found belong to the version: undoing a
+// new version brings back the old one's, and while a new version is read
+// in, the material keeps the shelf and numbering of the one before.
+func TestTheTitleAndShelfAreTheVersions(t *testing.T) {
 	e := newEnv(t)
-	if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
-		for _, q := range []string{
-			`INSERT INTO materials (id, course_id, title, version_id, added_at) VALUES ('m1', 'c1', 'Notes', 'v1', 'now')`,
-			`INSERT INTO versions (id, material_id, added_at, removed_at) VALUES ('v0', 'm1', 'now', 'now')`,
-			`INSERT INTO versions (id, material_id, added_at) VALUES ('v1', 'm1', 'now')`,
-		} {
-			if _, err := tx.Exec(q); err != nil {
-				return err
-			}
-		}
-		old := row{Material: Material{ID: "m1", VersionID: "v0"}}
-		if err := name(bg, tx, old, "Old title"); err != nil {
-			return err
-		}
-		return shelve(bg, tx, old, true)
-	}); err != nil {
+	id := e.add("sample-digital.pdf")
+	first := e.vid(id)
+	e.write(`UPDATE versions SET title = 'Boyce', textbook = 1, problems = '{"form":"section"}' WHERE id = ?`, first)
+	in, err := json.Marshal(NewVersion{ID: id, UploadID: e.stage("sample-flat.pdf")})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if e.count(`SELECT count(*) FROM materials WHERE id = 'm1' AND title = 'Notes' AND textbook = 0`) != 1 {
-		t.Fatal("a replaced version named or shelved its material")
-	}
-	if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
-		cur := row{Material: Material{ID: "m1", VersionID: "v1"}}
-		if err := name(bg, tx, cur, "New title"); err != nil {
-			return err
-		}
-		return shelve(bg, tx, cur, true)
-	}); err != nil {
+	done, err := e.c.Run(bg, "material.version", in)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if e.count(`SELECT count(*) FROM materials WHERE id = 'm1' AND title = 'New title' AND textbook = 1`) != 1 {
-		t.Fatal("the current version did not name and shelve its material")
+	// The new version is not read in yet (no runner): named for its file,
+	// shelf and numbering still the first version's.
+	m, err := e.svc.Get(bg, id)
+	if err != nil || m.Title != "sample flat" || !m.Textbook || m.Problems == nil {
+		t.Fatalf("while the new version is read in: %q textbook %v problems %v, %v", m.Title, m.Textbook, m.Problems, err)
+	}
+	// Read in: not a textbook, and its pages named it.
+	second := e.vid(id)
+	e.write(`UPDATE versions SET title = 'Lecture notes', textbook = 0 WHERE id = ?`, second)
+	if m, err = e.svc.Get(bg, id); err != nil || m.Title != "Lecture notes" || m.Textbook || m.Problems != nil {
+		t.Fatalf("with the new version read in: %q textbook %v problems %v, %v", m.Title, m.Textbook, m.Problems, err)
+	}
+	if _, err := e.c.Undo(bg, done.Action, false); err != nil {
+		t.Fatal(err)
+	}
+	if m, err = e.svc.Get(bg, id); err != nil || m.Title != "Boyce" || !m.Textbook || m.Problems == nil {
+		t.Fatalf("after the undo: %q textbook %v problems %v, %v", m.Title, m.Textbook, m.Problems, err)
+	}
+	// The student's own title and shelf stand over any version's.
+	e.write(`UPDATE materials SET title = 'Mine', renamed = 1, textbook = 0, textbook_set = 1 WHERE id = ?`, id)
+	if m, err = e.svc.Get(bg, id); err != nil || m.Title != "Mine" || m.Textbook {
+		t.Fatalf("with the student's own: %q textbook %v, %v", m.Title, m.Textbook, err)
 	}
 }
 

@@ -211,6 +211,11 @@ func TestEveryColumnIsClassifiedOnce(t *testing.T) {
 				t.Errorf("%s classifies %s, which it does not have", tb.Name, c)
 			}
 		}
+		for _, c := range tb.Reread {
+			if !slices.Contains(tb.Student, c) {
+				t.Errorf("%s rereads %s, which is not the student's", tb.Name, c)
+			}
+		}
 		if _, ok := cols["seq"]; !ok {
 			t.Errorf("%s has no seq", tb.Name)
 		}

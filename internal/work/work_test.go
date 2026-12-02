@@ -52,8 +52,8 @@ func newEnv(t *testing.T) *env {
 		t.Fatal(err)
 	}
 	e.write(`INSERT INTO courses (id, name, created_at) VALUES ('c1', 'MATH 285', ?)`, db.Now())
-	e.write(`INSERT INTO materials (id, course_id, title, textbook, version_id, added_at) VALUES ('m1', 'c1', 'Boyce', 1, 'v1', ?)`, db.Now())
-	e.write(`INSERT INTO versions (id, material_id, problems, added_at) VALUES ('v1', 'm1', ?, ?)`, string(style), db.Now())
+	e.write(`INSERT INTO materials (id, course_id, version_id, added_at) VALUES ('m1', 'c1', 'v1', ?)`, db.Now())
+	e.write(`INSERT INTO versions (id, material_id, title, textbook, problems, added_at) VALUES ('v1', 'm1', 'Boyce', 1, ?, ?)`, string(style), db.Now())
 	return e
 }
 

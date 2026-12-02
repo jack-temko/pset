@@ -81,8 +81,8 @@ func newIdleReadEnv(t *testing.T) *readEnv {
 	e.svc = New(Config{Store: s, Actions: e.c, Runner: e.r, Materials: e.mats})
 	style := `{"form":"section","where":"chapter"}`
 	e.write(`INSERT INTO courses (id, name, created_at) VALUES ('c1', 'MATH 285', ?)`, db.Now())
-	e.write(`INSERT INTO materials (id, course_id, title, textbook, version_id, added_at) VALUES ('m1', 'c1', 'Boyce', 1, 'v1', ?)`, db.Now())
-	e.write(`INSERT INTO versions (id, material_id, problems, added_at) VALUES ('v1', 'm1', ?, ?)`, style, db.Now())
+	e.write(`INSERT INTO materials (id, course_id, version_id, added_at) VALUES ('m1', 'c1', 'v1', ?)`, db.Now())
+	e.write(`INSERT INTO versions (id, material_id, title, textbook, problems, added_at) VALUES ('v1', 'm1', 'Boyce', 1, ?, ?)`, style, db.Now())
 	return e
 }
 
@@ -445,15 +445,15 @@ func TestTheTextbookAReadGoesBy(t *testing.T) {
 		t.Fatalf("a sheet: textbook %v, pinned %v", shelved, pinned)
 	}
 	e.write(`UPDATE materials SET textbook = 1, added_at = '0' WHERE id = ?`, r.SheetID)
-	e.write(`UPDATE versions SET problems = '{"form":"section"}' WHERE material_id = ?`, r.SheetID)
+	e.write(`UPDATE versions SET problems = '{"form":"section"}', textbook = 1 WHERE material_id = ?`, r.SheetID)
 	title, _, err := textbook(bg, e.s.DB, "c1")
 	if err != nil || title != "Boyce" {
 		t.Fatalf("the textbook a read goes by: %q, %v", title, err)
 	}
 	// A newer textbook whose numbering is known goes before an older one
 	// still being read in.
-	e.write(`INSERT INTO materials (id, course_id, title, textbook, version_id, added_at) VALUES ('m2', 'c1', 'Strang', 1, 'v2', ?)`, db.Now())
-	e.write(`INSERT INTO versions (id, material_id, problems, added_at) VALUES ('v2', 'm2', '{"form":"section"}', ?)`, db.Now())
+	e.write(`INSERT INTO materials (id, course_id, version_id, added_at) VALUES ('m2', 'c1', 'v2', ?)`, db.Now())
+	e.write(`INSERT INTO versions (id, material_id, title, textbook, problems, added_at) VALUES ('v2', 'm2', 'Strang', 1, '{"form":"section"}', ?)`, db.Now())
 	if title, _, err := textbook(bg, e.s.DB, "c1"); err != nil || title != "Strang" {
 		t.Fatalf("with a newer textbook whose numbering is known: %q, %v", title, err)
 	}

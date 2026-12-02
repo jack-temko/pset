@@ -29,17 +29,20 @@ CREATE TABLE courses (
 CREATE TABLE materials (
 	id         TEXT PRIMARY KEY,
 	course_id  TEXT NOT NULL REFERENCES courses (id) ON DELETE CASCADE,
-	title      TEXT NOT NULL,
+	-- The student's own title, once renamed; until then the material is
+	-- called what its current version read in (versions.title).
+	title      TEXT NOT NULL DEFAULT '',
 	-- The version the material is now: its file and pages
 	-- (ideas/material-sources-grill.md, D7). The student's, so Undo of a new
 	-- version moves it back.
 	version_id TEXT NOT NULL DEFAULT '',
+	-- The student's own shelf (1 Textbooks), once textbook_set.
 	textbook   INTEGER NOT NULL DEFAULT 0,
-	-- 1 once the student renamed it: reading its title never writes over
-	-- theirs. The student's, so undoing the rename lets PSet name it again.
+	-- 1 once the student renamed it: its title is theirs from then on. The
+	-- student's, so undoing the rename gives it its version's title again.
 	renamed    INTEGER NOT NULL DEFAULT 0,
 	-- 1 once the student put it under Textbooks or Materials themselves:
-	-- detection then leaves textbook alone.
+	-- its shelf is theirs from then on, whatever detection finds.
 	textbook_set INTEGER NOT NULL DEFAULT 0,
 	added_at   TEXT NOT NULL,
 	removed_at TEXT NOT NULL DEFAULT '',
@@ -56,6 +59,14 @@ CREATE TABLE versions (
 	id          TEXT PRIMARY KEY,
 	material_id TEXT NOT NULL REFERENCES materials (id) ON DELETE CASCADE,
 	file_hash   TEXT NOT NULL DEFAULT '',
+	-- What reading this file in found, which the material shows unless the
+	-- student set their own (store.MaterialTitle, store.MaterialTextbook):
+	-- its name (the file's, then the one read off its pages), and whether
+	-- it numbers its problems like a textbook (-1 until detection has run).
+	-- A version's own, so moving the material between versions moves these
+	-- with it.
+	title       TEXT NOT NULL DEFAULT '',
+	textbook    INTEGER NOT NULL DEFAULT -1,
 	page_count  INTEGER NOT NULL DEFAULT 0,
 	aspect      REAL NOT NULL DEFAULT 0,
 	page_runs   TEXT NOT NULL DEFAULT '[]',
@@ -448,13 +459,17 @@ var (
 			Meta:     []string{"added_at", "seq"},
 			Removed:  "removed_at",
 			Wire:     map[string]Field{"textbook": {"textbook", truth}},
+			// The title and shelf the page shows are the student's own or
+			// the version's, whichever holds: their columns alone are not
+			// what the page has.
+			Reread: []string{"title", "textbook", "renamed", "textbook_set"},
 		},
 		{
 			Name: "versions", Kind: change.ResourceVersion,
 			CourseID: "(SELECT course_id FROM materials WHERE id = {r}.material_id)",
 			// Replacing a version removes it, in the student's action.
 			Student: []string{"removed_at"},
-			PSet:    []string{"material_id", "file_hash", "page_count", "aspect", "page_runs", "problems", "pages_read", "kind", "page_width"},
+			PSet:    []string{"material_id", "file_hash", "title", "textbook", "page_count", "aspect", "page_runs", "problems", "pages_read", "kind", "page_width"},
 			Meta:    []string{"added_at", "seq"},
 			Removed: "removed_at",
 			JSON:    []string{"page_runs", "problems"},
@@ -465,7 +480,7 @@ var (
 			Echo: &Echo{
 				Table: "materials", Kind: change.ResourceMaterial,
 				ID: "{r}.material_id", CourseID: "(SELECT course_id FROM materials WHERE id = {r}.material_id)",
-				Cols: []string{"page_count", "aspect", "page_runs", "problems", "pages_read", "kind", "page_width", "removed_at"},
+				Cols: []string{"title", "textbook", "page_count", "aspect", "page_runs", "problems", "pages_read", "kind", "page_width", "removed_at"},
 			},
 		},
 		{

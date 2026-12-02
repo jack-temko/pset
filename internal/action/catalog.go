@@ -376,7 +376,7 @@ func (c *Catalog) blocked(ctx context.Context, d *def) error {
 var names = map[change.Resource]string{
 	change.ResourceCourse:   `SELECT name FROM courses WHERE id = ?`,
 	change.ResourceSet:      `SELECT title FROM sets WHERE id = ?`,
-	change.ResourceMaterial: `SELECT title FROM materials WHERE id = ?`,
+	change.ResourceMaterial: `SELECT ` + store.MaterialTitle + ` FROM materials m JOIN versions v ON v.id = m.version_id WHERE m.id = ?`,
 	change.ResourceQuestion: `SELECT CASE label WHEN '' THEN text ELSE label END FROM questions WHERE id = ?`,
 }
 

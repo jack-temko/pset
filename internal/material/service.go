@@ -241,7 +241,7 @@ func (s *Service) newVersion(ctx context.Context, do *action.Do, in NewVersion) 
 		// Another material in the course already is this file: the same
 		// refusal as adding it twice.
 		var other, title string
-		err = tx.QueryRowContext(ctx, `SELECT m.id, m.title FROM materials m JOIN versions v ON v.id = m.version_id
+		err = tx.QueryRowContext(ctx, `SELECT m.id, `+store.MaterialTitle+` FROM materials m JOIN versions v ON v.id = m.version_id
 			WHERE m.course_id = ? AND m.id != ? AND v.file_hash = ? AND m.removed_at = ''`, courseID, in.ID, up.st.Hash).Scan(&other, &title)
 		switch {
 		case err == nil:
@@ -313,7 +313,7 @@ func (a *Adopted) Insert(ctx context.Context, tx *sql.Tx, courseID string, reuse
 		return "", errs.Gone.New("thing", "course")
 	}
 	var have, title string
-	err := tx.QueryRowContext(ctx, `SELECT m.id, m.title FROM materials m JOIN versions v ON v.id = m.version_id
+	err := tx.QueryRowContext(ctx, `SELECT m.id, `+store.MaterialTitle+` FROM materials m JOIN versions v ON v.id = m.version_id
 		WHERE m.course_id = ? AND v.file_hash = ? AND m.removed_at = ''`, courseID, a.st.Hash).Scan(&have, &title)
 	switch {
 	case err == nil && reuse:
@@ -329,8 +329,8 @@ func (a *Adopted) Insert(ctx context.Context, tx *sql.Tx, courseID string, reuse
 	// The material names its version from the start, in the row it is
 	// created with: an Undo of the add hides it and leaves the name, so a
 	// removed material stays readable.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO materials (id, course_id, title, version_id, textbook_set, added_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		a.ID, courseID, library.FilenameTitle(a.st.Name), a.VersionID, reuse, db.Now()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO materials (id, course_id, version_id, textbook_set, added_at) VALUES (?, ?, ?, ?, ?)`,
+		a.ID, courseID, a.VersionID, reuse, db.Now()); err != nil {
 		return "", errs.Database.Wrap(err)
 	}
 	return a.ID, a.insertVersion(ctx, tx, a.ID, false)
@@ -340,8 +340,9 @@ func (a *Adopted) Insert(ctx context.Context, tx *sql.Tx, courseID string, reuse
 // reading it in; move makes it the material's current one, for a material
 // that already names another.
 func (a *Adopted) insertVersion(ctx context.Context, tx *sql.Tx, materialID string, move bool) error {
-	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (id, material_id, file_hash, added_at) VALUES (?, ?, ?, ?)`,
-		a.VersionID, materialID, a.st.Hash, db.Now()); err != nil {
+	// Named for its file until its pages say better.
+	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (id, material_id, file_hash, title, added_at) VALUES (?, ?, ?, ?, ?)`,
+		a.VersionID, materialID, a.st.Hash, library.FilenameTitle(a.st.Name), db.Now()); err != nil {
 		return errs.Database.Wrap(err)
 	}
 	if move {
@@ -395,7 +396,7 @@ func (s *Service) rename(ctx context.Context, do *action.Do, in Rename) error {
 	}
 	return do.Write(ctx, change.ResourceMaterial, in.ID, func(tx *sql.Tx) error {
 		var cur string
-		err := tx.QueryRowContext(ctx, `SELECT title FROM materials WHERE id = ? AND removed_at = ''`, in.ID).Scan(&cur)
+		err := tx.QueryRowContext(ctx, `SELECT `+store.MaterialTitle+withVersion+` WHERE m.id = ? AND m.removed_at = ''`, in.ID).Scan(&cur)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return errs.Gone.New("thing", "material")
@@ -404,8 +405,8 @@ func (s *Service) rename(ctx context.Context, do *action.Do, in Rename) error {
 		case cur == t:
 			return action.ErrUnchanged
 		}
-		// renamed is the material's own mark: reading its title in never
-		// writes over the student's.
+		// From now on the title is the student's, whatever a version reads
+		// in; undoing the rename gives the version's back.
 		res, err := tx.ExecContext(ctx, `UPDATE materials SET title = ?, renamed = 1 WHERE id = ? AND removed_at = ''`, t, in.ID)
 		return action.One(res, err, "material")
 	})
@@ -425,7 +426,7 @@ func (s *Service) remove(ctx context.Context, do *action.Do, in Remove) error {
 func (s *Service) textbook(ctx context.Context, do *action.Do, in Textbook) error {
 	return do.Write(ctx, change.ResourceMaterial, in.ID, func(tx *sql.Tx) error {
 		var is, set bool
-		err := tx.QueryRowContext(ctx, `SELECT textbook, textbook_set FROM materials WHERE id = ? AND removed_at = ''`, in.ID).Scan(&is, &set)
+		err := tx.QueryRowContext(ctx, `SELECT `+store.MaterialTextbook+`, m.textbook_set`+withVersion+` WHERE m.id = ? AND m.removed_at = ''`, in.ID).Scan(&is, &set)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return errs.Gone.New("thing", "material")
@@ -448,14 +449,16 @@ type row struct {
 	Material
 	Kind      string
 	PageWidth float64
-	Renamed   bool
+	// named is the version's own title, what the material shows unless
+	// renamed.
+	named     string
 	pagesRead int
 }
 
 // columns read a material m with a version v; the seq is the higher of the
 // two, as a version's change echoes to its material.
-const columns = `m.id, max(m.seq, v.seq), m.course_id, m.title, v.id, v.page_count, v.aspect, v.page_runs, v.problems, m.textbook,
-	v.pages_read, m.added_at, m.removed_at, v.kind, v.page_width, m.renamed`
+const columns = `m.id, max(m.seq, v.seq), m.course_id, ` + store.MaterialTitle + `, v.id, v.page_count, v.aspect, v.page_runs, ` + store.MaterialProblems + `, ` + store.MaterialTextbook + `,
+	v.pages_read, m.added_at, m.removed_at, v.kind, v.page_width, v.title`
 
 // withVersion joins each material to its current version.
 const withVersion = ` FROM materials m JOIN versions v ON v.id = m.version_id`
@@ -464,7 +467,7 @@ func scanRow(sc interface{ Scan(...any) error }) (row, error) {
 	var r row
 	var runs, problems string
 	err := sc.Scan(&r.ID, &r.Seq, &r.CourseID, &r.Title, &r.VersionID, &r.PageCount, &r.Aspect, &runs, &problems, &r.Textbook,
-		&r.pagesRead, &r.AddedAt, &r.RemovedAt, &r.Kind, &r.PageWidth, &r.Renamed)
+		&r.pagesRead, &r.AddedAt, &r.RemovedAt, &r.Kind, &r.PageWidth, &r.named)
 	if err != nil {
 		return row{}, err
 	}
@@ -520,7 +523,7 @@ func (s *Service) List(ctx context.Context, courseID string) (Materials, error) 
 	// textbook named as a sheet stays under Textbooks.
 	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT `+columns+withVersion+`
 		WHERE m.course_id = ? AND m.removed_at = ''
-		AND (m.textbook = 1 OR (
+		AND (`+store.MaterialTextbook+` = 1 OR (
 			NOT EXISTS (SELECT 1 FROM sets WHERE sets.sheet_id = m.id AND sets.removed_at = '')
 			AND NOT EXISTS (SELECT 1 FROM reads WHERE reads.sheet_id = m.id AND reads.removed_at = '')))
 		ORDER BY m.added_at, m.id`, courseID)

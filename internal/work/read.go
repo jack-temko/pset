@@ -149,10 +149,10 @@ func textbook(ctx context.Context, q interface {
 	var raw string
 	// The oldest whose numbering is known, else the oldest still being
 	// read in (its title is known, its numbering not yet). Never a sheet.
-	err = q.QueryRowContext(ctx, `SELECT m.title, v.problems FROM materials m JOIN versions v ON v.id = m.version_id
-		WHERE m.course_id = ? AND m.textbook = 1 AND m.removed_at = ''
+	err = q.QueryRowContext(ctx, `SELECT `+store.MaterialTitle+`, `+store.MaterialProblems+` AS problems FROM materials m JOIN versions v ON v.id = m.version_id
+		WHERE m.course_id = ? AND `+store.MaterialTextbook+` = 1 AND m.removed_at = ''
 		AND NOT EXISTS (SELECT 1 FROM sets WHERE sets.sheet_id = m.id) AND NOT EXISTS (SELECT 1 FROM reads WHERE reads.sheet_id = m.id)
-		ORDER BY v.problems = 'null', m.added_at, m.id LIMIT 1`, courseID).Scan(&title, &raw)
+		ORDER BY problems = 'null', m.added_at, m.id LIMIT 1`, courseID).Scan(&title, &raw)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", st, nil

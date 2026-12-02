@@ -179,6 +179,22 @@ func TestAQuestionsChangeEchoesToItsSet(t *testing.T) {
 	}
 }
 
+// A material's title and shelf are the student's or its version's: a
+// rename is sent for the page to read again, never as a patch, so undoing
+// it does not show the stored column the version's title stands over.
+func TestAMaterialsTitleIsReadAgain(t *testing.T) {
+	s := open(t)
+	mark := seed(t, s)
+	exec(t, s, change.ActorStudent, "r", `UPDATE materials SET title = 'Mine', renamed = 1 WHERE id = 'm1'`)
+	cs, err := s.Since(bg, mark, 100)
+	must(t, err)
+	for _, c := range cs {
+		if c.Kind == change.ResourceMaterial && c.ID == "m1" && c.After != nil {
+			t.Fatalf("a rename was sent as a patch: %s", c.After)
+		}
+	}
+}
+
 func TestSinceCollapsesAndSaysWhatToPatch(t *testing.T) {
 	s := open(t)
 	mark := seed(t, s)

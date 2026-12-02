@@ -41,9 +41,12 @@ the same change, and a migration that alters a logged table drops its triggers a
 makes them again from `Schema`.
 
 Pages and sections are logged through their version (`pages_read`, `page_count`, which
-echo to the material),
-never row by row: per row, a 700-page import was a quarter to a half slower in the
+echo to the material, as its title, shelf and removal do), never row by row: per row, a 700-page import was a quarter to a half slower in the
 spike. Only their deletes are guarded.
+
+A `Reread` column is a Student column the page does not show as stored (a
+material's title is the student's rename, else its version's): its change is sent
+without values, so the page reads the thing again.
 
 A question's change to its place, done, removal or difficulty also logs a
 value-less change to its set (an echo) and bumps the set's `seq`, so the set's

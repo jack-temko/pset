@@ -39,6 +39,10 @@ type Table struct {
 	// Wire renames a column on the wire where camelCase is not its name,
 	// and converts its value (done_at is "done", true when set).
 	Wire map[string]Field
+	// Reread are Student columns the page does not show as they are (a
+	// material's title is the student's own or its version's): a change to
+	// one is sent without values, and the page reads the thing again.
+	Reread []string
 	// Echo, when set, logs a value-less change to the row's parent whenever
 	// the row is created or one of Echo.Cols changes, and bumps the parent's
 	// seq, so what the parent carries about its children (a set's counts)
@@ -233,3 +237,20 @@ func guardDelete(table string) string {
 	fmt.Fprintf(&b, "\tSELECT RAISE(ABORT, 'store: only the purge deletes from %s') WHERE (SELECT actor FROM change_ctx) != 'purge';\nEND;\n", table)
 	return b.String()
 }
+
+// MaterialTitle, MaterialTextbook and MaterialProblems are SQL for a
+// material's title, shelf and problem numbering as the page and the reads
+// have them, over the material m and the version v it is read with (its
+// current one, or a step's): the student's own title and shelf once they
+// set one, else what the import found (ideas/material-sources-grill.md,
+// D7). Shelf and numbering come from detected, the newest version up to v
+// whose detection has run, so a textbook keeps both while a new version is
+// read in, and after one fails.
+const (
+	MaterialTitle    = `CASE WHEN m.renamed THEN m.title ELSE v.title END`
+	MaterialTextbook = `CASE WHEN m.textbook_set THEN m.textbook ELSE coalesce((SELECT d.textbook ` + detected + `), 0) END`
+	MaterialProblems = `coalesce((SELECT d.problems ` + detected + `), 'null')`
+	// Versions are inserted in the order they are added, so the higher
+	// rowid is the later one.
+	detected = `FROM versions d WHERE d.material_id = m.id AND d.textbook >= 0 AND d.rowid <= v.rowid ORDER BY d.rowid DESC LIMIT 1`
+)

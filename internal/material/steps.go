@@ -107,12 +107,11 @@ func (s *Service) examine(ctx context.Context, run *runner.Run) error {
 	})
 }
 
-// name gives the material the title its version read in, unless the
-// student renamed it, or a newer version replaced this one while its step
-// was running: only the current version names its material.
+// name keeps the title a version read in, on the version: the material
+// shows it while that version is its current one and the student has not
+// renamed it (store.MaterialTitle).
 func name(ctx context.Context, tx *sql.Tx, m row, title string) error {
-	_, err := tx.ExecContext(ctx, `UPDATE materials SET title = ?1 WHERE id = ?2 AND version_id = ?3 AND renamed = 0 AND ?1 != ''`,
-		title, m.ID, m.VersionID)
+	_, err := tx.ExecContext(ctx, `UPDATE versions SET title = ?1 WHERE id = ?2 AND ?1 != ''`, title, m.VersionID)
 	return errs.Database.Of(err)
 }
 
@@ -358,29 +357,28 @@ func (s *Service) contents(ctx context.Context, run *runner.Run) error {
 	}
 	model := library.Model(client, s.c.ChatModel, run.Request)
 	printed := library.FindContentsPages(pages)
-	if !m.Renamed {
-		run.Activity("Reading the title")
-		// Only a stopped step is an error: a failed call or an answer that
-		// doesn't check out leaves the title as it was, as the old import's
-		// did.
-		// The hint is the file's own name and author, as the old import's
-		// was; the author is only a hint here, since a material has none.
-		author := ""
-		if meta, err := s.c.Tools.Metadata(ctx, s.path(m.VersionID)); err == nil {
-			author = strings.TrimSpace(meta.Author)
-		}
-		t, _, err := library.ReadName(ctx, model, s.images(m), m.VersionID, m.Title, author, pages, printed)
-		switch {
-		case ctx.Err() != nil:
-			return stopped(ctx)
-		case err != nil:
-			slog.Warn("naming: no name read", "material", m.ID, "err", err)
-		case t != "":
-			if err := run.Write(ctx, func(tx *sql.Tx) error {
-				return name(ctx, tx, m, t)
-			}); err != nil {
-				return err
-			}
+	run.Activity("Reading the title")
+	// Every version is named, renamed or not: undoing a rename shows the
+	// version's own title. Only a stopped step is an error: a failed call
+	// or an answer that doesn't check out leaves the title as it was, as
+	// the old import's did. The hint is the file's own name and author, as
+	// the old import's was; the author is only a hint here, since a
+	// material has none.
+	author := ""
+	if meta, err := s.c.Tools.Metadata(ctx, s.path(m.VersionID)); err == nil {
+		author = strings.TrimSpace(meta.Author)
+	}
+	t, _, err := library.ReadName(ctx, model, s.images(m), m.VersionID, m.named, author, pages, printed)
+	switch {
+	case ctx.Err() != nil:
+		return stopped(ctx)
+	case err != nil:
+		slog.Warn("naming: no name read", "material", m.ID, "err", err)
+	case t != "":
+		if err := run.Write(ctx, func(tx *sql.Tx) error {
+			return name(ctx, tx, m, t)
+		}); err != nil {
+			return err
 		}
 	}
 	if len(secs) == 0 {
@@ -509,11 +507,12 @@ func (s *Service) numbering(ctx context.Context, run *runner.Run) error {
 	})
 }
 
-// shelve puts a material under Textbooks or Materials by what detection
-// found in its current version, unless the student has put it somewhere
-// themselves.
+// shelve keeps whether detection found a textbook's numbering, on the
+// version: the material is shelved by it while that version is its current
+// one and the student has not shelved it themselves
+// (store.MaterialTextbook).
 func shelve(ctx context.Context, tx *sql.Tx, m row, textbook bool) error {
-	_, err := tx.ExecContext(ctx, `UPDATE materials SET textbook = ? WHERE id = ? AND version_id = ? AND textbook_set = 0`, textbook, m.ID, m.VersionID)
+	_, err := tx.ExecContext(ctx, `UPDATE versions SET textbook = ? WHERE id = ?`, textbook, m.VersionID)
 	return errs.Database.Of(err)
 }
 
