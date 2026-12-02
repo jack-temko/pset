@@ -220,8 +220,8 @@ export interface Question {
    */
   guideId?: string;
   /**
-   * Steps is PSet's work on it, in order: find, figures (if it has any),
-   * guide, check. The guide step's state says whether the guide is out of
+   * Steps is PSet's work on it, in order: find, figures (done at once,
+   * with no calls, for a problem without any), guide, check. The guide step's state says whether the guide is out of
    * date. Never null.
    */
   steps: Step[];
