@@ -252,7 +252,7 @@ func (s *Service) newVersion(ctx context.Context, do *action.Do, in NewVersion) 
 		if _, err := tx.ExecContext(ctx, `UPDATE versions SET removed_at = ? WHERE id = ?`, db.Now(), old); err != nil {
 			return errs.Database.Wrap(err)
 		}
-		return up.insertVersion(ctx, tx, in.ID, true)
+		return up.insertVersion(ctx, tx, in.ID, old)
 	})
 	up.Settle(err)
 	return err
@@ -333,19 +333,21 @@ func (a *Adopted) Insert(ctx context.Context, tx *sql.Tx, courseID string, reuse
 		a.ID, courseID, a.VersionID, reuse, db.Now()); err != nil {
 		return "", errs.Database.Wrap(err)
 	}
-	return a.ID, a.insertVersion(ctx, tx, a.ID, false)
+	return a.ID, a.insertVersion(ctx, tx, a.ID, "")
 }
 
 // insertVersion adds the file as a version of materialID and starts
-// reading it in; move makes it the material's current one, for a material
-// that already names another.
-func (a *Adopted) insertVersion(ctx context.Context, tx *sql.Tx, materialID string, move bool) error {
+// reading it in. With replaces (the material's current version) it becomes
+// the current one, starting with the shelf and numbering of the version it
+// replaces until its own detection runs.
+func (a *Adopted) insertVersion(ctx context.Context, tx *sql.Tx, materialID, replaces string) error {
 	// Named for its file until its pages say better.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (id, material_id, file_hash, title, added_at) VALUES (?, ?, ?, ?, ?)`,
-		a.VersionID, materialID, a.st.Hash, library.FilenameTitle(a.st.Name), db.Now()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (id, material_id, file_hash, title, textbook, problems, added_at)
+		SELECT ?1, ?2, ?3, ?4, coalesce(max(textbook), 0), coalesce(max(problems), 'null'), ?5 FROM versions WHERE id = ?6`,
+		a.VersionID, materialID, a.st.Hash, library.FilenameTitle(a.st.Name), db.Now(), replaces); err != nil {
 		return errs.Database.Wrap(err)
 	}
-	if move {
+	if replaces != "" {
 		if _, err := tx.ExecContext(ctx, `UPDATE materials SET version_id = ? WHERE id = ?`, a.VersionID, materialID); err != nil {
 			return errs.Database.Wrap(err)
 		}
@@ -457,7 +459,7 @@ type row struct {
 
 // columns read a material m with a version v; the seq is the higher of the
 // two, as a version's change echoes to its material.
-const columns = `m.id, max(m.seq, v.seq), m.course_id, ` + store.MaterialTitle + `, v.id, v.page_count, v.aspect, v.page_runs, ` + store.MaterialProblems + `, ` + store.MaterialTextbook + `,
+const columns = `m.id, max(m.seq, v.seq), m.course_id, ` + store.MaterialTitle + `, v.id, v.page_count, v.aspect, v.page_runs, v.problems, ` + store.MaterialTextbook + `,
 	v.pages_read, m.added_at, m.removed_at, v.kind, v.page_width, v.title`
 
 // withVersion joins each material to its current version.

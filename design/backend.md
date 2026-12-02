@@ -441,10 +441,11 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   material in the course is refused, as adding it twice is. What the import finds
   (the title read off the pages, whether it is a textbook) is the version's; the
   material keeps only the student's own rename and shelf, and shows those once set,
-  else its versions' (`store.MaterialTitle`, `MaterialTextbook`), so Undo of a new
-  version is exact. Shelf and numbering come from the newest version up to the
-  current one whose detection has run: a textbook stays one, with its numbering,
-  while a new version is read in or after one fails. Page images are served by
+  else its version's (`store.MaterialTitle`, `MaterialTextbook`), so Undo of a new
+  version is exact. A new version starts with the shelf and numbering of the one
+  it replaces, until its own detection runs: a textbook stays one, with its
+  numbering, while a new version is read in, and if its detection fails. Page
+  images are served by
   version, so an old find keeps showing the page it was found on. Files live in
   `materials/<version id>.pdf`; a daily sweep drops those the purge took and
   uploads past a day.

@@ -317,8 +317,8 @@ func labelFromText(text string) string {
 // picks per set (ideas/dependencies-grill.md, D11).
 func style(ctx context.Context, tx *sql.Tx, setID string) (probnum.Style, error) {
 	var raw string
-	err := tx.QueryRowContext(ctx, `SELECT `+store.MaterialProblems+` AS problems FROM materials m JOIN versions v ON v.id = m.version_id JOIN sets t ON t.course_id = m.course_id
-		WHERE t.id = ? AND `+store.MaterialTextbook+` = 1 AND m.removed_at = '' AND problems != 'null'
+	err := tx.QueryRowContext(ctx, `SELECT v.problems FROM materials m JOIN versions v ON v.id = m.version_id JOIN sets t ON t.course_id = m.course_id
+		WHERE t.id = ? AND `+store.MaterialTextbook+` = 1 AND m.removed_at = '' AND v.problems != 'null'
 		ORDER BY m.added_at, m.id LIMIT 1`, setID).Scan(&raw)
 	var st probnum.Style
 	switch {

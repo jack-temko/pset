@@ -62,11 +62,13 @@ CREATE TABLE versions (
 	-- What reading this file in found, which the material shows unless the
 	-- student set their own (store.MaterialTitle, store.MaterialTextbook):
 	-- its name (the file's, then the one read off its pages), and whether
-	-- it numbers its problems like a textbook (-1 until detection has run).
-	-- A version's own, so moving the material between versions moves these
-	-- with it.
+	-- it numbers its problems like a textbook. A version's own, so moving
+	-- the material between versions moves these with it. A new version
+	-- starts with the shelf and numbering of the one it replaces, until its
+	-- own detection runs: a textbook stays one while it is read in, and
+	-- if its detection fails.
 	title       TEXT NOT NULL DEFAULT '',
-	textbook    INTEGER NOT NULL DEFAULT -1,
+	textbook    INTEGER NOT NULL DEFAULT 0,
 	page_count  INTEGER NOT NULL DEFAULT 0,
 	aspect      REAL NOT NULL DEFAULT 0,
 	page_runs   TEXT NOT NULL DEFAULT '[]',

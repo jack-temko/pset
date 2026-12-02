@@ -1111,8 +1111,9 @@ func TestUndoingAnAddWhileItIsReadIn(t *testing.T) {
 }
 
 // The title and shelf the import found belong to the version: undoing a
-// new version brings back the old one's, and while a new version is read
-// in, the material keeps the shelf and numbering of the one before.
+// new version brings back the old one's, and a new version starts with the
+// shelf and numbering of the one it replaces, so a textbook stays one while
+// it is read in (and if its detection fails).
 func TestTheTitleAndShelfAreTheVersions(t *testing.T) {
 	e := newEnv(t)
 	id := e.add("sample-digital.pdf")
@@ -1134,7 +1135,7 @@ func TestTheTitleAndShelfAreTheVersions(t *testing.T) {
 	}
 	// Read in: not a textbook, and its pages named it.
 	second := e.vid(id)
-	e.write(`UPDATE versions SET title = 'Lecture notes', textbook = 0 WHERE id = ?`, second)
+	e.write(`UPDATE versions SET title = 'Lecture notes', textbook = 0, problems = 'null' WHERE id = ?`, second)
 	if m, err = e.svc.Get(bg, id); err != nil || m.Title != "Lecture notes" || m.Textbook || m.Problems != nil {
 		t.Fatalf("with the new version read in: %q textbook %v problems %v, %v", m.Title, m.Textbook, m.Problems, err)
 	}

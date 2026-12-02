@@ -238,19 +238,11 @@ func guardDelete(table string) string {
 	return b.String()
 }
 
-// MaterialTitle, MaterialTextbook and MaterialProblems are SQL for a
-// material's title, shelf and problem numbering as the page and the reads
-// have them, over the material m and the version v it is read with (its
-// current one, or a step's): the student's own title and shelf once they
-// set one, else what the import found (ideas/material-sources-grill.md,
-// D7). Shelf and numbering come from detected, the newest version up to v
-// whose detection has run, so a textbook keeps both while a new version is
-// read in, and after one fails.
+// MaterialTitle and MaterialTextbook are SQL for a material's title and
+// shelf as the page and the reads have them, over the material m and the
+// version v it is read with: the student's own once they set one, else what
+// the version's import found (ideas/material-sources-grill.md, D7).
 const (
 	MaterialTitle    = `CASE WHEN m.renamed THEN m.title ELSE v.title END`
-	MaterialTextbook = `CASE WHEN m.textbook_set THEN m.textbook ELSE coalesce((SELECT d.textbook ` + detected + `), 0) END`
-	MaterialProblems = `coalesce((SELECT d.problems ` + detected + `), 'null')`
-	// Versions are inserted in the order they are added, so the higher
-	// rowid is the later one.
-	detected = `FROM versions d WHERE d.material_id = m.id AND d.textbook >= 0 AND d.rowid <= v.rowid ORDER BY d.rowid DESC LIMIT 1`
+	MaterialTextbook = `CASE WHEN m.textbook_set THEN m.textbook ELSE v.textbook END`
 )
