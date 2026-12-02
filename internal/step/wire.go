@@ -63,8 +63,8 @@ const (
 
 	// NameFind finds the problem in the course's materials.
 	NameFind Name = "find"
-	// NameFigures reads its figures into words; only for a problem with
-	// figures.
+	// NameFigures reads its figures into words; done at once, with no
+	// calls, for a problem without any.
 	NameFigures Name = "figures"
 	// NameGuide writes its guide: the hint and the walkthrough.
 	NameGuide Name = "guide"

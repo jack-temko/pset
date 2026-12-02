@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,6 +77,10 @@ var blankPage = sync.OnceValue(func() []byte {
 
 func (shelf) PageJPEG(context.Context, string, int, int) ([]byte, error) { return blankPage(), nil }
 
+// readFails makes the figures' readings fail, as a request the provider
+// refuses does.
+var readFails atomic.Bool
+
 // finder answers like the old finder's well-behaved models: the Finder
 // finds any problem but one about kettles on the first image it's shown,
 // and the Reader writes it out.
@@ -99,6 +104,9 @@ func finder(req llm.ChatRequest) llmtest.Reply {
 	case strings.Contains(sys, "You write out one homework problem"):
 		return llmtest.Reply{Text: "Find the voltage across $R_2$."}
 	case strings.Contains(sys, "You read the figures"):
+		if readFails.Load() {
+			return llmtest.Reply{Status: 400, Text: `{"error": {"message": "bad request"}}`}
+		}
 		return llmtest.Reply{Text: "- Node A: top of $R_1$.\n- 2 A current source from B to A."}
 	case strings.Contains(sys, "several readings"):
 		return llmtest.Reply{Text: "- Node A: top of $R_1$.\n- 2 A current source from A to B.\n\nDiffered:\n- The source's direction: B to A, or A to B."}

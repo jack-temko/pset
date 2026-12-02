@@ -49,6 +49,9 @@ type Problem struct {
 // search, wider, then a sweep of the chapter. Activity is told what it is
 // doing. A problem not in the book fails with an error NotFound says so of.
 func Find(ctx context.Context, m FindModel, lib Library, book Book, p Problem, activity func(string)) (Located, error) {
+	if activity == nil {
+		activity = func(string) {}
+	}
 	s := &Service{c: Config{Library: lib, Activity: activity}}
 	q := row{Question: Question{ID: p.ID, Text: p.Text, Label: p.Label, InBook: true}, BookID: book.ID, Pinned: p.Pinned}
 	return s.locate(ctx, m, book, q)
@@ -90,6 +93,9 @@ func RewriteReference(ctx context.Context, m FindModel, book Book, p Problem) (s
 // has no figures. id names the problem in the log; activity is told what it
 // is doing.
 func ReadFigures(ctx context.Context, m FindModel, lib Library, book Book, id string, page int, statement []doc.Run, figures []FoundFigure, activity func(string)) (lines, doubts []string, err error) {
+	if activity == nil {
+		activity = func(string) {}
+	}
 	s := &Service{c: Config{Library: lib, Activity: activity}}
 	q := row{Question: Question{ID: id, Page: &page, Statement: statement}, FigRect: figures}
 	return s.readFigures(ctx, m, book, q, "")
@@ -103,7 +109,7 @@ func CropFigure(ctx context.Context, lib Library, bookID string, page int, r pdf
 }
 
 // FigureWidth is how wide a figure is cropped for the page.
-const FigureWidth = modelCropWidth
+const FigureWidth = cropWidth
 
 // PageOf is the page a figure is on: its own, else the problem's.
 func (f figure) PageOf(problemPage int) int {

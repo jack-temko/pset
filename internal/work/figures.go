@@ -12,6 +12,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jackt/pset/internal/cleanup"
+	"github.com/jackt/pset/internal/db"
 	"github.com/jackt/pset/internal/doc"
 	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/homework"
@@ -59,7 +60,7 @@ func (s *Service) placedFind(ctx context.Context, questionID string) (placed, bo
 	}
 	// An earlier problem's find holds the page: its statement and figures
 	// were copied, so only where they are is taken from it.
-	for range maxEarlier {
+	for range maxEarlier + 1 {
 		if earlier == "" {
 			return p, p.versionID != "", nil
 		}
@@ -75,22 +76,39 @@ func (s *Service) placedFind(ctx context.Context, questionID string) (placed, bo
 	return p, false, nil
 }
 
-// figuresInput is what a reading reads: the find's figures and statement,
-// and where they are.
+// figuresInput is what a reading reads: the find's figures and where they
+// are. Not its statement, which a find found again words anew: the figures
+// are read again only when they change.
 func figuresInput(ctx context.Context, d *sql.DB, id string) (string, error) {
 	var raw string
-	err := d.QueryRowContext(ctx, `SELECT coalesce((SELECT json_array(version_id, page, earlier_id, figures, statement) FROM finds
+	err := d.QueryRowContext(ctx, `SELECT coalesce((SELECT json_array(version_id, page, earlier_id, figures) FROM finds
 		WHERE question_id = ? AND removed_at = ''), '')`, id).Scan(&raw)
 	return raw, errs.Database.Of(err)
 }
 
+// clearReading removes a question's reading PSet made, when what it read is
+// gone (a find found again without figures, a reading that failed): a
+// reading is never shown for figures the problem no longer has. A
+// corrected one is the student's, and stays.
+func clearReading(ctx context.Context, run *runner.Run, questionID string) error {
+	return run.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE readings SET removed_at = ? WHERE question_id = ? AND corrected = 0 AND removed_at = ''`,
+			db.Now(), questionID)
+		return errs.Database.Of(err)
+	})
+}
+
 func (s *Service) figuresStep(ctx context.Context, run *runner.Run) error {
 	p, ok, err := s.placedFind(ctx, run.SubjectID)
-	if err != nil || !ok || len(p.figures) == 0 {
+	if err != nil {
 		return err
 	}
+	if !ok || len(p.figures) == 0 {
+		return clearReading(ctx, run, run.SubjectID)
+	}
+	// Corrected, even if removed since: the student's, never read over.
 	var corrected bool
-	err = s.c.Store.DB.QueryRowContext(ctx, `SELECT corrected FROM readings WHERE question_id = ? AND removed_at = ''`, run.SubjectID).Scan(&corrected)
+	err = s.c.Store.DB.QueryRowContext(ctx, `SELECT corrected FROM readings WHERE question_id = ?`, run.SubjectID).Scan(&corrected)
 	switch {
 	case err == nil && corrected:
 		// The student's reading stands.
@@ -110,15 +128,17 @@ func (s *Service) figuresStep(ctx context.Context, run *runner.Run) error {
 	run.Activity("Reading the figures")
 	lines, doubts, err := homework.ReadFigures(ctx, m, lib, book, run.SubjectID, p.page, p.statement, p.figures, run.Activity)
 	if err != nil {
-		if ctx.Err() != nil {
+		// What passes, or waits on the student (a key, credit), is the
+		// runner's to retry or wait on; anything else leaves no reading,
+		// only a help: the guide reads the figures itself without it.
+		if kind, _ := errs.KindOf(err); ctx.Err() != nil || kind == errs.KindPassing || kind == errs.KindWaitingOnYou {
 			return err
 		}
-		// Only a help: the guide reads the figures itself without it.
 		slog.Warn("figures: no reading", "question", run.SubjectID, "err", err)
-		return nil
+		return clearReading(ctx, run, run.SubjectID)
 	}
 	if len(lines) == 0 {
-		return nil
+		return clearReading(ctx, run, run.SubjectID)
 	}
 	linesJSON, err := json.Marshal(runLists(lines))
 	if err != nil {
