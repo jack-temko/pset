@@ -31,6 +31,12 @@ export interface Material {
    */
   title: string;
   /**
+   * VersionID is its current version: the file its pages, contents and
+   * steps are of. Its page images are served by version, so a newer version
+   * never shows under an old find (GET /api/versions/{id}/pages/{n}/image).
+   */
+  versionId: string;
+  /**
    * PageCount is how many pages it has; 0 until it has been examined.
    */
   pageCount: number /* int */;
@@ -62,8 +68,8 @@ export interface Material {
    */
   progress?: Progress;
   /**
-   * Steps is its import, in order: examine, read pages, contents,
-   * numbering, search. Never null.
+   * Steps is its current version's import, in order: examine, read pages,
+   * contents, numbering, search. Never null.
    */
   steps: Step[];
   /**
@@ -139,6 +145,10 @@ export interface Contents {
    */
   materialId: string;
   /**
+   * VersionID is the version they were read from: its current one.
+   */
+  versionId: string;
+  /**
    * Entries is the top-level headings. Never null.
    */
   entries: ContentsEntry[];
@@ -163,6 +173,15 @@ export interface Upload {
  */
 export interface Add {
   courseId: string;
+  uploadId: string;
+}
+/**
+ * NewVersion makes a staged upload the material's current version: a
+ * corrected sheet or a new edition. What was found on the version before
+ * stays on it; Undo puts the version before back.
+ */
+export interface NewVersion {
+  id: string;
   uploadId: string;
 }
 /**

@@ -330,8 +330,9 @@ POST /api/uploads             multipart, field file -> {id, name}: a PDF staged 
                               material.add, kept a day
 GET  /api/courses/{id}/materials   the course's materials not removed, with their steps
 GET  /api/materials/{id}      one material, removed or not (a set may still use it)
-GET  /api/materials/{id}/contents  its contents as a tree of headings
-GET  /api/materials/{id}/pages/{n}/image?w=   a page as a JPEG, cached for good
+GET  /api/materials/{id}/contents  its current version's contents as a tree of headings
+GET  /api/versions/{id}/pages/{n}/image?w=   a page of a version (current or not) as a
+                              JPEG, cached for good: a version never changes
 GET  /api/courses/{id}/sets   a course's sets, due soonest first, undated last
 GET  /api/sets                every course's sets not turned in, for Home
 GET  /api/sets/{id}           a set's detail: its questions in order (finds and
@@ -425,9 +426,29 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   several textbooks: ideas/dependencies-grill.md, D8 and D9), and search
   (a vector per page from the local Ollama; without it, words alone). Their craft is
   the old import's, called through `internal/library/craft.go`. Removing a material
-  pauses its import; undoing the removal resumes it. Files live in
-  `materials/<id>.pdf`; a daily sweep drops those the purge took and uploads past a
-  day.
+  pauses its import; undoing the removal resumes it.
+
+  **A material is the stable thing; each file is a version** (2026-12-02,
+  ideas/material-sources-grill.md, D7). A version holds the file and everything
+  read from it (pages, contents, search, page facts, numbering) and never changes;
+  the material holds what the student sees and sets (title, textbook, the sheet
+  links) and names its current version (`versionId`). The five steps run on the
+  version. `material.version {id, uploadId}` ("Upload a new version") adds a
+  version and moves the material to it in one undoable action: the version it
+  replaces is marked removed, so its steps pause, and it is kept, with its pages and
+  file, while anything (a find) is on it; Undo moves the material back. The same
+  file as the current version changes nothing, and a file that is already another
+  material in the course is refused, as adding it twice is. What the import finds
+  (the title read off the pages, whether it is a textbook) is the version's; the
+  material keeps only the student's own rename and shelf, and shows those once set,
+  else its version's (`store.MaterialTitle`, `MaterialTextbook`), so Undo of a new
+  version is exact. A new version starts with the shelf and numbering of the one
+  it replaces, until its own detection runs: a textbook stays one, with its
+  numbering, while a new version is read in, and if its detection fails. Page
+  images are served by
+  version, so an old find keeps showing the page it was found on. Files live in
+  `materials/<version id>.pdf`; a daily sweep drops those the purge took and
+  uploads past a day.
 
 - **Places** (`internal/place`): where the student was, how they laid it out and
   what they had not sent, one per owner, kind and tab, by the rule in

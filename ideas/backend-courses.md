@@ -234,10 +234,21 @@ sheets; then web pages as text materials.
   (present, added, changed, gone), as the old review did. `read.import` makes or
   updates the sets in one write (a new set points at the sheet), and dismisses the
   read; `read.dismiss` drops it.
-- **Web pages.** A material kind with no PDF: its text kept as pages, its URL on
-  it; the material import skips what needs a file. `read.start {courseId, url}`
-  fetches the page (the old fetch, 20 s, tables kept on a line) and keeps it as a
-  web material; checking again replaces its text, and the read compares as above.
+- **Web pages, reopened** (2026-11-20 to 12-02, [material-sources-grill.md](material-sources-grill.md)).
+  A material is the stable thing and each file is an immutable **version** (D7),
+  built first (`material-versions`), before 5b writes any find: pages, contents
+  and search belong to a version, finds point at a version's page, and "Upload a
+  new version" adds one and moves the material to it (undoable). Then web pages on
+  the same machinery: how it arrives (upload, URL) apart from what it is (PDF,
+  HTML; D8); a check that finds nothing usable changes nothing (D9); the review
+  compares with what each set last accepted from its sheet (D10); HTML keeps its
+  table headers (D11). Refresh only when the student asks.
+- **Decided for 5b** (Jack, 2026-12-02): a problem that builds on an earlier one is
+  found by rules, then search, with no model call: a label no textbook has
+  ("3.12") matches an earlier set's problem with it, newest first; text naming a
+  set ("HW 3 #4") is matched against set titles and positions; else the earlier
+  sheets are searched. The evals run on a key Jack pastes in the environment's
+  secure form, capped at $5.
 
 **6. Ask.** Turns per course on the same documents and stream; memory.
 

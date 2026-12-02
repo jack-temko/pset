@@ -151,7 +151,7 @@ func (e *env) wait(id string, name step.Name, state step.State) step.Step {
 	e.t.Helper()
 	deadline := time.Now().Add(20 * time.Second)
 	for {
-		steps, err := e.r.Steps(bg, change.ResourceMaterial, id)
+		steps, err := e.r.Steps(bg, change.ResourceVersion, e.vid(id))
 		if err != nil {
 			e.t.Fatal(err)
 		}
@@ -166,6 +166,27 @@ func (e *env) wait(id string, name step.Name, state step.State) step.Step {
 			}
 		}
 		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// vid is a material's current version.
+func (e *env) vid(id string) string {
+	e.t.Helper()
+	var v string
+	if err := e.s.DB.QueryRow(`SELECT version_id FROM materials WHERE id = ?`, id).Scan(&v); err != nil {
+		e.t.Fatal(err)
+	}
+	return v
+}
+
+// write runs one statement as PSet, as a step would.
+func (e *env) write(q string, args ...any) {
+	e.t.Helper()
+	if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
+		_, err := tx.Exec(q, args...)
+		return err
+	}); err != nil {
+		e.t.Fatal(err)
 	}
 }
 
@@ -198,25 +219,25 @@ func TestADigitalMaterialIsReadIn(t *testing.T) {
 			t.Fatalf("step %s is %s", st.Name, st.State)
 		}
 	}
-	if n := e.count(`SELECT count(*) FROM pages WHERE material_id = ?`, id); n != 6 {
+	if n := e.count(`SELECT count(*) FROM pages WHERE version_id = ?`, e.vid(id)); n != 6 {
 		t.Fatalf("%d pages stored", n)
 	}
 	c, err := e.svc.Contents(bg, id)
 	if err != nil || len(c.Entries) == 0 {
 		t.Fatalf("contents %+v (%v)", c, err)
 	}
-	if n := e.count(`SELECT count(*) FROM embeddings WHERE material_id = ?`, id); n == 0 {
+	if n := e.count(`SELECT count(*) FROM embeddings WHERE version_id = ?`, e.vid(id)); n == 0 {
 		t.Fatal("no page was given a vector")
 	}
-	hits, err := e.svc.Search(bg, id, "kettle array", 3)
+	hits, err := e.svc.Search(bg, e.vid(id), "kettle array", 3)
 	if err != nil || len(hits) == 0 {
 		t.Fatalf("search %v (%v)", hits, err)
 	}
-	img, err := e.svc.PageImage(bg, id, 1, 600)
+	img, err := e.svc.PageImage(bg, e.vid(id), 1, 600)
 	if err != nil || len(img) < 100 {
 		t.Fatalf("page image: %d bytes (%v)", len(img), err)
 	}
-	if _, err := e.svc.PageImage(bg, id, 7, 600); !errors.Is(err, errs.Gone) {
+	if _, err := e.svc.PageImage(bg, e.vid(id), 7, 600); !errors.Is(err, errs.Gone) {
 		t.Fatalf("a page past the end: %v", err)
 	}
 	if e.ocrCount() != 0 {
@@ -244,10 +265,10 @@ func TestAScanIsRecognizedPageByPage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if e.ocrCount() != m.PageCount || e.count(`SELECT pages_read FROM materials WHERE id = ?`, id) != m.PageCount {
+	if e.ocrCount() != m.PageCount || e.count(`SELECT pages_read FROM versions WHERE id = ?`, e.vid(id)) != m.PageCount {
 		t.Fatalf("%d pages recognized of %d", e.ocrCount(), m.PageCount)
 	}
-	if text, err := e.svc.PageText(bg, id, 2); err != nil || text == "" {
+	if text, err := e.svc.PageText(bg, e.vid(id), 2); err != nil || text == "" {
 		t.Fatalf("page 2's text %q (%v)", text, err)
 	}
 }
@@ -279,7 +300,7 @@ func TestAScanIsReadSeveralPagesAtOnce(t *testing.T) {
 	if got != 3 {
 		t.Fatalf("at most %d pages were read at once, want 3", got)
 	}
-	if n := e.count(`SELECT count(*) FROM pages WHERE material_id = ? AND status = 'text'`, id); n != 6 {
+	if n := e.count(`SELECT count(*) FROM pages WHERE version_id = ? AND status = 'text'`, e.vid(id)); n != 6 {
 		t.Fatalf("%d of 6 pages kept", n)
 	}
 }
@@ -327,7 +348,7 @@ func (e *env) waitState(id string, name step.Name, state step.State) {
 	e.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
-		if e.count(`SELECT count(*) FROM steps WHERE subject_id = ? AND name = ? AND state = ?`, id, name, state) == 1 {
+		if e.count(`SELECT count(*) FROM steps WHERE subject_id = ? AND name = ? AND state = ?`, e.vid(id), name, state) == 1 {
 			return
 		}
 		time.Sleep(10 * time.Millisecond)
@@ -406,7 +427,7 @@ func TestOneWorkersMissingReaderStopsTheRest(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if n := e.count(`SELECT count(*) FROM pages WHERE material_id = ?`, id); n != 0 {
+	if n := e.count(`SELECT count(*) FROM pages WHERE version_id = ?`, e.vid(id)); n != 0 {
 		t.Fatalf("%d pages kept from workers that were stopped", n)
 	}
 }
@@ -492,7 +513,7 @@ func TestSearchWaitsForTheEmbedder(t *testing.T) {
 		t.Fatalf("search waits on %q (%v)", clears, err)
 	}
 	// Words still search.
-	if hits, err := e.svc.Search(bg, id, "kettle array", 3); err != nil || len(hits) == 0 {
+	if hits, err := e.svc.Search(bg, e.vid(id), "kettle array", 3); err != nil || len(hits) == 0 {
 		t.Fatalf("search by words alone: %v (%v)", hits, err)
 	}
 }
@@ -541,16 +562,21 @@ func TestDetectionShelvesUntilTheStudentMovesIt(t *testing.T) {
 	e := newEnv(t)
 	shelf := func(id string, textbook bool) {
 		t.Helper()
-		if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error { return shelve(bg, tx, id, textbook) }); err != nil {
+		if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
+			return shelve(bg, tx, row{Material: Material{ID: id, VersionID: "v" + id}}, textbook)
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}
 	textbook := func(id string) bool {
-		return e.count(`SELECT textbook FROM materials WHERE id = ?`, id) == 1
+		return e.count(`SELECT `+store.MaterialTextbook+` FROM materials m JOIN versions v ON v.id = m.version_id WHERE m.id = ?`, id) == 1
 	}
 	if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
 		for _, id := range []string{"m1", "m2", "m3"} {
-			if _, err := tx.Exec(`INSERT INTO materials (id, course_id, title, added_at) VALUES (?, 'c1', ?, ?)`, id, id, db.Now()); err != nil {
+			if _, err := tx.Exec(`INSERT INTO materials (id, course_id, title, version_id, added_at) VALUES (?, 'c1', ?, ?, ?)`, id, id, "v"+id, db.Now()); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO versions (id, material_id, added_at) VALUES (?, ?, ?)`, "v"+id, id, db.Now()); err != nil {
 				return err
 			}
 		}
@@ -633,10 +659,10 @@ func TestARemovedMaterialStillServesItsPages(t *testing.T) {
 	if m, err := e.svc.Get(bg, id); err != nil || m.RemovedAt == "" {
 		t.Fatalf("the removed material: %+v %v", m, err)
 	}
-	if text, err := e.svc.PageText(bg, id, 1); err != nil || text == "" {
+	if text, err := e.svc.PageText(bg, e.vid(id), 1); err != nil || text == "" {
 		t.Fatalf("its page 1's text %q (%v)", text, err)
 	}
-	if img, err := e.svc.PageImage(bg, id, 1, 400); err != nil || len(img) == 0 {
+	if img, err := e.svc.PageImage(bg, e.vid(id), 1, 400); err != nil || len(img) == 0 {
 		t.Fatalf("its page 1's image: %d bytes (%v)", len(img), err)
 	}
 	if _, err := e.svc.Contents(bg, id); err != nil {
@@ -708,11 +734,11 @@ func TestTheRoutes(t *testing.T) {
 	if c.MaterialID != done.ID || len(c.Entries) == 0 {
 		t.Fatalf("contents %+v", c)
 	}
-	img := get("/api/materials/"+done.ID+"/pages/2/image?w=600", nil)
+	img := get("/api/versions/"+e.vid(done.ID)+"/pages/2/image?w=600", nil)
 	if img.StatusCode != http.StatusOK || img.Header.Get("Content-Type") != "image/jpeg" || img.Header.Get("Cache-Control") == "" {
 		t.Fatalf("page image %d %v", img.StatusCode, img.Header)
 	}
-	if r := get("/api/materials/"+done.ID+"/pages/x/image", nil); r.StatusCode != http.StatusNotFound {
+	if r := get("/api/versions/"+e.vid(done.ID)+"/pages/x/image", nil); r.StatusCode != http.StatusNotFound {
 		t.Fatalf("a page that isn't a number: %d", r.StatusCode)
 	}
 }
@@ -723,7 +749,7 @@ func (e *env) redo(id string, names ...step.Name) {
 	e.t.Helper()
 	if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
 		for _, n := range names {
-			if _, err := tx.Exec(`UPDATE steps SET state = 'waiting' WHERE subject_id = ? AND name = ?`, id, n); err != nil {
+			if _, err := tx.Exec(`UPDATE steps SET state = 'waiting' WHERE subject_id = ? AND name = ?`, e.vid(id), n); err != nil {
 				return err
 			}
 		}
@@ -759,15 +785,15 @@ func TestStepsRunAgainSafely(t *testing.T) {
 	if b, a := fmt.Sprint(before), fmt.Sprint(after); a != b {
 		t.Fatalf("contents changed when read again:\n%s\n%s", b, a)
 	}
-	if n := e.count(`SELECT count(*) FROM pages WHERE material_id = ?`, digital); n != 6 {
+	if n := e.count(`SELECT count(*) FROM pages WHERE version_id = ?`, e.vid(digital)); n != 6 {
 		t.Fatalf("%d pages after examine ran again", n)
 	}
-	if n := e.count(`SELECT pages_read FROM materials WHERE id = ?`, scan); n != 6 {
+	if n := e.count(`SELECT pages_read FROM versions WHERE id = ?`, e.vid(scan)); n != 6 {
 		t.Fatalf("a scan examined again says %d pages read", n)
 	}
 	// Fewer sections on a read again: the extra are retired, then purged.
 	if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
-		return saveSections(bg, tx, digital, []library.Section{{Level: 1, Title: "Whole book", StartPage: 1, EndPage: 6}})
+		return saveSections(bg, tx, e.vid(digital), []library.Section{{Level: 1, Title: "Whole book", StartPage: 1, EndPage: 6}})
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -777,7 +803,7 @@ func TestStepsRunAgainSafely(t *testing.T) {
 	if err := e.s.Purge(bg, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if n := e.count(`SELECT count(*) FROM sections WHERE material_id = ?`, digital); n != 1 {
+	if n := e.count(`SELECT count(*) FROM sections WHERE version_id = ?`, e.vid(digital)); n != 1 {
 		t.Fatalf("%d sections after the purge, want the one", n)
 	}
 	// More sections, at new depths, over the ids kept: each nests under its
@@ -789,7 +815,7 @@ func TestStepsRunAgainSafely(t *testing.T) {
 		{Level: 1, Title: "Part II", StartPage: 5, EndPage: 6},
 		{Level: 2, Title: "Chapter 2", StartPage: 5, EndPage: 6},
 	}
-	if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error { return saveSections(bg, tx, digital, deeper) }); err != nil {
+	if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error { return saveSections(bg, tx, e.vid(digital), deeper) }); err != nil {
 		t.Fatal(err)
 	}
 	c, err := e.svc.Contents(bg, digital)
@@ -855,7 +881,7 @@ func TestTheSweep(t *testing.T) {
 		}
 	}
 	testx.Check(t, os.Chtimes(filepath.Join(dir, "orphan.pdf"), old, old))
-	testx.Check(t, os.Chtimes(e.svc.path(kept), old, old))
+	testx.Check(t, os.Chtimes(e.svc.path(e.vid(kept)), old, old))
 	f, err := os.Open(filepath.Join("..", "..", "testdata", "sample-digital.pdf"))
 	if err != nil {
 		t.Fatal(err)
@@ -869,10 +895,278 @@ func TestTheSweep(t *testing.T) {
 	testx.Check(t, os.Chtimes(e.svc.staged(up.ID), stale, stale))
 	testx.Check(t, e.svc.Sweep(bg))
 	exists := func(p string) bool { _, err := os.Stat(p); return err == nil }
-	if exists(filepath.Join(dir, "orphan.pdf")) || !exists(filepath.Join(dir, "young.pdf")) || !exists(e.svc.path(kept)) {
+	if exists(filepath.Join(dir, "orphan.pdf")) || !exists(filepath.Join(dir, "young.pdf")) || !exists(e.svc.path(e.vid(kept))) {
 		t.Fatal("the sweep took the wrong files")
 	}
 	if exists(e.svc.staged(up.ID)) {
 		t.Fatal("an upload a day old was kept")
+	}
+}
+
+// stage stages a sample PDF, returning the upload's id.
+func (e *env) stage(sample string) string {
+	e.t.Helper()
+	f, err := os.Open(filepath.Join("..", "..", "testdata", sample))
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer cleanup.Close(f)
+	up, err := e.svc.Stage(f, sample)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return up.ID
+}
+
+// A new version is read in on its own, and the version it replaces keeps
+// its pages for whatever was found on it; Undo puts the old one back, and
+// the same file again changes nothing (ideas/material-sources-grill.md, D7).
+func TestANewVersionLeavesTheOldOneWhole(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	id := e.add("sample-digital.pdf")
+	e.wait(id, step.NameSearch, step.StateDone)
+	first := e.vid(id)
+	oldText, err := e.svc.PageText(bg, first, 1)
+	if err != nil || oldText == "" {
+		t.Fatalf("the first version's page: %q %v", oldText, err)
+	}
+
+	in, err := json.Marshal(NewVersion{ID: id, UploadID: e.stage("sample-flat.pdf")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := e.c.Run(bg, "material.version", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	second := e.vid(id)
+	if second == first {
+		t.Fatal("the material still names its first version")
+	}
+	e.wait(id, step.NameSearch, step.StateDone)
+	if e.count(`SELECT count(*) FROM versions WHERE id = ? AND removed_at != ''`, first) != 1 {
+		t.Fatal("the version replaced is not marked removed")
+	}
+	if text, err := e.svc.PageText(bg, first, 1); err != nil || text != oldText {
+		t.Fatalf("the replaced version's page changed: %q %v", text, err)
+	}
+	if e.count(`SELECT count(*) FROM pages WHERE version_id = ?`, second) == 0 {
+		t.Fatal("the new version was not read in")
+	}
+	m, err := e.svc.Get(bg, id)
+	if err != nil || m.VersionID != second || len(m.Steps) != 5 {
+		t.Fatalf("the material as the page has it: %+v %v", m, err)
+	}
+	if img, err := e.svc.PageImage(bg, first, 1, 300); err != nil || len(img) == 0 {
+		t.Fatalf("the replaced version's page image: %v", err)
+	}
+
+	mark := e.count(`SELECT ifnull(max(seq), 0) FROM changes`)
+	undone, err := e.c.Undo(bg, done.Action, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e.vid(id) != first || e.count(`SELECT count(*) FROM versions WHERE id = ? AND removed_at = ''`, first) != 1 ||
+		e.count(`SELECT count(*) FROM versions WHERE id = ? AND removed_at != ''`, second) != 1 {
+		t.Fatal("Undo did not put the first version back")
+	}
+	if text, err := e.svc.PageText(bg, first, 1); err != nil || text != oldText {
+		t.Fatalf("the first version's page after the undo: %q %v", text, err)
+	}
+	// The page reads the material again for the facts of the version it is
+	// back on: the versions' removals echo to it.
+	if e.count(`SELECT count(*) FROM changes WHERE seq > ? AND kind = 'material' AND res_id = ? AND echo = 1`, mark, id) == 0 {
+		t.Fatal("the undo did not echo to the material")
+	}
+	redone, err := e.c.Undo(bg, undone.Undo, false)
+	if err != nil {
+		t.Fatalf("redoing the new version: %v", err)
+	}
+	if e.vid(id) != second || e.count(`SELECT count(*) FROM versions WHERE id = ? AND removed_at != ''`, first) != 1 {
+		t.Fatal("the redo did not move the material to the new version")
+	}
+	if _, err := e.c.Undo(bg, redone.Undo, false); err != nil {
+		t.Fatalf("undoing it again: %v", err)
+	}
+
+	// The current version's own file again: nothing changes, and the copy
+	// is dropped.
+	in, err = json.Marshal(NewVersion{ID: id, UploadID: e.stage("sample-digital.pdf")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.c.Run(bg, "material.version", in); err != nil {
+		t.Fatal(err)
+	}
+	if e.vid(id) != first || e.count(`SELECT count(*) FROM versions WHERE material_id = ?`, id) != 2 {
+		t.Fatal("the same file made a version")
+	}
+	entries, err := os.ReadDir(e.svc.filesDir())
+	if err != nil || len(entries) != 2 {
+		t.Fatalf("files kept: %d %v", len(entries), err)
+	}
+}
+
+// The purge keeps a replaced version while a find is on it, and takes it,
+// its pages and its file once nothing is.
+func TestThePurgeKeepsAVersionAFindIsOn(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	id := e.add("sample-digital.pdf")
+	e.wait(id, step.NameSearch, step.StateDone)
+	first := e.vid(id)
+	in, err := json.Marshal(NewVersion{ID: id, UploadID: e.stage("sample-flat.pdf")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.c.Run(bg, "material.version", in); err != nil {
+		t.Fatal(err)
+	}
+	e.wait(id, step.NameSearch, step.StateDone)
+	old := db.At(time.Now().Add(-2 * store.Keep))
+	if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
+		for _, q := range []string{
+			`INSERT INTO sets (id, course_id, title, created_at) VALUES ('s1', 'c1', 'PS 1', '` + old + `')`,
+			`INSERT INTO questions (id, set_id, position, text, created_at) VALUES ('q1', 's1', 0, '1.1', '` + old + `')`,
+			`INSERT INTO finds (id, question_id, version_id, page) VALUES ('f1', 'q1', '` + first + `', 1)`,
+			`UPDATE versions SET removed_at = '` + old + `' WHERE id = '` + first + `'`,
+		} {
+			if _, err := tx.Exec(q); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	purge := func() {
+		t.Helper()
+		if err := e.s.Purge(bg, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+		testx.Check(t, e.svc.Sweep(bg))
+	}
+	purge()
+	if e.count(`SELECT count(*) FROM versions WHERE id = ?`, first) != 1 || e.count(`SELECT count(*) FROM pages WHERE version_id = ?`, first) == 0 {
+		t.Fatal("a version a find is on was purged")
+	}
+	if _, err := os.Stat(e.svc.path(first)); err != nil {
+		t.Fatal("the swept took the file of a version a find is on")
+	}
+	if err := e.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE sets SET removed_at = ? WHERE id = 's1'`, old)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	purge()
+	purge() // the set and its find go first, then the version they held
+	if e.count(`SELECT count(*) FROM versions WHERE id = ?`, first) != 0 || e.count(`SELECT count(*) FROM pages WHERE version_id = ?`, first) != 0 {
+		t.Fatal("a version nothing refers to outlived the purge")
+	}
+	// Its file goes once it is a minute old, as any file nothing names.
+	testx.Check(t, os.Chtimes(e.svc.path(first), time.Now().Add(-2*time.Minute), time.Now().Add(-2*time.Minute)))
+	testx.Check(t, e.svc.Sweep(bg))
+	if _, err := os.Stat(e.svc.path(first)); err == nil {
+		t.Fatal("the purged version's file was kept")
+	}
+	if e.vid(id) == "" || e.count(`SELECT count(*) FROM versions WHERE id = ?`, e.vid(id)) != 1 {
+		t.Fatal("the current version was touched")
+	}
+}
+
+// Adding a material starts its import; undoing the add still works, and
+// its steps wait while it is hidden.
+func TestUndoingAnAddWhileItIsReadIn(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	in, err := json.Marshal(Add{CourseID: "c1", UploadID: e.stage("sample-digital.pdf")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := e.c.Run(bg, "material.add", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	undone, err := e.c.Undo(bg, done.Action, false)
+	if err != nil {
+		t.Fatalf("undoing an add with its import started: %v", err)
+	}
+	if e.count(`SELECT count(*) FROM materials WHERE id = ? AND removed_at != ''`, done.ID) != 1 {
+		t.Fatal("the material is not hidden")
+	}
+	// It still names its version, so a removed material stays readable.
+	if e.vid(done.ID) == "" {
+		t.Fatal("undoing the add emptied the material's version")
+	}
+	if _, err := e.c.Undo(bg, undone.Undo, false); err != nil {
+		t.Fatalf("redoing the add: %v", err)
+	}
+	if e.count(`SELECT count(*) FROM materials m JOIN versions v ON v.id = m.version_id
+		WHERE m.id = ? AND m.removed_at = '' AND v.removed_at = ''`, done.ID) != 1 {
+		t.Fatal("the redo did not bring the material and its version back")
+	}
+	e.wait(done.ID, step.NameSearch, step.StateDone)
+}
+
+// The title and shelf the import found belong to the version: undoing a
+// new version brings back the old one's, and a new version starts with the
+// shelf and numbering of the one it replaces, so a textbook stays one while
+// it is read in (and if its detection fails).
+func TestTheTitleAndShelfAreTheVersions(t *testing.T) {
+	e := newEnv(t)
+	id := e.add("sample-digital.pdf")
+	first := e.vid(id)
+	e.write(`UPDATE versions SET title = 'Boyce', textbook = 1, problems = '{"form":"section"}' WHERE id = ?`, first)
+	in, err := json.Marshal(NewVersion{ID: id, UploadID: e.stage("sample-flat.pdf")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	done, err := e.c.Run(bg, "material.version", in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The new version is not read in yet (no runner): named for its file,
+	// shelf and numbering still the first version's.
+	m, err := e.svc.Get(bg, id)
+	if err != nil || m.Title != "sample flat" || !m.Textbook || m.Problems == nil {
+		t.Fatalf("while the new version is read in: %q textbook %v problems %v, %v", m.Title, m.Textbook, m.Problems, err)
+	}
+	// Read in: not a textbook, and its pages named it.
+	second := e.vid(id)
+	e.write(`UPDATE versions SET title = 'Lecture notes', textbook = 0, problems = 'null' WHERE id = ?`, second)
+	if m, err = e.svc.Get(bg, id); err != nil || m.Title != "Lecture notes" || m.Textbook || m.Problems != nil {
+		t.Fatalf("with the new version read in: %q textbook %v problems %v, %v", m.Title, m.Textbook, m.Problems, err)
+	}
+	if _, err := e.c.Undo(bg, done.Action, false); err != nil {
+		t.Fatal(err)
+	}
+	if m, err = e.svc.Get(bg, id); err != nil || m.Title != "Boyce" || !m.Textbook || m.Problems == nil {
+		t.Fatalf("after the undo: %q textbook %v problems %v, %v", m.Title, m.Textbook, m.Problems, err)
+	}
+	// The student's own title and shelf stand over any version's.
+	e.write(`UPDATE materials SET title = 'Mine', renamed = 1, textbook = 0, textbook_set = 1 WHERE id = ?`, id)
+	if m, err = e.svc.Get(bg, id); err != nil || m.Title != "Mine" || m.Textbook {
+		t.Fatalf("with the student's own: %q textbook %v, %v", m.Title, m.Textbook, err)
+	}
+}
+
+// A new version that is already another material's file in the course is
+// refused, as adding it twice is.
+func TestANewVersionThatIsAnotherMaterialIsRefused(t *testing.T) {
+	e := newEnv(t)
+	e.start()
+	id := e.add("sample-digital.pdf")
+	other := e.add("sample-flat.pdf")
+	in, err := json.Marshal(NewVersion{ID: id, UploadID: e.stage("sample-flat.pdf")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.c.Run(bg, "material.version", in); !errors.Is(err, duplicate) || errs.Resolve(err).Ref != other {
+		t.Fatalf("a new version that is %s's file: %v, want the duplicate refusal", other, err)
+	}
+	if e.count(`SELECT count(*) FROM versions WHERE material_id = ?`, id) != 1 {
+		t.Fatal("a refused version was added")
 	}
 }

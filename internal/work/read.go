@@ -37,7 +37,7 @@ import (
 // material in the read's own write, and the file it was kept as.
 type Materials interface {
 	Adopt(uploadID string) (*material.Adopted, error)
-	File(id string) string
+	File(ctx context.Context, materialID string) (string, error)
 }
 
 // The old homework's caps on what a read takes in and gives back.
@@ -149,9 +149,10 @@ func textbook(ctx context.Context, q interface {
 	var raw string
 	// The oldest whose numbering is known, else the oldest still being
 	// read in (its title is known, its numbering not yet). Never a sheet.
-	err = q.QueryRowContext(ctx, `SELECT title, problems FROM materials m WHERE course_id = ? AND textbook = 1 AND removed_at = ''
+	err = q.QueryRowContext(ctx, `SELECT `+store.MaterialTitle+`, v.problems FROM materials m JOIN versions v ON v.id = m.version_id
+		WHERE m.course_id = ? AND `+store.MaterialTextbook+` = 1 AND m.removed_at = ''
 		AND NOT EXISTS (SELECT 1 FROM sets WHERE sets.sheet_id = m.id) AND NOT EXISTS (SELECT 1 FROM reads WHERE reads.sheet_id = m.id)
-		ORDER BY problems = 'null', added_at, id LIMIT 1`, courseID).Scan(&title, &raw)
+		ORDER BY v.problems = 'null', m.added_at, m.id LIMIT 1`, courseID).Scan(&title, &raw)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", st, nil
@@ -174,7 +175,11 @@ func (s *Service) readStep(ctx context.Context, run *runner.Run) error {
 		return err
 	}
 	run.Activity("Looking at the sheet")
-	content, err := sheetParts(ctx, s.c.Materials.File(sheet))
+	file, err := s.c.Materials.File(ctx, sheet)
+	if err != nil {
+		return err
+	}
+	content, err := sheetParts(ctx, file)
 	if err != nil {
 		return err
 	}

@@ -40,9 +40,13 @@ among PSet's would lose its undo with no other error. A new column is classified
 the same change, and a migration that alters a logged table drops its triggers and
 makes them again from `Schema`.
 
-Pages and sections are logged through their material (`pages_read`, `page_count`),
-never row by row: per row, a 700-page import was a quarter to a half slower in the
+Pages and sections are logged through their version (`pages_read`, `page_count`, which
+echo to the material, as its title, shelf and removal do), never row by row: per row, a 700-page import was a quarter to a half slower in the
 spike. Only their deletes are guarded.
+
+A `Reread` column is a Student column the page does not show as stored (a
+material's title is the student's rename, else its version's): its change is sent
+without values, so the page reads the thing again.
 
 A question's change to its place, done, removal or difficulty also logs a
 value-less change to its set (an echo) and bumps the set's `seq`, so the set's
@@ -86,6 +90,8 @@ exists, every single-parent owns-link is a cascading foreign key, and every
   (0 an action, 1 its undo, 2 the redo): even is in force. `Newest`, what Ctrl+Z
   takes, is the newest change in force not yet undone, so Ctrl+Z walks back and
   never toggles. A redone removal is stamped now, so its week starts again.
+  Steps an action started (adding a material starts its import) are left as they
+  are: undoing the action hides their subject, which pauses them.
 - `Purge(now)`: weekly. Removed things older than `Keep` (a week) go, unless a find
-  or a set still uses a removed material; then the log older than that, and the log
+  or a set still uses a removed material (or a find a replaced version); then the log older than that, and the log
   of whatever is gone.

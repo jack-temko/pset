@@ -847,3 +847,14 @@ func TestForceCountsAndStops(t *testing.T) {
 		t.Fatalf("after forcing 0 times the step still fails: %v", err)
 	}
 }
+
+// A runner stopped before it has started (its first writes cut off) returns
+// as a stop does, not with the write's error.
+func TestARunnerStoppedWhileStartingReturnsNil(t *testing.T) {
+	e := newEnv(t)
+	ctx, cancel := context.WithCancel(bg)
+	cancel()
+	if err := New(e.s, Options{}).Run(ctx); err != nil {
+		t.Fatalf("a runner stopped while starting: %v", err)
+	}
+}

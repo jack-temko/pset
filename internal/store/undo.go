@@ -94,13 +94,23 @@ func (s *Store) Undo(ctx context.Context, action, asNew string) (int64, error) {
 		}
 		// Newest first: a column this action wrote again later is checked
 		// only against its last write.
+		left, err := startedSteps(ctx, tx, cs)
+		if err != nil {
+			return err
+		}
 		later := map[string]bool{}
 		for _, c := range cs {
+			if left[c.id] && c.kind == string(change.ResourceStep) {
+				continue
+			}
 			if err := stillNewest(ctx, tx, action, c, later); err != nil {
 				return err
 			}
 		}
 		for _, c := range cs {
+			if left[c.id] && c.kind == string(change.ResourceStep) {
+				continue
+			}
 			if err := revert(ctx, tx, c); err != nil {
 				return err
 			}
@@ -262,6 +272,39 @@ func sortedKeys(m map[string]json.RawMessage) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// startedSteps are the steps an action started on a subject it created
+// (adding a material starts its version's import). Undo leaves them:
+// undoing the action hides the subject, which pauses its steps, a redo
+// carries them on, and the purge sweeps them with it. A step started on a
+// subject the action did not create is not left: undoing would leave it
+// running, so such an action is not undoable.
+func startedSteps(ctx context.Context, tx *sql.Tx, cs []logged) (map[string]bool, error) {
+	created := map[string]bool{}
+	for _, c := range cs {
+		if c.op == change.OpCreated {
+			created[c.kind+"\x00"+c.id] = true
+		}
+	}
+	left := map[string]bool{}
+	for _, c := range cs {
+		if c.op != change.OpCreated || c.kind != string(change.ResourceStep) {
+			continue
+		}
+		var kind, id string
+		err := tx.QueryRowContext(ctx, `SELECT subject_kind, subject_id FROM steps WHERE id = ?`, c.id).Scan(&kind, &id)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			continue
+		case err != nil:
+			return nil, errs.Database.Wrap(err)
+		}
+		if created[kind+"\x00"+id] {
+			left[c.id] = true
+		}
+	}
+	return left, nil
 }
 
 // revert writes c's before values back; what c created gets its removal
