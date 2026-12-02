@@ -9,7 +9,7 @@ import type {
   Settings,
   TestResult,
 } from '@/api/gen/settings';
-import type { Spend } from '@/api/gen/spend';
+import type { CourseSpend, Totals } from '@/api/gen/spend';
 import type { Week } from '@/api/gen/study';
 import type { Status } from '@/api/gen/update';
 import type {
@@ -36,30 +36,25 @@ export interface SettingsReads {
   update: Status;
   week: Week;
   counts: ResetCounts;
-  /** Each course's spend, all time (gap 7: no total or month yet). */
-  spend: { course: Course; spend: Spend }[];
+  /** What calls cost since the first of this month, in all and by course. */
+  month: Totals;
+  /** What every call kept cost: "all time" is as far back as PSet keeps
+   *  calls, since removing a thing for good takes its calls with it. */
+  allTime: Totals;
 }
 
-export async function readSettings(
-  courses: readonly Course[],
-): Promise<SettingsReads> {
-  const [settings, about, update, week, counts, spend] = await Promise.all([
-    get<Settings>('/api/settings'),
-    get<About>('/api/about'),
-    get<Status>('/api/update'),
-    get<Week>(`/api/time?since=${encodeURIComponent(weekStart())}`),
-    get<ResetCounts>('/api/reset'),
-    // One course's spend that can't be read leaves it out, not the page.
-    Promise.allSettled(
-      courses.map(async (course) => ({
-        course,
-        spend: await get<Spend>(`/api/courses/${course.id}/spend`),
-      })),
-    ).then((all) =>
-      all.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : [])),
-    ),
-  ]);
-  return { settings, about, update, week, counts, spend };
+export async function readSettings(): Promise<SettingsReads> {
+  const [settings, about, update, week, counts, month, allTime] =
+    await Promise.all([
+      get<Settings>('/api/settings'),
+      get<About>('/api/about'),
+      get<Status>('/api/update'),
+      get<Week>(`/api/time?since=${encodeURIComponent(weekStart())}`),
+      get<ResetCounts>('/api/reset'),
+      get<Totals>(`/api/spend?since=${encodeURIComponent(monthStart())}`),
+      get<Totals>('/api/spend'),
+    ]);
+  return { settings, about, update, week, counts, month, allTime };
 }
 
 /** Each check's fix, by check id, from the last read: what Fix runs. */
@@ -94,6 +89,11 @@ export async function readChecks(): Promise<Check[]> {
 
 const nameOf = (id: string): string =>
   id in ACTIONS ? ACTIONS[id as ActionId].name : 'Fix';
+
+/** The first of this month, at local midnight. */
+function monthStart(now = new Date()): string {
+  return new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
+}
 
 /** The start of this week (Monday, local midnight), as the server sums
  *  study time from. */
@@ -149,14 +149,7 @@ export function settingsData(
   checks: Check[] | undefined,
   incidents: readonly Incident[],
 ): SettingsData {
-  // Named from the store's courses, so a rename shows here as it happens.
-  const nameOf = (c: Course) =>
-    courses.find((x) => x.id === c.id)?.name ?? c.name;
-  const byCourse = r.spend
-    .map((s) => ({ name: nameOf(s.course), cost: s.spend.total.cost }))
-    .filter((c) => c.cost > 0)
-    .sort((a, b) => b.cost - a.cost);
-  const allTime = byCourse.reduce((n, c) => n + c.cost, 0);
+  const byCourse = spendByCourse(r.month.byCourse, courses);
   const checked = r.update.checked;
   return {
     version: r.about.version,
@@ -175,12 +168,11 @@ export function settingsData(
             notes: notesOf(checked.notes),
           }
         : { status: 'current' },
-    // Gap 7: no spend over a range yet, so the month shows all time too.
     usage: {
       month: new Date().toLocaleDateString('en-US', { month: 'long' }),
-      total: allTime,
+      total: r.month.total.cost,
       courses: byCourse,
-      allTime,
+      allTime: r.allTime.total.cost,
     },
     checks,
     incidents: incidentRows(incidents),
@@ -189,6 +181,24 @@ export function settingsData(
     // the confirms say what goes without them.
     counts: undefined,
   };
+}
+
+/** The month's spend per course, the most first. A live course is named
+ *  from the store's list, so a rename shows as it happens; removed courses,
+ *  and calls whose thing is gone, are one "Removed" row, last. */
+export function spendByCourse(
+  spend: readonly CourseSpend[],
+  courses: readonly Course[],
+): { name: string; cost: number }[] {
+  const live: { name: string; cost: number }[] = [];
+  let removed = 0;
+  for (const s of spend) {
+    const course = courses.find((c) => c.id === s.courseId);
+    if (s.removed || course === undefined) removed += s.total.cost;
+    else live.push({ name: course.name, cost: s.total.cost });
+  }
+  const rows = live.filter((c) => c.cost > 0).sort((a, b) => b.cost - a.cost);
+  return removed > 0 ? [...rows, { name: 'Removed', cost: removed }] : rows;
 }
 
 /** A release's notes, one line each, without list marks. */

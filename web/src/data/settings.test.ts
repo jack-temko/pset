@@ -133,7 +133,19 @@ describe('the page’s data', () => {
     name,
     createdAt: '2026-11-01T00:00:00Z',
   });
-  const reads = (courses: Course[]): SettingsReads => ({
+  const cost = (n: number) => ({
+    model: '',
+    calls: 1,
+    failed: 0,
+    uncounted: 0,
+    tokens: 1,
+    cost: n,
+    ms: 1,
+  });
+  const reads = (
+    month: { courseId: string; removed?: boolean; cost: number }[],
+    allTime = 10,
+  ): SettingsReads => ({
     settings: {
       profile: { name: 'Jack' },
       apiKey: '',
@@ -144,26 +156,23 @@ describe('the page’s data', () => {
     update: { version: '0.3.0', canUpdate: true, busy: 0 },
     week: { homework: 0, reading: 0, asking: 0, total: 0, byCourse: [] },
     counts: { books: 0, pages: 0 },
-    spend: courses.map((c, i) => ({
-      course: c,
-      spend: {
-        models: [],
-        total: {
-          model: '',
-          calls: 1,
-          failed: 0,
-          uncounted: 0,
-          tokens: 1,
-          cost: i + 1,
-          ms: 1,
-        },
-      },
-    })),
+    month: {
+      total: cost(month.reduce((n, c) => n + c.cost, 0)),
+      byCourse: month.map((c) => ({
+        courseId: c.courseId,
+        removed: c.removed ?? false,
+        total: cost(c.cost),
+      })),
+    },
+    allTime: { total: cost(allTime), byCourse: [] },
   });
 
   it('names spend by the store’s courses, so a rename shows', () => {
     const d = settingsData(
-      reads([course('c1', 'Old name'), course('c2', 'Circuits')]),
+      reads([
+        { courseId: 'c1', cost: 1 },
+        { courseId: 'c2', cost: 2 },
+      ]),
       [course('c1', 'New name'), course('c2', 'Circuits')],
       undefined,
       [],
@@ -172,7 +181,27 @@ describe('the page’s data', () => {
       { name: 'Circuits', cost: 2 },
       { name: 'New name', cost: 1 },
     ]);
-    expect(d.usage.allTime).toBe(3);
+    expect(d.usage.total).toBe(3);
+    expect(d.usage.allTime).toBe(10);
+  });
+
+  it('puts removed courses and gone things in one Removed row, last', () => {
+    const d = settingsData(
+      reads([
+        { courseId: 'c9', removed: true, cost: 4 },
+        { courseId: '', cost: 0.5 },
+        { courseId: 'c1', cost: 1 },
+        { courseId: 'c3', cost: 0.25 },
+      ]),
+      [course('c1', 'Circuits')],
+      undefined,
+      [],
+    );
+    // c3 has left the store's list (removed in another tab): Removed too.
+    expect(d.usage.courses).toEqual([
+      { name: 'Circuits', cost: 1 },
+      { name: 'Removed', cost: 4.75 },
+    ]);
   });
 
   it('leaves out counts it can’t give truly', () => {
