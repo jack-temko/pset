@@ -106,6 +106,12 @@ func (s *Service) findStep(ctx context.Context, run *runner.Run) error {
 		return err
 	}
 	if !ok {
+		// An earlier problem with this label still being found is waited
+		// for before anything is spent on the textbooks: each look again
+		// would pay for their ladders anew.
+		if _, _, err := s.earlierByLabel(ctx, q); runner.IsLater(err) {
+			return err
+		}
 		f, ok, err = s.inTextbooks(ctx, run, q)
 		if err != nil && !homework.NotFound(err) {
 			return err
@@ -226,7 +232,7 @@ func (s *Service) inTextbooks(ctx context.Context, run *runner.Run, q question) 
 	// failed is looked in as it is.
 	if busy, err := s.reading(ctx, ids); err != nil || busy {
 		if err == nil {
-			err = runner.Later(readingWait, "a textbook is being read in")
+			err = runner.Later(readingWait, "Waiting for the textbook to be read in")
 		}
 		return found{}, false, err
 	}
@@ -290,18 +296,25 @@ const (
 	findingWait = 5 * time.Second
 )
 
-// stepsUnder is SQL for the steps of a subject still to end.
-const stepsUnder = `state IN ('waiting', 'running', 'retrying')`
+// stepsUnder is SQL for a step still under way: running, due again, or
+// waiting its turn (not waiting on the student, which may be for good).
+const stepsUnder = `(state IN ('running', 'retrying') OR (state = 'waiting' AND incident_id = ''))`
 
-// reading says whether any of these versions is still being read in.
+// reading says whether any of these versions is still being read in: a
+// step of its import running, due again, or waiting its turn. One whose
+// import failed, or that waits on the student (an incident), is looked in
+// as it is, so a find never waits for good.
 func (s *Service) reading(ctx context.Context, versionIDs []string) (bool, error) {
 	ids, err := json.Marshal(versionIDs)
 	if err != nil {
 		return false, errs.Data.Wrap(err)
 	}
 	var n int
-	err = s.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM steps WHERE subject_kind = 'version'
-		AND subject_id IN (SELECT value FROM json_each(?)) AND `+stepsUnder, string(ids)).Scan(&n)
+	err = s.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM json_each(?) j
+		WHERE NOT EXISTS (SELECT 1 FROM steps WHERE subject_kind = 'version' AND subject_id = j.value
+			AND (state = 'failed' OR incident_id != ''))
+		AND EXISTS (SELECT 1 FROM steps WHERE subject_kind = 'version' AND subject_id = j.value
+			AND state IN ('waiting', 'running', 'retrying'))`, string(ids)).Scan(&n)
 	return n > 0, errs.Database.Of(err)
 }
 
@@ -390,7 +403,7 @@ func (s *Service) earlierBySet(ctx context.Context, q question) (found, bool, er
 	err = s.c.Store.DB.QueryRowContext(ctx, `SELECT id FROM questions WHERE set_id = ?1 AND removed_at = ''
 		ORDER BY label = ?2 DESC, position LIMIT 1 OFFSET (CASE WHEN EXISTS
 			(SELECT 1 FROM questions WHERE set_id = ?1 AND removed_at = '' AND label = ?2) THEN 0 ELSE ?3 END)`,
-		setID, n, pos-1).Scan(&id)
+		setID, strconv.Itoa(pos), pos-1).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return found{}, false, nil
@@ -408,7 +421,7 @@ func (s *Service) earlierByLabel(ctx context.Context, q question) (found, bool, 
 	}
 	var id string
 	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT o.id FROM questions o JOIN sets t ON t.id = o.set_id
-		WHERE t.course_id = ? AND o.label = ? AND o.removed_at = '' AND t.removed_at = '' AND `+setBefore("t")+`
+		WHERE t.course_id = ? AND o.label = ? AND o.removed_at = '' AND t.removed_at = '' AND `+setBefore("t", "?")+`
 		ORDER BY t.created_at DESC, t.id DESC, o.position LIMIT 1`, q.courseID, q.label, q.setID).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
@@ -422,10 +435,12 @@ func (s *Service) earlierByLabel(ctx context.Context, q question) (found, bool, 
 // before is SQL for a set added before the set ?: only an earlier set's
 // problem is built on, so two sets never point at each other (a cycle the
 // purge would keep for good).
-var before = setBefore("sets")
+var before = setBefore("sets", "?")
 
-func setBefore(t string) string {
-	return `(` + t + `.created_at, ` + t + `.id) < (SELECT b.created_at, b.id FROM sets b WHERE b.id = ?)`
+// setBefore is that SQL for the sets table t, with param the placeholder
+// of the set's id.
+func setBefore(t, param string) string {
+	return `(` + t + `.created_at, ` + t + `.id) < (SELECT b.created_at, b.id FROM sets b WHERE b.id = ` + param + `)`
 }
 
 // earlier is a find on an earlier question: its statement and figures as
@@ -446,7 +461,7 @@ func (s *Service) earlier(ctx context.Context, id string) (found, bool, error) {
 	}
 	switch {
 	case lookedUp && !have && finding:
-		return found{}, false, runner.Later(findingWait, "an earlier problem is being found")
+		return found{}, false, runner.Later(findingWait, "Waiting for the earlier problem to be found")
 	case lookedUp && !have:
 		return found{}, false, nil
 	}
@@ -470,7 +485,7 @@ func (s *Service) inSheets(ctx context.Context, run *runner.Run, q question) (fo
 	// share it), and the newest few: each is a ladder of model calls.
 	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT DISTINCT m.version_id FROM sets t JOIN materials m ON m.id = t.sheet_id
 		WHERE t.course_id = ?1 AND t.removed_at = '' AND m.removed_at = '' AND m.version_id != ''
-		AND m.id != (SELECT sheet_id FROM sets WHERE id = ?2) AND `+strings.ReplaceAll(setBefore("t"), "?", "?2")+`
+		AND m.id != (SELECT sheet_id FROM sets WHERE id = ?2) AND `+setBefore("t", "?2")+`
 		ORDER BY t.created_at DESC, t.id DESC LIMIT ?3`, q.courseID, q.setID, maxSheets)
 	if err != nil {
 		return found{}, false, errs.Database.Wrap(err)

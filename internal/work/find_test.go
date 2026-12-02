@@ -442,3 +442,23 @@ func TestAFindWaitsForATextbookBeingRead(t *testing.T) {
 		t.Fatalf("with its textbook being read: %v %v, want to wait", ok, err)
 	}
 }
+
+// A textbook whose import failed is looked in as it is: a find never
+// waits for good.
+func TestAFailedImportIsNotWaitedFor(t *testing.T) {
+	e := newFindEnv(t)
+	e.write(`INSERT INTO steps (id, subject_kind, subject_id, name, position, state, created_at) VALUES
+		('sv0', 'version', 'v1', 'examine', 0, 'failed', 'now'),
+		('sv1', 'version', 'v1', 'read_pages', 1, 'waiting', 'now')`)
+	if busy, err := e.svc.reading(bg, []string{"v1"}); busy || err != nil {
+		t.Fatalf("a failed import: reading %v, %v", busy, err)
+	}
+	e.write(`UPDATE steps SET state = 'waiting', incident_id = 'i1' WHERE id = 'sv0'`)
+	if busy, err := e.svc.reading(bg, []string{"v1"}); busy || err != nil {
+		t.Fatalf("an import waiting on the student: reading %v, %v", busy, err)
+	}
+	e.write(`UPDATE steps SET state = 'done', incident_id = '' WHERE id = 'sv0'`)
+	if busy, err := e.svc.reading(bg, []string{"v1"}); !busy || err != nil {
+		t.Fatalf("an import under way: reading %v, %v", busy, err)
+	}
+}

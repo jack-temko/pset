@@ -31,24 +31,24 @@ Every link between things is declared once, in one map in the store, and that ma
 
 ### The artifact: the map, as it stands
 
-| Child         | Parent                    | Link   | Column                   |
-| ------------- | ------------------------- | ------ | ------------------------ |
-| material      | course                    | owns   | materials.course_id      |
-| set           | course                    | owns   | sets.course_id           |
-| turn          | course                    | owns   | turns.course_id          |
-| memory        | course                    | owns   | memories.course_id       |
-| study stretch | course                    | owns   | study.course_id          |
-| page, section | material                  | owns   | material_id              |
-| question      | set                       | owns   | questions.set_id         |
-| find, reading | question (one each)       | owns   | question_id              |
-| document      | question or turn          | owns   | owner_kind, owner_id     |
-| step          | its subject               | owns   | subject_kind, subject_id |
-| place         | its owner                 | owns   | owner_kind, owner_id     |
-| incident      | its subject               | owns   | subject_kind, subject_id |
-| find          | material (a page)         | refers | finds.material_id, page  |
-| find          | an earlier problem's find | refers | finds.earlier_id         |
-| set           | its sheet (a material)    | refers | sets.sheet_id            |
-| turn          | its answer (a document)   | refers | turns.answer_id          |
+| Child         | Parent                  | Link   | Column                   |
+| ------------- | ----------------------- | ------ | ------------------------ |
+| material      | course                  | owns   | materials.course_id      |
+| set           | course                  | owns   | sets.course_id           |
+| turn          | course                  | owns   | turns.course_id          |
+| memory        | course                  | owns   | memories.course_id       |
+| study stretch | course                  | owns   | study.course_id          |
+| page, section | material                | owns   | material_id              |
+| question      | set                     | owns   | questions.set_id         |
+| find, reading | question (one each)     | owns   | question_id              |
+| document      | question or turn        | owns   | owner_kind, owner_id     |
+| step          | its subject             | owns   | subject_kind, subject_id |
+| place         | its owner               | owns   | owner_kind, owner_id     |
+| incident      | its subject             | owns   | subject_kind, subject_id |
+| find          | material (a page)       | refers | finds.material_id, page  |
+| find          | an earlier problem      | refers | finds.earlier_id         |
+| set           | its sheet (a material)  | refers | sets.sheet_id            |
+| turn          | its answer (a document) | refers | turns.answer_id          |
 
 The `materials.textbook` role is gone (D8); "textbook" is a kind. As built (#108) it is the boolean `materials.textbook` (under Textbooks or not, several per course) with `materials.textbook_set` for the student's choice, since `materials.kind` already says digital or scanned; track 5's finder reads `textbook`. An incident keeps its own week once resolved, as now.
 

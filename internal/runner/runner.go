@@ -616,12 +616,18 @@ type later struct {
 
 func (l later) Error() string { return "not ready: " + l.reason }
 
+// Later's reason is said to the student as the step's activity ("Waiting
+// for the textbook to be read in").
+
 // Later is a step's answer when what it needs is still being made by
 // another step (a textbook still being read in, an earlier problem still
 // being found): the runner runs it again after wait, without counting a
 // try or saying a failure. A step that is never ready waits for good, so
 // use it only for work that is under way.
 func Later(wait time.Duration, reason string) error { return later{wait: wait, reason: reason} }
+
+// IsLater says whether err is a step's Later.
+func IsLater(err error) bool { return isLater(err) }
 
 func isLater(err error) bool {
 	var l later
@@ -671,7 +677,10 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 		}
 	case isLater(err):
 		// Not ready: run again after the wait, a try not counted, and no
-		// failure said (Later).
+		// failure said (Later); what it waits for is its activity.
+		var l later
+		errors.As(err, &l)
+		r.store.Publish(change.EventStepActivity, change.StepActivity{StepID: run.StepID, Label: l.reason})
 		werr = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'retrying', ended_at = ?, retry_at = ?, attempts = max(attempts - 1, 0) WHERE id = ?`,
 				now, db.At(r.Now().Add(laterOf(err))), run.StepID)

@@ -101,7 +101,7 @@ func world(t *testing.T, s *Store) {
 		`INSERT INTO sets (id, course_id, title, created_at) VALUES ('s1', 'c', 'Set 1', ?1), ('s2', 'c', 'Set 2', ?1)`,
 		`INSERT INTO questions (id, set_id, position, text, created_at) VALUES ('q1', 's1', 0, '3.12', ?1), ('q2', 's2', 0, 'Redo 3.12', ?1)`,
 		`INSERT INTO finds (id, question_id, version_id, page) VALUES ('f1', 'q1', 'v', 95)`,
-		`INSERT INTO finds (id, question_id, version_id, page, earlier_id) VALUES ('f2', 'q2', 'v', 95, 'f1')`,
+		`INSERT INTO finds (id, question_id, version_id, page, earlier_id) VALUES ('f2', 'q2', 'v', 95, 'q1')`,
 		`INSERT INTO documents (id, owner_kind, owner_id) VALUES ('g1', 'question', 'q1')`,
 		`INSERT INTO turns (id, course_id, question, created_at) VALUES ('t', 'c', 'why?', ?1)`,
 		`INSERT INTO documents (id, owner_kind, owner_id) VALUES ('a', 'turn', 't')`,
@@ -185,7 +185,7 @@ func TestThePurgeKeepsWhatIsStillReferred(t *testing.T) {
 	}
 	must(t, s.Purge(bg, time.Now()))
 	if count("sets", "s1") != 1 || count("materials", "m") != 1 {
-		t.Fatal("purged set 1 while set 2's find refers to its find, or the textbook while finds point into it")
+		t.Fatal("purged set 1 while set 2's find refers to its problem, or the textbook while finds point into it")
 	}
 	// A referrer removed but still inside its week keeps it too.
 	write(t, s, `UPDATE questions SET removed_at = ? WHERE id = 'q2'`, db.Now())
