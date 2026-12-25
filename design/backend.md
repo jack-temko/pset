@@ -391,6 +391,21 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   old homework's rules and words are kept (titles, dates, caps, notes); its pure
   reference and notes parsing is copied, until the cut-over deletes the old.
 
+  **A sheet read again is compared three ways** (2026-12-25,
+  ideas/material-sources-grill.md, D10). A set keeps what it last took from its sheet
+  (`sets.accepted`: the date and each problem with its notes, as the sheet gave
+  them), written by `read.import` and put back by its Undo. A review offers what the
+  professor changed, the difference between the sheet now and what was taken, unless
+  the set has it already; what the student changed (a due date, a note, a problem
+  removed or added) is never offered back. What the student leaves out of an import
+  was not taken, so it is offered again. A date's set is the one made from the sheet
+  with that date, or, once the professor moves the date, the one that took at least
+  half of its problems; the move is then the group's `dueChange {was, now}`, applied
+  by `read.import` with `moveDue`. `read.import`'s groups name the read's group they
+  are from (`group`, its index), so a date or title edited in the review does not
+  lose the match. A read that names a set (`setId`) updates that set, but for a sheet
+  of several dates the set itself came from, where each date is its own set's.
+
 - **Finds** (`internal/work/find.go`, track 5b): a looked-up question's `find` step
   starts in the write that adds it (`question.add`, `read.import`). It tries, in
   order: text naming an earlier set ("HW 3 #4", "problem 4 of homework 3") is that

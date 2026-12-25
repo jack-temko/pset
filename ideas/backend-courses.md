@@ -250,6 +250,11 @@ sheets; then web pages as text materials.
   action. `read.start` is undoable now, since it may move a sheet to a new version.
   The fetch, its limits and the text are `internal/webpage`. The review against what
   each set accepted (D10) is the next branch, `sheet-review`.
+- **The review, three ways** (2026-12-25, branch `sheet-review`): D10. A set keeps
+  what it last took from its sheet (`sets.accepted`), and a sheet read again offers
+  only what the professor changed since, a moved date included (`dueChange`,
+  `moveDue`). `read.import`'s groups carry the index of the read's group they are
+  from.
 - **Decided for 5b** (Jack, 2026-12-02): a problem that builds on an earlier one is
   found by rules, then search, with no model call: a label no textbook has
   ("3.12") matches an earlier set's problem with it, newest first; text naming a

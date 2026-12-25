@@ -542,8 +542,9 @@ export interface AssignmentGroup {
    */
   rows: AssignmentRow[];
   /**
-   * Imported is true when a set from this source already has this due
-   * date: a page checked again offers only what is new.
+   * Imported is true when a set made from this sheet is this date's, by
+   * the date it had or by its problems when the professor has moved it: a
+   * sheet checked again offers only what the professor has changed.
    */
   imported?: boolean;
   /**
@@ -552,10 +553,31 @@ export interface AssignmentGroup {
    */
   setId?: string;
   /**
-   * Gone is what that set has that the sheet no longer lists: offered for
-   * removal, never removed unasked. Never null.
+   * DueChange is the date moved by the professor since the set took it:
+   * offered, never applied unasked. Absent when it has not moved, or the
+   * set is due then already.
+   */
+  dueChange?: DueChange;
+  /**
+   * Gone is what that set took from the sheet, or was made with, that the
+   * sheet no longer lists: offered for removal, never removed unasked. A
+   * question the student added to a set from this sheet is never in it.
+   * Never null.
    */
   gone: SetQuestion[];
+}
+/**
+ * DueChange is a set's due date and the one its sheet gives now.
+ */
+export interface DueChange {
+  /**
+   * Was is the set's due date, or empty.
+   */
+  was: string;
+  /**
+   * Now is the sheet's.
+   */
+  now: string;
 }
 /**
  * AssignmentRow is one line of an assignment, as read out for review.
@@ -584,17 +606,19 @@ export interface AssignmentRow {
    */
   notes: string[];
   /**
-   * Present is which of its labels the set it updates already has. Never
-   * null.
+   * Present is which of its labels the set it updates already has, or took
+   * from this sheet before and the student has removed: not offered again.
+   * Never null.
    */
   present: string[];
   /**
-   * Added is true when the set it updates already has the whole line.
+   * Added is true when the whole line is so.
    */
   added?: boolean;
   /**
    * Changed is each question the set has whose instructions the sheet
-   * now gives differently. Never null.
+   * gives differently now: from the set, and from what the set took from
+   * it, so a note the student edited is not offered back. Never null.
    */
   changed: NotesChange[];
 }
@@ -765,6 +789,11 @@ export interface ImportRead {
  * ImportGroup is one date's lines as the student kept them.
  */
 export interface ImportGroup {
+  /**
+   * Group is its index among the read's groups, so what the set took from
+   * the sheet is kept with it, whatever the student changed in the review.
+   */
+  group?: number /* int */;
   title: string;
   due: string;
   rows: Draft[];
@@ -776,6 +805,11 @@ export interface ImportGroup {
   setId?: string;
   notes?: NotesUpdate[];
   remove?: string[];
+  /**
+   * MoveDue gives the set SetID names the due date Due (its DueChange,
+   * taken); without it, an updated set keeps its own.
+   */
+  moveDue?: boolean;
 }
 /**
  * NotesUpdate is a question's new professor's instructions.
