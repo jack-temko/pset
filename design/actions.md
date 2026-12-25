@@ -4,11 +4,7 @@
 
 Everything a student can do, as the catalog declares it. Each runs through `POST /api/actions/{action}`; the undoable ones are taken back by `POST /api/undo`. A key is corrected in the action's declaration, and this table follows.
 
-<<<<<<< HEAD
-38 actions.
-=======
-36 actions.
->>>>>>> 962b5af (Guides: a rewrite that fails or is cut short leaves the guide before it)
+40 actions.
 
 | Id | Name | Key | Needs | Undoable | Costs |
 |---|---|---|---|---|---|
