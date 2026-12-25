@@ -375,7 +375,12 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   store's database and Ollama's search model are checked at start and each time
   Settings opens, and kept as conditions through the runner (`Holds`, `Lacks`): an
   action that needs a missing one is refused before the student tries. The key,
-  credit, provider and disk space are learned from calls and writes. Each fix PSet
+  credit, provider and disk space are learned from calls and writes. While steps
+  wait on credit or the provider, the runner lets the oldest of them try every five
+  minutes (`probe`), so an outage ends by itself; one step is let try eight times
+  (about twenty hours), each wait twice the last, as it may be failing for its own
+  sake, and being let run by another step's working call counts as one and is spaced (up to
+  half an hour), so a short burst of trouble doesn't use them up. Each fix PSet
   can make is an action: `health.make_data_folder`, `health.get_embeddings`. An
   action refused for a missing condition (`action.blocked`) carries them as fields of
   its view (`condition`, `fixAction`), so the page can offer the fix and watch the
@@ -407,7 +412,9 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   nothing else is tried. The two rules call no model. While a textbook is still
   being read in, or an earlier problem it names is still being found, the step
   waits and looks again (`runner.Later`: no try counted, no failure said), also
-  when what it waits for is itself waiting on the key, credit or the provider;
+  when what it waits for is itself waiting on the key, credit or the provider. A
+  reference no textbook places also waits for any material still being read in that
+  may turn out a textbook (known once its numbering is read);
   an earlier problem looked up and not found is not built on. A find that fails
   leaves the problem with no find and no reading (one the student corrected
   stays): what an earlier text or pin led to is not shown for it. The looking
@@ -441,6 +448,15 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   find is hidden, not deleted, so until its problem is purged it still keeps the
   material version it points into; and a later set's problem that was built on it
   keeps the statement it copied until it is found again itself.
+
+- **Boxing by hand** (`internal/work/box.go`, track 5b): the student draws boxes on
+  a version's pages, around a problem's words and figures, to show where one is
+  (`question.point_out`) or to add one (`question.box`). The boxes are the student's
+  and live on the question (`boxed_version_id`, `boxes`), as a pinned page does; the
+  find stays PSet's, read off them by one Reader call and never searched for. So
+  Undo takes back only the question's own values and the find follows from its
+  input. Editing the problem drops the boxes and looks it up. A problem added by
+  boxing has no text or label of its own: the page shows its find's.
 
 - **Worksheet** (`internal/work/worksheet.go`, track 5b): the old printable
   worksheet, a Letter sheet a problem with room to work: a problem found is its

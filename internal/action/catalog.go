@@ -70,6 +70,8 @@ type Seed struct {
 	SetID, QuestionID string
 	// ReadID is an assignment read, read and waiting for review.
 	ReadID string
+	// VersionID is the material's version, with pages to box on.
+	VersionID string
 	// MemoryID is a memory Ask saved in the course, not kept yet.
 	MemoryID string
 }
@@ -457,8 +459,9 @@ var names = map[change.Resource]string{
 	change.ResourceCourse:   `SELECT name FROM courses WHERE id = ?`,
 	change.ResourceSet:      `SELECT title FROM sets WHERE id = ?`,
 	change.ResourceMaterial: `SELECT ` + store.MaterialTitle + ` FROM materials m JOIN versions v ON v.id = m.version_id WHERE m.id = ?`,
-	change.ResourceQuestion: `SELECT CASE label WHEN '' THEN text ELSE label END FROM questions WHERE id = ?`,
-	change.ResourceMemory:   `SELECT CASE WHEN length(text) > 60 THEN substr(replace(text, char(10), ' '), 1, 59) || '…' ELSE replace(text, char(10), ' ') END FROM memories WHERE id = ?`,
+	change.ResourceQuestion: `SELECT coalesce(nullif(label, ''), nullif(text, ''),
+		(SELECT nullif(label, '') FROM finds WHERE question_id = questions.id AND removed_at = ''), 'the boxed problem') FROM questions WHERE id = ?`,
+	change.ResourceMemory: `SELECT CASE WHEN length(text) > 60 THEN substr(replace(text, char(10), ' '), 1, 59) || '…' ELSE replace(text, char(10), ' ') END FROM memories WHERE id = ?`,
 }
 
 // Undo takes action back, or with newest the student's newest action not
