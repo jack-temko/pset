@@ -511,7 +511,7 @@ var (
 			Meta:     []string{"created_at", "seq"},
 			Removed:  "removed_at",
 			JSON:     []string{"notes", "revealed", "boxes"},
-			Wire:     map[string]Field{"done_at": {"done", set}, "find": {"find", truth}, "pin_page": {"pinPage", nonzero}},
+			Wire:     map[string]Field{"done_at": {"done", set}, "find": {"find", truth}, "pin_page": {"pinPage", nonzero}, "boxed_version_id": {"boxedVersionId", nonempty}},
 			Echo:     setCount,
 		},
 		{

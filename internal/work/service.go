@@ -131,7 +131,7 @@ func New(c Config) *Service {
 	})
 	action.Add(a, action.Def[QuestionPointOut]{
 		ID: "question.point_out", Name: "Show where it is", Undoable: true,
-		Undone: "{name} is back where it was found.", Redone: "Showed where {name} is again.",
+		Undone: "{name} is as it was before you showed where it is.", Redone: "Showed where {name} is again.",
 		Run: s.pointOut,
 		Try: func(sd action.Seed) QuestionPointOut {
 			return QuestionPointOut{ID: sd.QuestionID, VersionID: sd.VersionID, Boxes: []Box{{Page: 95, X: 0.1, Y: 0.2, W: 0.8, H: 0.15, Kind: BoxKindText}}}

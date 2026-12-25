@@ -46,6 +46,9 @@ func TestAProblemNotFoundIsReadWhereItIsBoxed(t *testing.T) {
 	if err != nil || d.Questions[0].BoxedVersionID != "" || len(d.Questions[0].Boxes) != 0 {
 		t.Fatalf("after the undo the question is still boxed: %+v (%v)", d.Questions[0], err)
 	}
+	if len(d.Finds) != 0 {
+		t.Fatalf("after the undo it still shows what the boxes held: %+v", d.Finds)
+	}
 }
 
 // Editing a boxed problem looks it up instead; undone, it is read off the
