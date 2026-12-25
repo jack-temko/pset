@@ -423,6 +423,19 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   figures itself), and one the student corrected is never written over. Found
   again, a problem is read again (the step's input is its find).
 
+- **Ranking** (`internal/work/rank.go`, track 5b): a set's one step, `rank`,
+  started when the set is added. It waits while any of its problems is still
+  being found (`runner.Later`), then scores each problem still there 1 to 5
+  against the others with the old ranking: one cheap Reader call over the set,
+  else (an answer that doesn't check out) the guess from each one's length,
+  parts and figures. A problem alone is a 3, with no call. A call that can't be
+  made for now (credit, the provider) waits like any step's, never kept as a
+  guess. Its input is the set's problems, their notes and their finds, so a
+  problem added, removed, brought back by Undo or found again ranks the set
+  again (`Runner.Touched`), unless its last run failed (then Try again, as for
+  any step). The score is the question's `difficulty`, 0 until ranked; a set
+  made before ranking landed has no rank step.
+
 - **Time spent** (`internal/study`): the old activity on courses, in the store's
   `study` table (not logged; it goes with its course). Overlapping stretches count
   once; a removed course's time is left out. `time.clear` forgets it all (not

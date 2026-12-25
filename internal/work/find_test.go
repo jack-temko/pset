@@ -3,11 +3,13 @@ package work
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -81,6 +83,10 @@ func (shelf) PageJPEG(context.Context, string, int, int) ([]byte, error) { retur
 // refuses does.
 var readFails atomic.Bool
 
+// rankAnswer is how the ranking is answered: 0 well, 1 unreadably, 2
+// with the account out of credit.
+var rankAnswer atomic.Int32
+
 // finder answers like the old finder's well-behaved models: the Finder
 // finds any problem but one about kettles on the first image it's shown,
 // and the Reader writes it out.
@@ -108,6 +114,20 @@ func finder(req llm.ChatRequest) llmtest.Reply {
 			return llmtest.Reply{Status: 400, Text: `{"error": {"message": "bad request"}}`}
 		}
 		return llmtest.Reply{Text: "- Node A: top of $R_1$.\n- 2 A current source from B to A."}
+	case strings.Contains(sys, "You rate how hard each question"):
+		switch rankAnswer.Load() {
+		case 1:
+			return llmtest.Reply{Text: "I can't rank these."}
+		case 2:
+			return llmtest.Reply{Status: 402, Text: `{"error": {"message": "insufficient credits"}}`}
+		}
+		// The first easiest, each after it one harder.
+		var scores []string
+		for _, m := range regexp.MustCompile(`(?m)^(\d+)\. `).FindAllStringSubmatch(req.Messages[1].Content.Text(), -1) {
+			n, _ := strconv.Atoi(m[1])
+			scores = append(scores, fmt.Sprintf(`{"n": %d, "d": %d}`, n, min(n, 5)))
+		}
+		return llmtest.Reply{Text: `{"scores": [` + strings.Join(scores, ", ") + `]}`}
 	case strings.Contains(sys, "several readings"):
 		return llmtest.Reply{Text: "- Node A: top of $R_1$.\n- 2 A current source from A to B.\n\nDiffered:\n- The source's direction: B to A, or A to B."}
 	}
@@ -138,6 +158,7 @@ func newFindEnv(t *testing.T) *findEnv {
 		BaseURL: e.model.URL, DataDir: dir,
 	})
 	e.r.Backoff = []time.Duration{10 * time.Millisecond}
+	e.c.OnTouched(e.r.Touched)
 	e.svc = New(Config{Store: s, Actions: e.c, Runner: e.r, Materials: shelf{}, ChatModel: "fake-chat"})
 	e.write(`INSERT INTO courses (id, name, created_at) VALUES ('c1', 'ECE 210', ?)`, db.Now())
 	e.write(`INSERT INTO materials (id, course_id, version_id, added_at) VALUES ('m1', 'c1', 'v1', '1')`)
