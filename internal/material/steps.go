@@ -31,11 +31,11 @@ const (
 	limitEmbedder = "embedder"
 )
 
-// pipeline is a material's import, as steps: examine, read pages,
+// pipeline is a version's import, as steps: examine, read pages,
 // contents, numbering, search (D3). Each is the old import's phase, its
 // craft unchanged (internal/library's craft.go), writing to the new tables.
 func (s *Service) pipeline() runner.Pipeline {
-	return runner.Pipeline{Kind: change.ResourceMaterial, Steps: []runner.Handler{
+	return runner.Pipeline{Kind: change.ResourceVersion, Steps: []runner.Handler{
 		{Name: step.NameExamine, Run: s.examine},
 		{Name: step.NameReadPages, Model: limitReader, Run: s.readPages},
 		{Name: step.NameContents, Model: s.c.ChatModel, Run: s.contents},
@@ -53,11 +53,11 @@ func stopped(ctx context.Context) error { return fmt.Errorf("stopped: %w", ctx.E
 // examine reads the file's metadata and text layer, decides whether it is
 // digital or scanned, and stores a digital material's pages straight away.
 func (s *Service) examine(ctx context.Context, run *runner.Run) error {
-	m, err := s.get(ctx, run.SubjectID)
+	m, err := s.version(ctx, run.SubjectID)
 	if err != nil {
 		return err
 	}
-	path := s.path(m.ID)
+	path := s.path(m.VersionID)
 	run.Activity("Looking at the file")
 	meta, err := s.c.Tools.Metadata(ctx, path)
 	if err != nil {
@@ -87,7 +87,7 @@ func (s *Service) examine(ctx context.Context, run *runner.Run) error {
 			// A PDF's pages never change, so a run again writes over the
 			// same pages: nothing is deleted (only the purge deletes).
 			for i, p := range pages {
-				if err := savePage(ctx, tx, m.ID, i+1, p, pageStatus(p)); err != nil {
+				if err := savePage(ctx, tx, m.VersionID, i+1, p, pageStatus(p)); err != nil {
 					return err
 				}
 			}
@@ -96,14 +96,23 @@ func (s *Service) examine(ctx context.Context, run *runner.Run) error {
 		// now: checked in this write, not from the read above, which is
 		// seconds old on a big book. pages_read is what is stored, so a run
 		// again never forgets a scan's pages.
-		_, err := tx.ExecContext(ctx, `UPDATE materials SET
-			title = CASE WHEN renamed = 0 AND ?1 != '' THEN ?1 ELSE title END,
-			page_count = ?2, aspect = ?3, page_width = ?4, kind = ?5,
-			pages_read = (SELECT count(*) FROM pages WHERE material_id = ?6 AND status != 'failed')
-			WHERE id = ?6`,
-			library.MetaTitle(meta.Title), meta.PageCount, aspect, meta.PageWidth, kind, m.ID)
-		return errs.Database.Of(err)
+		if _, err := tx.ExecContext(ctx, `UPDATE versions SET
+			page_count = ?1, aspect = ?2, page_width = ?3, kind = ?4,
+			pages_read = (SELECT count(*) FROM pages WHERE version_id = ?5 AND status != 'failed')
+			WHERE id = ?5`,
+			meta.PageCount, aspect, meta.PageWidth, kind, m.VersionID); err != nil {
+			return errs.Database.Wrap(err)
+		}
+		return name(ctx, tx, m, library.MetaTitle(meta.Title))
 	})
+}
+
+// name keeps the title a version read in, on the version: the material
+// shows it while that version is its current one and the student has not
+// renamed it (store.MaterialTitle).
+func name(ctx context.Context, tx *sql.Tx, m row, title string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE versions SET title = ?1 WHERE id = ?2 AND ?1 != ''`, title, m.VersionID)
+	return errs.Database.Of(err)
 }
 
 func pageStatus(text string) string {
@@ -114,8 +123,8 @@ func pageStatus(text string) string {
 }
 
 func savePage(ctx context.Context, tx *sql.Tx, id string, n int, text, status string) error {
-	_, err := tx.ExecContext(ctx, `INSERT INTO pages (material_id, number, text, status) VALUES (?, ?, ?, ?)
-		ON CONFLICT (material_id, number) DO UPDATE SET text = excluded.text, status = excluded.status`, id, n, text, status)
+	_, err := tx.ExecContext(ctx, `INSERT INTO pages (version_id, number, text, status) VALUES (?, ?, ?, ?)
+		ON CONFLICT (version_id, number) DO UPDATE SET text = excluded.text, status = excluded.status`, id, n, text, status)
 	return errs.Database.Of(err)
 }
 
@@ -127,14 +136,14 @@ func savePage(ctx context.Context, tx *sql.Tx, id string, n int, text, status st
 // installed stops every worker, and the step waits on it. A digital
 // material's pages were stored when it was examined.
 func (s *Service) readPages(ctx context.Context, run *runner.Run) error {
-	m, err := s.get(ctx, run.SubjectID)
+	m, err := s.version(ctx, run.SubjectID)
 	if err != nil {
 		return err
 	}
 	if m.Kind != "scanned" {
 		return nil
 	}
-	settled, err := s.settled(ctx, m.ID)
+	settled, err := s.settled(ctx, m.VersionID)
 	if err != nil {
 		return err
 	}
@@ -144,7 +153,7 @@ func (s *Service) readPages(ctx context.Context, run *runner.Run) error {
 			todo = append(todo, n)
 		}
 	}
-	path := s.path(m.ID)
+	path := s.path(m.VersionID)
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	run.Activity(fmt.Sprintf("Read %d of %d pages", len(settled), m.PageCount))
@@ -172,7 +181,7 @@ func (s *Service) readPages(ctx context.Context, run *runner.Run) error {
 				}
 			}()
 			for n := range pages {
-				if err := s.readPage(ctx, run, m.ID, path, n, &failed, &mu); err != nil {
+				if err := s.readPage(ctx, run, m.VersionID, path, n, &failed, &mu); err != nil {
 					once.Do(func() { first = err })
 					cancel()
 					return
@@ -238,7 +247,7 @@ func (s *Service) readPage(ctx context.Context, run *runner.Run, id, path string
 		if err := savePage(ctx, tx, id, n, text, status); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE materials SET pages_read = (SELECT count(*) FROM pages WHERE material_id = ?1 AND status != 'failed') WHERE id = ?1`, id)
+		_, err := tx.ExecContext(ctx, `UPDATE versions SET pages_read = (SELECT count(*) FROM pages WHERE version_id = ?1 AND status != 'failed') WHERE id = ?1`, id)
 		return errs.Database.Of(err)
 	})
 }
@@ -254,7 +263,7 @@ func (s *Service) ocrWorkers() int {
 }
 
 func (s *Service) settled(ctx context.Context, id string) (map[int]bool, error) {
-	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT number FROM pages WHERE material_id = ? AND status != 'failed'`, id)
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT number FROM pages WHERE version_id = ? AND status != 'failed'`, id)
 	if err != nil {
 		return nil, errs.Database.Wrap(err)
 	}
@@ -290,9 +299,9 @@ func pageList(pages []int) string {
 	return strings.Join(parts, ", ")
 }
 
-// texts is a material's pages as text, index i holding PDF page i+1.
+// texts is a version's pages as text, index i holding PDF page i+1.
 func (s *Service) texts(ctx context.Context, id string, count int) ([]string, error) {
-	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT number, text FROM pages WHERE material_id = ?`, id)
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT number, text FROM pages WHERE version_id = ?`, id)
 	if err != nil {
 		return nil, errs.Database.Wrap(err)
 	}
@@ -311,10 +320,10 @@ func (s *Service) texts(ctx context.Context, id string, count int) ([]string, er
 	return out, errs.Database.Of(rows.Err())
 }
 
-// images is a material's pages, rendered through the page cache.
+// images is a version's pages, rendered through the page cache.
 func (s *Service) images(m row) library.PageImage {
 	return func(ctx context.Context, page, width int) ([]byte, error) {
-		return s.pages.Get(ctx, m.ID, s.path(m.ID), m.PageCount, m.PageWidth, page, width)
+		return s.pages.Get(ctx, m.VersionID, s.path(m.VersionID), m.PageCount, m.PageWidth, page, width)
 	}
 }
 
@@ -322,18 +331,18 @@ func (s *Service) images(m row) library.PageImage {
 // renamed it) and works out its contents: the PDF's outline, else the
 // printed contents as the model reads them, else headings it picks.
 func (s *Service) contents(ctx context.Context, run *runner.Run) error {
-	m, err := s.get(ctx, run.SubjectID)
+	m, err := s.version(ctx, run.SubjectID)
 	if err != nil {
 		return err
 	}
-	pages, err := s.texts(ctx, m.ID, m.PageCount)
+	pages, err := s.texts(ctx, m.VersionID, m.PageCount)
 	if err != nil {
 		return err
 	}
 	var secs []library.Section
 	var lines []pdf.XMLLine
 	if m.Kind == "digital" {
-		doc, err := s.c.Tools.XML(ctx, s.path(m.ID))
+		doc, err := s.c.Tools.XML(ctx, s.path(m.VersionID))
 		if err != nil {
 			if ctx.Err() != nil {
 				return stopped(ctx)
@@ -348,50 +357,48 @@ func (s *Service) contents(ctx context.Context, run *runner.Run) error {
 	}
 	model := library.Model(client, s.c.ChatModel, run.Request)
 	printed := library.FindContentsPages(pages)
-	if !m.Renamed {
-		run.Activity("Reading the title")
-		// Only a stopped step is an error: a failed call or an answer that
-		// doesn't check out leaves the title as it was, as the old import's
-		// did.
-		// The hint is the file's own name and author, as the old import's
-		// was; the author is only a hint here, since a material has none.
-		author := ""
-		if meta, err := s.c.Tools.Metadata(ctx, s.path(m.ID)); err == nil {
-			author = strings.TrimSpace(meta.Author)
-		}
-		t, _, err := library.ReadName(ctx, model, s.images(m), m.ID, m.Title, author, pages, printed)
-		switch {
-		case ctx.Err() != nil:
-			return stopped(ctx)
-		case err != nil:
-			slog.Warn("naming: no name read", "material", m.ID, "err", err)
-		case t != "":
-			if err := run.Write(ctx, func(tx *sql.Tx) error {
-				_, err := tx.ExecContext(ctx, `UPDATE materials SET title = ? WHERE id = ? AND renamed = 0`, t, m.ID)
-				return errs.Database.Of(err)
-			}); err != nil {
-				return err
-			}
+	run.Activity("Reading the title")
+	// Every version is named, renamed or not: undoing a rename shows the
+	// version's own title. Only a stopped step is an error: a failed call
+	// or an answer that doesn't check out leaves the title as it was, as
+	// the old import's did. The hint is the file's own name and author, as
+	// the old import's was; the author is only a hint here, since a
+	// material has none.
+	author := ""
+	if meta, err := s.c.Tools.Metadata(ctx, s.path(m.VersionID)); err == nil {
+		author = strings.TrimSpace(meta.Author)
+	}
+	t, _, err := library.ReadName(ctx, model, s.images(m), m.VersionID, m.named, author, pages, printed)
+	switch {
+	case ctx.Err() != nil:
+		return stopped(ctx)
+	case err != nil:
+		slog.Warn("naming: no name read", "material", m.ID, "err", err)
+	case t != "":
+		if err := run.Write(ctx, func(tx *sql.Tx) error {
+			return name(ctx, tx, m, t)
+		}); err != nil {
+			return err
 		}
 	}
 	if len(secs) == 0 {
 		run.Activity("Reading the contents")
-		if secs, err = library.ReadContents(ctx, model, s.images(m), m.ID, pages, lines, printed); err != nil {
+		if secs, err = library.ReadContents(ctx, model, s.images(m), m.VersionID, pages, lines, printed); err != nil {
 			return err
 		}
 	}
 	secs = library.TidySections(secs, m.PageCount)
-	return run.Write(ctx, func(tx *sql.Tx) error { return saveSections(ctx, tx, m.ID, secs) })
+	return run.Write(ctx, func(tx *sql.Tx) error { return saveSections(ctx, tx, m.VersionID, secs) })
 }
 
-// saveSections replaces a material's contents. Each section's parent is the
+// saveSections replaces a version's contents. Each section's parent is the
 // nearest section above it at a shallower level. Only the purge deletes, so
 // a run again writes over the sections it had, position by position, keeps
 // their ids, and retires those past the new count (position -1): reads skip
 // them and the purge takes them.
 func saveSections(ctx context.Context, tx *sql.Tx, id string, secs []library.Section) error {
 	have := map[int]string{}
-	rows, err := tx.QueryContext(ctx, `SELECT position, id FROM sections WHERE material_id = ? AND position >= 0`, id)
+	rows, err := tx.QueryContext(ctx, `SELECT position, id FROM sections WHERE version_id = ? AND position >= 0`, id)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
@@ -409,7 +416,7 @@ func saveSections(ctx context.Context, tx *sql.Tx, id string, secs []library.Sec
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE sections SET position = -1 WHERE material_id = ? AND position >= ?`, id, len(secs)); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE sections SET position = -1 WHERE version_id = ? AND position >= ?`, id, len(secs)); err != nil {
 		return errs.Database.Wrap(err)
 	}
 	type open struct {
@@ -429,7 +436,7 @@ func saveSections(ctx context.Context, tx *sql.Tx, id string, secs []library.Sec
 		if !ok {
 			sid = uuid.NewString()
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO sections (id, material_id, parent_id, title, page, end_page, level, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sections (id, version_id, parent_id, title, page, end_page, level, position) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 			ON CONFLICT (id) DO UPDATE SET parent_id = excluded.parent_id, title = excluded.title, page = excluded.page,
 				end_page = excluded.end_page, level = excluded.level`,
 			sid, id, parent, sec.Title, sec.StartPage, sec.EndPage, sec.Level, i); err != nil {
@@ -441,7 +448,7 @@ func saveSections(ctx context.Context, tx *sql.Tx, id string, secs []library.Sec
 }
 
 func (s *Service) sections(ctx context.Context, id string) ([]library.Section, error) {
-	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT level, title, page, end_page FROM sections WHERE material_id = ? AND position >= 0 ORDER BY position`, id)
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT level, title, page, end_page FROM sections WHERE version_id = ? AND position >= 0 ORDER BY position`, id)
 	if err != nil {
 		return nil, errs.Database.Wrap(err)
 	}
@@ -462,15 +469,15 @@ func (s *Service) sections(ctx context.Context, id string) ([]library.Section, e
 // Textbooks, one that doesn't under Materials, until the student moves it
 // (ideas/dependencies-grill.md, D9).
 func (s *Service) numbering(ctx context.Context, run *runner.Run) error {
-	m, err := s.get(ctx, run.SubjectID)
+	m, err := s.version(ctx, run.SubjectID)
 	if err != nil {
 		return err
 	}
-	pages, err := s.texts(ctx, m.ID, m.PageCount)
+	pages, err := s.texts(ctx, m.VersionID, m.PageCount)
 	if err != nil {
 		return err
 	}
-	secs, err := s.sections(ctx, m.ID)
+	secs, err := s.sections(ctx, m.VersionID)
 	if err != nil {
 		return err
 	}
@@ -482,28 +489,30 @@ func (s *Service) numbering(ctx context.Context, run *runner.Run) error {
 			if err != nil {
 				return errs.Data.Wrap(err)
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE materials SET page_runs = ? WHERE id = ?`, string(b), m.ID); err != nil {
+			if _, err := tx.ExecContext(ctx, `UPDATE versions SET page_runs = ? WHERE id = ?`, string(b), m.VersionID); err != nil {
 				return errs.Database.Wrap(err)
 			}
 		}
 		if !haveProblems {
-			return shelve(ctx, tx, m.ID, false)
+			return shelve(ctx, tx, m, false)
 		}
 		b, err := json.Marshal(style)
 		if err != nil {
 			return errs.Data.Wrap(err)
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE materials SET problems = ? WHERE id = ?`, string(b), m.ID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE versions SET problems = ? WHERE id = ?`, string(b), m.VersionID); err != nil {
 			return errs.Database.Wrap(err)
 		}
-		return shelve(ctx, tx, m.ID, true)
+		return shelve(ctx, tx, m, true)
 	})
 }
 
-// shelve puts a material under Textbooks or Materials by what detection
-// found, unless the student has put it somewhere themselves.
-func shelve(ctx context.Context, tx *sql.Tx, id string, textbook bool) error {
-	_, err := tx.ExecContext(ctx, `UPDATE materials SET textbook = ? WHERE id = ? AND textbook_set = 0`, textbook, id)
+// shelve keeps whether detection found a textbook's numbering, on the
+// version: the material is shelved by it while that version is its current
+// one and the student has not shelved it themselves
+// (store.MaterialTextbook).
+func shelve(ctx context.Context, tx *sql.Tx, m row, textbook bool) error {
+	_, err := tx.ExecContext(ctx, `UPDATE versions SET textbook = ? WHERE id = ?`, textbook, m.VersionID)
 	return errs.Database.Of(err)
 }
 
@@ -514,11 +523,11 @@ func (s *Service) search(ctx context.Context, run *runner.Run) error {
 	if s.c.Embed == nil {
 		return nil
 	}
-	m, err := s.get(ctx, run.SubjectID)
+	m, err := s.version(ctx, run.SubjectID)
 	if err != nil {
 		return err
 	}
-	if _, err := s.c.Store.DB.ExecContext(ctx, `DELETE FROM embeddings WHERE material_id = ? AND model != ?`, m.ID, s.c.EmbedModel); err != nil {
+	if _, err := s.c.Store.DB.ExecContext(ctx, `DELETE FROM embeddings WHERE version_id = ? AND model != ?`, m.VersionID, s.c.EmbedModel); err != nil {
 		return errs.Database.Wrap(err)
 	}
 	type page struct {
@@ -526,9 +535,9 @@ func (s *Service) search(ctx context.Context, run *runner.Run) error {
 		text string
 	}
 	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT p.number, p.text FROM pages p
-		WHERE p.material_id = ? AND p.status = 'text'
-		AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.material_id = p.material_id AND e.number = p.number)
-		ORDER BY p.number`, m.ID)
+		WHERE p.version_id = ? AND p.status = 'text'
+		AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.version_id = p.version_id AND e.number = p.number)
+		ORDER BY p.number`, m.VersionID)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
@@ -568,9 +577,9 @@ func (s *Service) search(ctx context.Context, run *runner.Run) error {
 		}
 		err = run.Write(ctx, func(tx *sql.Tx) error {
 			for i, p := range batch {
-				if _, err := tx.ExecContext(ctx, `INSERT INTO embeddings (material_id, number, model, vector) VALUES (?, ?, ?, ?)
-					ON CONFLICT (material_id, number) DO UPDATE SET model = excluded.model, vector = excluded.vector`,
-					m.ID, p.n, s.c.EmbedModel, library.EncodeVector(vecs[i])); err != nil {
+				if _, err := tx.ExecContext(ctx, `INSERT INTO embeddings (version_id, number, model, vector) VALUES (?, ?, ?, ?)
+					ON CONFLICT (version_id, number) DO UPDATE SET model = excluded.model, vector = excluded.vector`,
+					m.VersionID, p.n, s.c.EmbedModel, library.EncodeVector(vecs[i])); err != nil {
 					return errs.Database.Wrap(err)
 				}
 			}

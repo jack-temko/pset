@@ -22,6 +22,7 @@ import (
 	"github.com/jackt/pset/internal/db"
 	"github.com/jackt/pset/internal/doc"
 	"github.com/jackt/pset/internal/errs"
+	"github.com/jackt/pset/internal/homework"
 	"github.com/jackt/pset/internal/httpx"
 	"github.com/jackt/pset/internal/llm"
 	"github.com/jackt/pset/internal/material"
@@ -37,7 +38,9 @@ import (
 // material in the read's own write, and the file it was kept as.
 type Materials interface {
 	Adopt(uploadID string) (*material.Adopted, error)
-	File(id string) string
+	File(ctx context.Context, materialID string) (string, error)
+	// Books is the material versions as the finder reads books.
+	Books() homework.Library
 }
 
 // The old homework's caps on what a read takes in and gives back.
@@ -73,6 +76,9 @@ func (s *Service) declareReads() {
 	if s.c.Runner != nil {
 		s.c.Runner.Add(runner.Pipeline{Kind: change.ResourceRead, Steps: []runner.Handler{
 			{Name: step.NameRead, Model: llm.Reader.Model, Run: s.readStep},
+		}})
+		s.c.Runner.Add(runner.Pipeline{Kind: change.ResourceQuestion, Steps: []runner.Handler{
+			{Name: step.NameFind, Model: llm.Finder.Model, Input: findInput, Run: s.findStep},
 		}})
 	}
 }
@@ -149,9 +155,10 @@ func textbook(ctx context.Context, q interface {
 	var raw string
 	// The oldest whose numbering is known, else the oldest still being
 	// read in (its title is known, its numbering not yet). Never a sheet.
-	err = q.QueryRowContext(ctx, `SELECT title, problems FROM materials m WHERE course_id = ? AND textbook = 1 AND removed_at = ''
+	err = q.QueryRowContext(ctx, `SELECT `+store.MaterialTitle+`, v.problems FROM materials m JOIN versions v ON v.id = m.version_id
+		WHERE m.course_id = ? AND `+store.MaterialTextbook+` = 1 AND m.removed_at = ''
 		AND NOT EXISTS (SELECT 1 FROM sets WHERE sets.sheet_id = m.id) AND NOT EXISTS (SELECT 1 FROM reads WHERE reads.sheet_id = m.id)
-		ORDER BY problems = 'null', added_at, id LIMIT 1`, courseID).Scan(&title, &raw)
+		ORDER BY v.problems = 'null', m.added_at, m.id LIMIT 1`, courseID).Scan(&title, &raw)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return "", st, nil
@@ -174,7 +181,11 @@ func (s *Service) readStep(ctx context.Context, run *runner.Run) error {
 		return err
 	}
 	run.Activity("Looking at the sheet")
-	content, err := sheetParts(ctx, s.c.Materials.File(sheet))
+	file, err := s.c.Materials.File(ctx, sheet)
+	if err != nil {
+		return err
+	}
+	content, err := sheetParts(ctx, file)
 	if err != nil {
 		return err
 	}
@@ -463,7 +474,7 @@ func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet s
 		if err != nil {
 			return false, err
 		}
-		return true, insertQuestions(ctx, tx, id, drafts)
+		return true, s.insertQuestions(ctx, tx, id, drafts)
 	}
 	if err := inCourse(ctx, tx, g.SetID, courseID); err != nil {
 		return false, err
@@ -512,7 +523,7 @@ func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet s
 		changed = true
 	}
 	if len(add) > 0 {
-		if err := insertQuestions(ctx, tx, g.SetID, add); err != nil {
+		if err := s.insertQuestions(ctx, tx, g.SetID, add); err != nil {
 			return false, err
 		}
 		changed = true
@@ -681,6 +692,14 @@ func (s *Service) Reads(ctx context.Context, courseID string) (Reads, error) {
 		if s.c.Runner != nil {
 			if r.Steps, err = s.c.Runner.Steps(ctx, change.ResourceRead, r.ID); err != nil {
 				return Reads{}, err
+			}
+		}
+		// The reads were read before their steps: one done since had no
+		// result then. Its result is written before its step is done, so
+		// read again it has one: never "done" with nothing read.
+		if results[i] == "null" && len(r.Steps) > 0 && r.Steps[0].State == step.StateDone {
+			if err := s.c.Store.DB.QueryRowContext(ctx, `SELECT result FROM reads WHERE id = ?`, r.ID).Scan(&results[i]); err != nil {
+				return Reads{}, errs.Database.Wrap(err)
 			}
 		}
 		if results[i] == "null" {
