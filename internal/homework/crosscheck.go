@@ -3,6 +3,7 @@ package homework
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
@@ -72,6 +73,19 @@ func (s *Service) settleAnswers(ctx context.Context, m model, book Book, q row, 
 		slog.Warn("guide: writing it again after the answer check", "question", q.ID, "err", err)
 	} else {
 		hint, walk = h2, w2
+	}
+	if s.guide != nil && s.guide.reread != nil {
+		// The writer had the figures read again: the Checker's answers were
+		// from a reading now known wrong, so it solves it from the new one
+		// before the two are compared.
+		q.Reading = runLists(s.guide.reread)
+		solved, err = s.solveAgain(ctx, m, book, q)
+		if err == nil && strings.TrimSpace(solved) == "" {
+			err = errors.New("homework: the check's second solve is empty")
+		}
+		if err != nil {
+			return hint, walk, err
+		}
 	}
 
 	s.setActivity(ctx, q.ID, "Checking the answer…")

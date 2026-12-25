@@ -4,7 +4,7 @@
 
 Every error PSet can show. An id is stable; the words are read from the catalog when shown. How to add one, and how a chain of errors is composed, is in `design/backend.md`, Errors.
 
-186 entries.
+187 entries.
 
 | Id | What | Why | Fix | Action | Scope | Owner |
 |---|---|---|---|---|---|---|
@@ -179,6 +179,7 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `work.check_failed` | Couldn't check the answers for {name}. | The check that solves it apart didn't finish. The guide is there, unchecked. | Try again. | `retry` | inline | work |
 | `work.draft_too_long` | Keep each question under {max} characters. |  |  |  | field | work |
 | `work.edit_many_problems` | Name one problem here. Add the others as problems of their own. |  |  |  | field | work |
+| `work.guide_blocked` | Can't write the guide for {name} yet. | PSet couldn't find the problem or read its figures. | Correct the problem or try that again first. |  | inline | work |
 | `work.no_drafts` | Write at least one question. |  |  |  | field | work |
 | `work.no_groups` | Pick at least one due date to add. |  |  |  | field | work |
 | `work.no_homework_found` | Didn't find any homework in it. | The model read it and found no problems to do. | If the homework is there, upload just the pages with it. |  | inline | work |

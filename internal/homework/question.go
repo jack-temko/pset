@@ -642,7 +642,10 @@ func (s *Service) saveRounds(ctx context.Context, id string, rounds []llm.Messag
 // saveReading keeps a reading the guide had made again.
 func (s *Service) saveReading(ctx context.Context, id string, lines, doubts []string) {
 	if s.guide != nil {
-		s.guide.Reread(lines, doubts)
+		s.guide.reread = lines
+		if s.guide.Reread != nil {
+			s.guide.Reread(lines, doubts)
+		}
 		return
 	}
 	if _, err := s.c.DB.ExecContext(ctx, `UPDATE questions SET reading = ?, reading_doubts = ?, updated_at = ? WHERE id = ? AND reading_edited = 0`,

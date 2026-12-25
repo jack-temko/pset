@@ -77,6 +77,7 @@ func (s *Service) writeAhead(ctx context.Context, things ...store.Thing) error {
 				WHERE q.set_id = ?1 AND q.removed_at = '' AND q.done_at = '' AND t.turned_in_at = '' AND `+store.Visible(change.ResourceSet, "?1")+`
 				ORDER BY q.position, q.created_at, q.id LIMIT ?2) q
 			JOIN steps s ON s.subject_kind = 'question' AND s.subject_id = q.id AND s.name = 'guide' AND s.state = 'not_asked'
+			WHERE NOT `+unplaced("q.id")+`
 			ORDER BY q.position`, setID, ahead)
 		if err != nil {
 			return errs.Database.Wrap(err)
@@ -102,6 +103,25 @@ func (s *Service) writeAhead(ctx context.Context, things ...store.Thing) error {
 	return err
 }
 
+// unplaced is SQL for a question whose find or reading failed: a guide asked
+// for would only wait behind it.
+func unplaced(id string) string {
+	return `EXISTS (SELECT 1 FROM steps p WHERE p.subject_kind = 'question' AND p.subject_id = ` + id + `
+		AND p.name IN ('find', 'figures') AND p.state = 'failed')`
+}
+
+// thenAhead runs a question's step, then looks again at which guides are due:
+// a problem not found before may be found now.
+func (s *Service) thenAhead(fn func(context.Context, *runner.Run) error) func(context.Context, *runner.Run) error {
+	return func(ctx context.Context, run *runner.Run) error {
+		if err := fn(ctx, run); err != nil {
+			return err
+		}
+		cleanup.Log("guide: look at which are due", s.writeAhead(ctx, store.Thing{Kind: run.Kind, ID: run.SubjectID}))
+		return nil
+	}
+}
+
 // guide asks for a problem's guide, ahead of those PSet writes on its own:
 // opening the problem asks for one not asked for yet, and only the student's
 // Rewrite writes again one out of date or that failed.
@@ -113,12 +133,19 @@ func (s *Service) guide(ctx context.Context, do *action.Do, in QuestionGuide) er
 		if err := visible(ctx, tx, change.ResourceQuestion, in.ID, "problem"); err != nil {
 			return err
 		}
-		var state string
+		var state, text, label string
 		var priority int
-		err := tx.QueryRowContext(ctx, `SELECT state, priority FROM steps WHERE subject_kind = 'question' AND subject_id = ? AND name = 'guide'`, in.ID).
-			Scan(&state, &priority)
-		if err != nil {
+		var blocked bool
+		err := tx.QueryRowContext(ctx, `SELECT s.state, s.priority, q.text, q.label, `+unplaced("q.id")+` FROM steps s JOIN questions q ON q.id = s.subject_id
+			WHERE s.subject_kind = 'question' AND s.subject_id = ? AND s.name = 'guide'`, in.ID).Scan(&state, &priority, &text, &label, &blocked)
+		switch {
+		case err != nil:
 			return errs.Database.Wrap(err)
+		case blocked && in.Rewrite:
+			return guideBlocked.New("name", problemName(question{label: label, text: text}))
+		case blocked:
+			// Opened: the failure is what the student sees.
+			return action.ErrUnchanged
 		}
 		switch step.State(state) {
 		case step.StateNotAsked:
@@ -140,24 +167,23 @@ func (s *Service) guide(ctx context.Context, do *action.Do, in QuestionGuide) er
 }
 
 // guideInput is what a guide is written from: a change to it puts the guide
-// out of date. Of the figures' reading only a corrected one counts: one PSet
-// made follows from the find, and the guide's own check_reading may change
-// it while it writes, which must not put that same guide out of date.
-func (s *Service) guideInput(ctx context.Context, d *sql.DB, id string) (string, error) {
-	var raw, courseID string
-	err := d.QueryRowContext(ctx, `SELECT t.course_id, json_array(q.text, q.label, q.notes, q.find,
-			(SELECT json_array(f.version_id, f.page, f.earlier_id, f.label, f.statement, f.figures) FROM finds f WHERE f.question_id = q.id AND f.removed_at = ''),
+// out of date. Of a find it is the place, not the statement or the figures'
+// boxes, which a find made again on the same problem words and draws a
+// little differently: an edit undone would leave its guide out of date. One
+// built on an earlier problem has its statement copied, so there it counts.
+// Of the figures' reading only a corrected one counts: one PSet made follows
+// from the find, and the guide's own check_reading may change it while it
+// writes, which must not put that same guide out of date. The student's
+// preferences are not here: a new one is for the guides written from then
+// on, as it always was.
+func guideInput(ctx context.Context, d *sql.DB, id string) (string, error) {
+	var raw string
+	err := d.QueryRowContext(ctx, `SELECT json_array(q.text, q.label, q.notes, q.find, q.boxed_version_id, q.boxes,
+			(SELECT json_array(f.version_id, f.page, f.earlier_id, f.label, CASE f.earlier_id WHEN '' THEN '' ELSE f.statement END)
+				FROM finds f WHERE f.question_id = q.id AND f.removed_at = ''),
 			(SELECT r.lines FROM readings r WHERE r.question_id = q.id AND r.removed_at = '' AND r.corrected = 1))
-		FROM questions q JOIN sets t ON t.id = q.set_id WHERE q.id = ?`, id).Scan(&courseID, &raw)
-	if err != nil {
-		return "", errs.Database.Wrap(err)
-	}
-	prefs, err := s.preferences(ctx, courseID)
-	if err != nil || len(prefs) == 0 {
-		return raw, err
-	}
-	more, err := json.Marshal(prefs)
-	return raw + string(more), errs.Data.Of(err)
+		FROM questions q WHERE q.id = ?`, id).Scan(&raw)
+	return raw, errs.Database.Of(err)
 }
 
 // preferences is how the student wants guides written in a course.
@@ -244,7 +270,7 @@ func (s *Service) guideStep(ctx context.Context, run *runner.Run) error {
 	// One session for the guide's rounds and repairs: they stay on one
 	// host, whose cache has the rounds before.
 	ctx = llm.WithSession(ctx, "question-"+id+"-guide")
-	inputs, err := s.guideInput(ctx, s.c.Store.DB, id)
+	inputs, err := guideInput(ctx, s.c.Store.DB, id)
 	if err != nil {
 		return err
 	}
@@ -279,7 +305,16 @@ func (s *Service) guideStep(ctx context.Context, run *runner.Run) error {
 			// again only when it is done.
 			return nil
 		}
-		return s.askCheck(ctx, tx, id)
+		// Beside it (A5). Once this guide is done the runner sees to it
+		// that its check is (Handler.With).
+		if err := s.c.Runner.Outdate(ctx, tx, run.Kind, id, step.NameCheck); err != nil {
+			return err
+		}
+		var priority int
+		if err := tx.QueryRowContext(ctx, `SELECT priority FROM steps WHERE id = ?`, run.StepID).Scan(&priority); err != nil {
+			return errs.Database.Wrap(err)
+		}
+		return s.c.Runner.Ask(ctx, tx, run.Kind, id, step.NameCheck, priority)
 	})
 	if err != nil {
 		return err
@@ -291,19 +326,12 @@ func (s *Service) guideStep(ctx context.Context, run *runner.Run) error {
 		saved = guideRounds{Inputs: inputs}
 	}
 
-	before, _, err := s.c.Documents.Of(ctx, change.ResourceQuestion, id)
-	if err != nil {
-		return err
-	}
 	// The try being written; one before the first, to end the document by
 	// if the guide fails before a try is opened.
 	w := s.c.Documents.Write(ctx, docID, doc.Options{})
 	run.Activity("Writing the guide")
 	blocks, err := homework.WriteGuide(ctx, m, lib, book, b.problem, homework.GuideHooks{
 		Open: func(opt doc.Options) homework.GuideDocument {
-			// A try given up (no hint, no answer) is not what the next one
-			// falls back on: the guide before it is.
-			w.Reset()
 			w = s.c.Documents.Write(ctx, docID, opt)
 			return w
 		},
@@ -323,11 +351,6 @@ func (s *Service) guideStep(ctx context.Context, run *runner.Run) error {
 		return fmt.Errorf("stopped: %w", ctx.Err())
 	}
 	if err != nil {
-		if before.State == document.StateDone {
-			// The whole guide it was to replace is worth more than the
-			// part of this one there is.
-			w.Reset()
-		}
 		cleanup.Log("guide: end the document", w.Stop())
 		return err
 	}
@@ -335,20 +358,9 @@ func (s *Service) guideStep(ctx context.Context, run *runner.Run) error {
 		if err := document.Save(ctx, tx, docID, document.StateDone, blocks, nil); err != nil {
 			return err
 		}
-		// Asked again: a check that gave up on this guide's last run, as
-		// this one started, is not left behind.
-		return s.askCheck(ctx, tx, id)
+		// A check done by now was of the guide this one replaces.
+		return s.c.Runner.Outdate(ctx, tx, run.Kind, id, step.NameCheck)
 	})
-}
-
-// askCheck asks for a guide's check, at the guide's own priority.
-func (s *Service) askCheck(ctx context.Context, tx *sql.Tx, questionID string) error {
-	var priority int
-	if err := tx.QueryRowContext(ctx, `SELECT priority FROM steps WHERE subject_kind = 'question' AND subject_id = ? AND name = 'guide'`, questionID).
-		Scan(&priority); err != nil {
-		return errs.Database.Wrap(err)
-	}
-	return s.c.Runner.Ask(ctx, tx, change.ResourceQuestion, questionID, step.NameCheck, priority)
 }
 
 // saveReread keeps the reading the guide's writer had made again, unless
@@ -373,30 +385,40 @@ func (s *Service) saveReread(ctx context.Context, run *runner.Run, questionID st
 // guideLook is how often a check looks whether its guide is written.
 const guideLook = 500 * time.Millisecond
 
-// guideDone waits for a problem's guide: true once it is written, false
-// when it is not on its way (it failed, waits on the student, or went out of
-// date).
-func (s *Service) guideDone(ctx context.Context, questionID string) (bool, error) {
+// guideRun is where a problem's guide is: written, and by which of its runs
+// (when it started), or on its way.
+type guideRun struct {
+	started     string
+	done, under bool
+}
+
+// guideNow is where a problem's guide is now. On its way is not stepsUnder:
+// one waiting for a key, or behind a find being made again, may wait for
+// days, and one let run again while the provider fails (probes) for half an
+// hour. A check's run would be held open with it; the runner asks for the
+// check again once the guide is done.
+func guideNow(ctx context.Context, q interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}, questionID string) (guideRun, error) {
+	var g guideRun
+	err := q.QueryRowContext(ctx, `SELECT started_at, state = 'done', state = 'running'
+			OR (((state = 'retrying' AND probes = 0) OR (state = 'waiting' AND incident_id = ''))
+				AND NOT EXISTS (SELECT 1 FROM steps p WHERE p.subject_kind = 'question' AND p.subject_id = s.subject_id
+					AND p.name IN ('find', 'figures') AND p.state != 'done'))
+		FROM steps s WHERE subject_kind = 'question' AND subject_id = ? AND name = 'guide'`, questionID).Scan(&g.started, &g.done, &g.under)
+	return g, errs.Database.Of(err)
+}
+
+// guideDone waits for a problem's guide while it is on its way.
+func (s *Service) guideDone(ctx context.Context, questionID string) (guideRun, error) {
 	for {
-		var state string
-		var under bool
-		// Not stepsUnder: a guide waiting for a key may wait for days, and
-		// one let run again while the provider fails (probes) waits up to
-		// half an hour. This run would be held open with it; the guide asks
-		// for its check again when it is done.
-		err := s.c.Store.DB.QueryRowContext(ctx, `SELECT state, state = 'running' OR (state = 'retrying' AND probes = 0) OR (state = 'waiting' AND incident_id = '') FROM steps
-			WHERE subject_kind = 'question' AND subject_id = ? AND name = 'guide'`, questionID).Scan(&state, &under)
-		switch {
-		case err != nil:
-			return false, errs.Database.Wrap(err)
-		case state == string(step.StateDone):
-			return true, nil
-		case !under:
-			return false, nil
+		g, err := guideNow(ctx, s.c.Store.DB, questionID)
+		if err != nil || !g.under {
+			return g, err
 		}
 		select {
 		case <-ctx.Done():
-			return false, fmt.Errorf("stopped: %w", ctx.Err())
+			return g, fmt.Errorf("stopped: %w", ctx.Err())
 		case <-time.After(guideLook):
 		}
 	}
@@ -406,10 +428,19 @@ func (s *Service) guideDone(ctx context.Context, questionID string) (bool, error
 // guide whose final answers differ is written again once, away from the
 // page, and takes the old one's place whole, its corrected blocks marked
 // (A6). Its reading corrected or made again while it waited, the problem is
-// solved again from that.
+// solved again from that. It ends only on the guide there is: one written
+// again meanwhile is checked instead, whatever this one came to.
 func (s *Service) checkStep(ctx context.Context, run *runner.Run) error {
 	id := run.SubjectID
 	ctx = llm.WithSession(ctx, "question-"+id+"-check")
+	noGuide := runner.NotAsked("its guide isn't being written")
+	guide, err := guideNow(ctx, s.c.Store.DB, id)
+	if err != nil {
+		return err
+	}
+	if !guide.done && !guide.under {
+		return noGuide // before its solve is paid for
+	}
 	var b brief
 	var solved string
 	for {
@@ -424,49 +455,38 @@ func (s *Service) checkStep(ctx context.Context, run *runner.Run) error {
 		if solved, err = s.solve(ctx, run, b); err != nil {
 			return s.checkErr(ctx, b, err)
 		}
-		written, err := s.guideDone(ctx, id)
-		if err != nil {
+		if guide, err = s.guideDone(ctx, id); err != nil {
 			return err
 		}
-		if !written {
-			return runner.NotAsked("its guide isn't being written")
+		if !guide.done {
+			return noGuide
 		}
 	}
 	d, ok, err := s.c.Documents.Of(ctx, change.ResourceQuestion, id)
-	if err != nil || !ok {
-		return err
-	}
-	m, err := s.findModel(ctx, run)
 	if err != nil {
 		return err
 	}
-	lib, book, err := s.guideBook(ctx, b)
-	if err != nil {
-		return err
+	if !ok {
+		return noGuide
 	}
-	run.Activity("Checking the answer")
-	blocks, err := homework.CheckGuide(ctx, m, lib, book, b.problem, homework.GuideHooks{
-		Preferences: func(ctx context.Context) ([]string, error) { return s.preferences(ctx, b.courseID) },
-		Activity:    run.Activity,
-	}, d.Blocks, solved)
+	blocks, failed := s.compare(ctx, run, b, d.Blocks, solved)
 	if ctx.Err() != nil {
 		return fmt.Errorf("stopped: %w", ctx.Err())
 	}
-	if err != nil {
-		return s.checkErr(ctx, b, err)
-	}
-	if reflect.DeepEqual(blocks, d.Blocks) {
-		return nil
-	}
-	moved := false
+	again := false
 	err = run.Write(ctx, func(tx *sql.Tx) error {
+		now, err := guideNow(ctx, tx, id)
+		if err != nil {
+			return err
+		}
 		var seq int64
 		var raw string
 		if err := tx.QueryRowContext(ctx, `SELECT d.seq, q.revealed FROM documents d JOIN questions q ON q.id = d.owner_id WHERE d.id = ?`, d.ID).
 			Scan(&seq, &raw); err != nil {
 			return errs.Database.Wrap(err)
 		}
-		if moved = seq != d.Seq; moved {
+		again = seq != d.Seq || now.started != guide.started
+		if again || failed != nil || reflect.DeepEqual(blocks, d.Blocks) {
 			return nil
 		}
 		var revealed []Reveal
@@ -475,11 +495,34 @@ func (s *Service) checkStep(ctx context.Context, run *runner.Run) error {
 		}
 		return document.Save(ctx, tx, d.ID, document.StateDone, blocks, correctedBlocks(d.Blocks, blocks, revealed))
 	})
-	if err == nil && moved {
-		// Being written again since: that one is checked instead.
+	switch {
+	case err != nil:
+		return err
+	case again:
 		return runner.Later(guideLook, "Waiting for the guide")
+	case failed != nil:
+		return s.checkErr(ctx, b, failed)
 	}
-	return err
+	return nil
+}
+
+// compare is a guide after its answers were compared with the Checker's
+// (homework.CheckGuide).
+func (s *Service) compare(ctx context.Context, run *runner.Run, b brief, blocks []doc.Block, solved string) ([]doc.Block, error) {
+	m, err := s.findModel(ctx, run)
+	if err != nil {
+		return nil, err
+	}
+	lib, book, err := s.guideBook(ctx, b)
+	if err != nil {
+		return nil, err
+	}
+	run.Activity("Checking the answer")
+	return homework.CheckGuide(ctx, m, lib, book, b.problem, homework.GuideHooks{
+		Reread:      func(lines, doubts []string) { s.saveReread(ctx, run, b.problem.ID, lines, doubts) },
+		Preferences: func(ctx context.Context) ([]string, error) { return s.preferences(ctx, b.courseID) },
+		Activity:    run.Activity,
+	}, blocks, solved)
 }
 
 // solve is the Checker's own answers to the problem.

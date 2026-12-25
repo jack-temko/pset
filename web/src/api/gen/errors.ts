@@ -173,6 +173,7 @@ export type ErrorId =
   | "work.check_failed"
   | "work.draft_too_long"
   | "work.edit_many_problems"
+  | "work.guide_blocked"
   | "work.no_drafts"
   | "work.no_groups"
   | "work.no_homework_found"
@@ -1446,6 +1447,14 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
   "work.edit_many_problems": {
     what: "Name one problem here. Add the others as problems of their own.",
     scope: "field",
+    status: 422,
+    owner: "work",
+  },
+  "work.guide_blocked": {
+    what: "Can't write the guide for {name} yet.",
+    why: "PSet couldn't find the problem or read its figures.",
+    fix: "Correct the problem or try that again first.",
+    scope: "inline",
     status: 422,
     owner: "work",
   },

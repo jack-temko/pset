@@ -47,6 +47,11 @@ type Handler struct {
 	// When their inputs change after they ran, they go out_of_date and
 	// wait to be asked again (D6); an eager step just runs again.
 	Lazy bool
+	// With names the step a lazy one goes with (a guide's check): once that
+	// one is done, this one is done on the same inputs, on its way, or
+	// failed. The runner asks for it whenever it is neither, however the
+	// two came apart (settleLazy). Its Input is the same as that step's.
+	With step.Name
 	// Model is the limit the step counts against (DefaultLimit when not in
 	// the runner's limits). Steps calling one model share its limit.
 	Model string
@@ -320,8 +325,10 @@ func (r *Runner) Ask(ctx context.Context, tx *sql.Tx, kind change.Resource, id s
 	default:
 		return nil
 	}
-	// Asked again is a new run: its tries start over.
-	if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', incident_id = '', retry_at = '', attempts = 0, probes = 0 WHERE id = ?`, stepID); err != nil {
+	// Asked again is a new run: its tries start over. What a failed one was
+	// given is not what it was made from, for Changed to find it again.
+	if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', incident_id = '', retry_at = '', attempts = 0, probes = 0,
+		input_hash = CASE state WHEN 'failed' THEN '' ELSE input_hash END WHERE id = ?`, stepID); err != nil {
 		return errs.Database.Wrap(err)
 	}
 	if incident != "" {
@@ -400,14 +407,117 @@ func (r *Runner) closeStopped(ctx context.Context, tx *sql.Tx) error {
 // subject removed), the step runs again.
 func Stopped(ctx context.Context) bool { return errors.Is(context.Cause(ctx), errStopped) }
 
+// Outdate puts a step out of date whatever its inputs are, inside the
+// caller's store.Write: what it worked on is made again (a guide its check
+// had checked). Its inputs coming back does not make it done again. One
+// that is not done or out of date is left as it is.
+func (r *Runner) Outdate(ctx context.Context, tx *sql.Tx, kind change.Resource, id string, name step.Name) error {
+	_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'out_of_date', input_hash = ''
+		WHERE subject_kind = ? AND subject_id = ? AND name = ? AND state IN ('done', 'out_of_date')`, kind, id, name)
+	return errs.Database.Of(err)
+}
+
+// settleLazy keeps two promises about lazy steps, before each look for work,
+// so they hold however the steps got where they are:
+//   - one waiting behind a step that failed goes back to not asked (or out
+//     of date): it would wait for good with nothing said, and the failed
+//     step says what is wrong;
+//   - one that goes With a step that is done is asked for unless it is
+//     done, on its way, or failed. That can't go round for ever: only the
+//     other step being done again, or the student, takes it back to where it
+//     is asked for.
+func (r *Runner) settleLazy(ctx context.Context) error {
+	r.mu.Lock()
+	pipes := maps.Clone(r.pipes)
+	r.mu.Unlock()
+	for kind, p := range pipes {
+		for i := range p.Steps {
+			h := &p.Steps[i]
+			if !h.Lazy {
+				continue
+			}
+			after, err := json.Marshal(r.after(kind, h, i))
+			if err != nil {
+				return errs.Data.Wrap(err)
+			}
+			const blocked = `EXISTS (SELECT 1 FROM steps b WHERE b.subject_kind = s.subject_kind AND b.subject_id = s.subject_id
+				AND b.state = 'failed' AND b.name IN (SELECT value FROM json_each(?3)))`
+			back, err := r.ids(ctx, `SELECT s.id FROM steps s WHERE s.subject_kind = ?1 AND s.name = ?2
+				AND (s.state = 'retrying' OR (s.state = 'waiting' AND s.incident_id = '')) AND `+blocked, kind, h.Name, string(after))
+			if err != nil {
+				return err
+			}
+			var due []string
+			if h.With != "" {
+				due, err = r.ids(ctx, `SELECT s.subject_id FROM steps s
+					JOIN steps w ON w.subject_kind = s.subject_kind AND w.subject_id = s.subject_id AND w.name = ?4 AND w.state = 'done'
+					WHERE s.subject_kind = ?1 AND s.name = ?2 AND s.state IN ('not_asked', 'out_of_date') AND NOT `+blocked+` AND `+visible,
+					kind, h.Name, string(after), h.With)
+				if err != nil {
+					return err
+				}
+			}
+			if len(back)+len(due) == 0 {
+				continue
+			}
+			err = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+				for _, id := range back {
+					if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = CASE input_hash WHEN '' THEN 'not_asked' ELSE 'out_of_date' END,
+						attempts = 0, probes = 0, retry_at = '' WHERE id = ? AND state IN ('waiting', 'retrying')`, id); err != nil {
+						return errs.Database.Wrap(err)
+					}
+				}
+				for _, id := range due {
+					var priority int
+					var state string
+					if err := tx.QueryRowContext(ctx, `SELECT priority, state FROM steps WHERE subject_kind = ? AND subject_id = ? AND name = ?`,
+						kind, id, h.With).Scan(&priority, &state); err != nil {
+						return errs.Database.Wrap(err)
+					}
+					if state != string(step.StateDone) {
+						continue // moved on since it was read
+					}
+					if err := r.Ask(ctx, tx, kind, id, h.Name, priority); err != nil {
+						return err
+					}
+				}
+				return nil
+			})
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+// ids is a query's one column.
+func (r *Runner) ids(ctx context.Context, query string, args ...any) ([]string, error) {
+	rows, err := r.store.DB.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, errs.Database.Wrap(err)
+	}
+	defer cleanup.Close(rows)
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, errs.Database.Wrap(err)
+		}
+		out = append(out, id)
+	}
+	return out, errs.Database.Of(rows.Err())
+}
+
 // Changed is called after a subject's inputs changed and committed (a note
 // edited, a reading corrected): every done step whose inputs no longer hash
 // the same goes out of date, or runs again if it is eager. One out of date
 // whose inputs are what it was made from again (the edit undone) is done
-// again, with nothing spent. So does a failed one go out of date or run
-// again, its failure resolved as Try again resolves it: what it failed on
-// changed (a problem not found, its reference corrected). A step waiting on
-// the student (a key) stays waiting: its cause is not its inputs.
+// again, with nothing spent. A failed eager one runs again too, its failure
+// resolved as Try again resolves it: what it failed on changed (a problem
+// not found, its reference corrected). A failed lazy one stays failed, and
+// said, until it is asked for: it made nothing to be out of date. A step
+// waiting on the student (a key) stays waiting: its cause is not its inputs.
 func (r *Runner) Changed(ctx context.Context, kind change.Resource, id string) error {
 	type done struct {
 		id, hash, state, incident string
@@ -426,7 +536,8 @@ func (r *Runner) Changed(ctx context.Context, kind change.Resource, id string) e
 			cleanup.Close(rows)
 			return errs.Database.Wrap(err)
 		}
-		if h, _, ok := r.handler(kind, step.Name(name)); ok && h.Input != nil {
+		h, _, ok := r.handler(kind, step.Name(name))
+		if ok && h.Input != nil && (!h.Lazy || d.state != string(step.StateFailed)) {
 			d.h = h
 			ds = append(ds, d)
 		}
@@ -450,19 +561,15 @@ func (r *Runner) Changed(ctx context.Context, kind change.Resource, id string) e
 	}
 	err = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
 		for _, d := range stale {
-			state, hash := step.StateWaiting, d.hash
+			state := step.StateWaiting
 			switch {
 			case d.state == string(step.StateOutOfDate):
 				state = step.StateDone
 			case d.h.Lazy:
 				state = step.StateOutOfDate
-				if d.state == string(step.StateFailed) {
-					// It made nothing from those inputs to go back to.
-					hash = ""
-				}
 			}
-			res, err := tx.ExecContext(ctx, `UPDATE steps SET state = ?, attempts = 0, probes = 0, incident_id = '', retry_at = '', input_hash = ?
-				WHERE id = ? AND state = ?`, state, hash, d.id, d.state)
+			res, err := tx.ExecContext(ctx, `UPDATE steps SET state = ?, attempts = 0, probes = 0, incident_id = '', retry_at = ''
+				WHERE id = ? AND state = ?`, state, d.id, d.state)
 			if err != nil {
 				return errs.Database.Wrap(err)
 			}
@@ -634,6 +741,9 @@ type candidate struct {
 // then readings, then guides, by the pipeline's order of creation).
 func (r *Runner) schedule(ctx context.Context) error {
 	if err := r.pauseHidden(ctx); err != nil {
+		return err
+	}
+	if err := r.settleLazy(ctx); err != nil {
 		return err
 	}
 	rows, err := r.store.DB.QueryContext(ctx, `
@@ -934,7 +1044,7 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 			return errs.Database.Of(err)
 		})
 	case errors.As(err, new(notAsked)):
-		werr = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+		werr = r.end(ctx, run, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'not_asked', ended_at = ?, attempts = 0 WHERE id = ?`, now, run.StepID)
 			return errs.Database.Of(err)
 		})

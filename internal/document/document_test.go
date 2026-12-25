@@ -364,6 +364,26 @@ func TestARewriteIsSentFromItsFirstWholeBlock(t *testing.T) {
 	}
 }
 
+// A rewrite whose first block can't be read is sent from it once the hold
+// ends, so the page never shows an old block above a new one.
+func TestARewriteIsSentFromWhatWasHeldBack(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(change.ResourceQuestion, "q1")
+	w := e.Write(context.Background(), id, doc.Options{Mode: doc.Guide})
+	w.Feed(hint + para + answer)
+	testx.Check(t, w.Done())
+	next := e.page()
+	w = e.Write(context.Background(), id, doc.Options{Mode: doc.Guide})
+	w.Feed(`{"type":"callout","text":"No such block."}` + "\n" + para + answer)
+	for i, want := range []string{change.EventBlockFailed, change.EventBlock, change.EventBlock} {
+		var got change.BlockDone
+		if err := json.Unmarshal(next(want), &got); err != nil || got.Index != i {
+			t.Fatalf("event %d is %s at %d (%v)", i, want, got.Index, err)
+		}
+	}
+	e.is(id, StateWriting, "raw para answer")
+}
+
 // A document that failed before a word of it is stopped, not being written
 // for good.
 func TestADocumentThatNeverStartedIsStopped(t *testing.T) {

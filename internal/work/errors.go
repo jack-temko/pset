@@ -23,6 +23,16 @@ var (
 		Fix:    "Try again.",
 		Action: errs.ActionRetry,
 	})
+	// guideBlocked is a guide asked for again while the problem's find or
+	// its figures' reading failed: that failure says what is wrong, and the
+	// guide could only wait behind it.
+	guideBlocked = errs.Define(errs.Entry{
+		ID:   "work.guide_blocked",
+		Kind: errs.KindYourInput,
+		What: "Can't write the guide for {name} yet.",
+		Why:  "PSet couldn't find the problem or read its figures.",
+		Fix:  "Correct the problem or try that again first.",
+	})
 	readingEmpty = errs.Define(errs.Entry{
 		ID:    "work.reading_empty",
 		Kind:  errs.KindYourInput,

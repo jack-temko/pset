@@ -455,6 +455,9 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   written again, the blocks already saved stay, and nothing new is sent, until the
   new document has a whole block that could be read (not one kept as its source),
   and a round given up, or an end before that, leaves or puts back what was there.
+  A whole document being replaced stays on the row (`previous`) until the new one is
+  done, so a rewrite that fails, in that run or one after PSet closed or died part
+  way, puts it back.
   Its model rounds are saved with it until it is done, never sent to the page.
 
 - **Ask** (`internal/turn`, track 6; the name `ask` is the old package's until the
@@ -504,20 +507,28 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   after each action or undo, the first three problems not done of the set it
   touched have theirs asked for, unless the set is turned in; `question.guide`
   (opening a problem) asks for any other, ahead of those. It goes out of date when
-  the problem's text, label, notes, find or a corrected reading changes, or the
-  student's preferences; nothing is spent until `question.guide` with `rewrite`,
+  the problem's text, label, notes, place (its find's page, or the student's boxes)
+  or a corrected reading changes; nothing is spent until `question.guide` with `rewrite`,
   and Undo brings it back in date. A reading PSet made is not part of that: it
   follows from the find, and the writer may have it made again as it writes
   (`check_reading`). It reads the version the problem was found in, else the
   course's first textbook, else nothing but the problem. Cut short by a restart, it
   carries on from its last tool round, unless the problem changed since. A rewrite
-  that fails puts the whole guide it was to replace back.
+  that fails puts the whole guide it was to replace back. A guide never waits behind
+  a find or reading that failed: it goes back to not asked or out of date, Rewrite
+  says to fix that first, and once the problem is found the guides due are asked for.
+  A changed preference is for the guides written from then on.
 - **The check** (`check` step): the guide asks for it as it starts, so the Checker's
   own solve runs beside the writing. Once the guide is written its final answers
   are compared. Where they differ the guide is written again once, off the page,
   and takes the old one's place whole; `corrected` names the blocks that changed in
-  the parts whose answer changed, of the help the student had opened. A guide
-  written again meanwhile is never written over: the check starts over on that one.
+  the parts whose answer changed, of the help the student had opened. A check
+  whose rewrite had the figures read again solves the problem once more from that
+  reading before it compares. A guide written again meanwhile is never written over,
+  or called checked: the check starts over on that one. A done guide's check is done
+  on the same inputs, on its way, or failed: the runner keeps it so
+  (`Handler.With`), and a failed one is only tried again by the student, or with a
+  new guide.
   A check that can't run fails its step (`work.check_failed`) and leaves the guide.
   Checks have a limit of their own, since they mostly wait. A guide the runner
   tries again by itself does not ask for its check again until it is done, so a

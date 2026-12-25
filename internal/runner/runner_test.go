@@ -435,9 +435,87 @@ func TestAnInputPutBackBringsALazyStepBackInDate(t *testing.T) {
 	e.wait("s1", stepA, step.StateFailed)
 	title("one")
 	title("two")
-	if got := e.step("s1", stepA).state; got != step.StateOutOfDate {
+	if got := e.step("s1", stepA).state; got != step.StateFailed {
 		t.Fatalf("back on what it failed on, it is %s", got)
 	}
+	if n := e.count(`SELECT count(*) FROM incidents WHERE state = 'open'`); n != 1 {
+		t.Fatalf("%d failures still said, want 1", n)
+	}
+}
+
+// A lazy step that goes with another is asked for once that one is done,
+// however it was left behind, and never again once it is done or failed.
+func TestALazyStepGoesWithAnother(t *testing.T) {
+	for _, c := range []struct {
+		state step.State
+		fails bool
+		want  step.State
+		ran   int32
+	}{
+		{step.StateNotAsked, false, step.StateDone, 1},
+		{step.StateOutOfDate, false, step.StateDone, 1},
+		{step.StateNotAsked, true, step.StateFailed, 1},
+		{step.StateDone, false, step.StateDone, 0},
+		{step.StateFailed, false, step.StateFailed, 0},
+	} {
+		t.Run(string(c.state)+" to "+string(c.want), func(t *testing.T) {
+			e := newEnv(t)
+			var ran atomic.Int32
+			r := e.runner(nil,
+				Handler{Name: stepA, Lazy: true, Run: func(context.Context, *Run) error { return nil }},
+				Handler{Name: stepB, Lazy: true, With: stepA, After: []step.Name{}, Run: func(context.Context, *Run) error {
+					ran.Add(1)
+					if c.fails {
+						return errs.Unexpected.New()
+					}
+					return nil
+				}})
+			e.begin(r, "s1")
+			e.write(func(tx *sql.Tx) error {
+				_, err := tx.Exec(`UPDATE steps SET state = CASE name WHEN ? THEN 'done' ELSE ? END`, stepA, c.state)
+				return err
+			})
+			start(t, r)
+			e.wait("s1", stepB, c.want)
+			// Looked at again, it stays.
+			for range 5 {
+				r.Wake()
+				time.Sleep(10 * time.Millisecond)
+			}
+			if got := e.step("s1", stepB).state; got != c.want || ran.Load() != c.ran {
+				t.Fatalf("it is %s after %d runs, want %s after %d", got, ran.Load(), c.want, c.ran)
+			}
+		})
+	}
+}
+
+// A lazy step waiting behind one that failed is not left waiting: it goes
+// back to where it was before it was asked for.
+func TestALazyStepBehindAFailureGoesBack(t *testing.T) {
+	e := newEnv(t)
+	var works atomic.Bool
+	r := e.runner(nil,
+		Handler{Name: stepA, Run: func(context.Context, *Run) error {
+			if works.Load() {
+				return nil
+			}
+			return errs.Unexpected.New()
+		}},
+		Handler{Name: stepB, Lazy: true, Run: func(context.Context, *Run) error { return nil }})
+	start(t, r)
+	e.begin(r, "s1")
+	ask := func(name step.Name) {
+		e.write(func(tx *sql.Tx) error { return r.Ask(bg, tx, change.ResourceSet, "s1", name, PriorityOwn) })
+		r.Wake()
+	}
+	ask(stepB)
+	e.wait("s1", stepA, step.StateFailed)
+	e.wait("s1", stepB, step.StateNotAsked)
+	works.Store(true)
+	ask(stepA)
+	e.wait("s1", stepA, step.StateDone)
+	ask(stepB)
+	e.wait("s1", stepB, step.StateDone)
 }
 
 // A lazy step with nothing to work on goes back to not asked, with no

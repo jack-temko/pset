@@ -54,6 +54,14 @@ step makes lives in its own table.
   from its questions and their finds) runs again when one of them changes. A
   step that finishes touches its subject; the action catalog touches what each
   action and undo changed (`Catalog.OnTouched`, read from the change log).
+  A lazy step that failed stays failed until it is asked for: it made nothing to
+  be out of date.
+- **Steps that go together.** A lazy step with `With` goes with another (a guide's
+  check with its guide): once that one is done, this one is done on the same
+  inputs, on its way, or failed. The scheduler keeps it so before each look for
+  work (`settleLazy`), so no run, edit or Undo can leave it behind. `Outdate` says
+  what it had looked at is made again. A lazy step waiting behind a failed one goes
+  back to not asked or out of date there too, rather than wait for good.
 - **Not ready.** A step that returns `Later(wait, reason)` runs again after the
   wait, with no try counted and no failure said; the reason is its activity
   ("Waiting for the problems to be found").

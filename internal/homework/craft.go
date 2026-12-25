@@ -308,8 +308,8 @@ func (p GuideProblem) row(book Book) row {
 }
 
 // GuideHooks is where a guide's writing goes: what the old service kept on
-// the questions table. All but Activity are needed to write one; checking
-// one needs only Preferences.
+// the questions table. Open and SaveRounds are needed to write one, and not
+// to check one.
 type GuideHooks struct {
 	// Open gives what the guide is written into, once a try: a try that
 	// ended without a whole guide is followed by one more, from the start.
@@ -319,8 +319,10 @@ type GuideHooks struct {
 	Rounds     []llm.Message
 	SaveRounds func([]llm.Message)
 	// Reread keeps the figures' reading when the writer had it made again
-	// (check_reading).
+	// (check_reading), writing the guide or correcting it.
 	Reread func(lines, doubts []string)
+	// reread is that reading, for what is still to come.
+	reread []string
 	// Preferences are how the student wants guides written; nil is none.
 	Preferences func(context.Context) ([]string, error)
 	// Activity is told what the writer is doing.

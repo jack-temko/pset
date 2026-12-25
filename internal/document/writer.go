@@ -77,16 +77,24 @@ func (s *Service) Write(ctx context.Context, id string, opt doc.Options) *Writer
 				s.store.Publish(change.EventBlockRepairing, change.BlockRepairing{DocumentID: id, Index: w.Len(), Type: typ})
 			}
 		},
-		Block: func(b doc.Block, failed bool) {
+		Block: func(doc.Block, bool) {
 			if w.quiet || w.holds() {
 				return
 			}
-			event := change.EventBlock
-			if failed {
-				event = change.EventBlockFailed
+			// The parser holds it already: it is the last one. The first
+			// that replaces older blocks goes with any held back before it
+			// (kept as their source), or the page would show it under them.
+			from := w.Len() - 1
+			if !w.saved && w.before.any() {
+				from = 0
 			}
-			// The parser holds it already: it is the last one.
-			s.store.Publish(event, change.BlockDone{DocumentID: id, Index: w.Len() - 1, Block: b})
+			for i, b := range w.parser.Blocks()[from:] {
+				event := change.EventBlock
+				if doc.TypeOf(b) == doc.TypeRaw {
+					event = change.EventBlockFailed
+				}
+				s.store.Publish(event, change.BlockDone{DocumentID: id, Index: from + i, Block: b})
+			}
 			// A save that fails is logged: the next one, or Done, writes
 			// the same blocks and more.
 			if err := w.save(StateWriting, w.parser.Blocks()); err != nil {

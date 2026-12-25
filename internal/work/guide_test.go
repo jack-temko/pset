@@ -11,9 +11,11 @@ import (
 	"github.com/jackt/pset/internal/change"
 	"github.com/jackt/pset/internal/doc"
 	"github.com/jackt/pset/internal/document"
+	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/llm"
 	"github.com/jackt/pset/internal/llm/llmtest"
 	"github.com/jackt/pset/internal/runner"
+	"github.com/jackt/pset/internal/store"
 )
 
 // aGuide is a guide as the writer streams it, its answer v.
@@ -353,6 +355,143 @@ func TestAReadingMadeAgainByTheGuideLeavesItInDate(t *testing.T) {
 	}
 }
 
+// The check's own rewrite may have the figures read again as well: the
+// Checker then solves it once more from that reading, which is kept.
+func TestTheChecksRewriteReadsTheFiguresAgain(t *testing.T) {
+	e := newFindEnv(t)
+	e.model.Fallback(func(req llm.ChatRequest) llmtest.Reply {
+		switch {
+		case isGuide(req) && strings.Contains(opening(req), "An independent check"):
+			if len(req.Messages) == 2 {
+				var c llm.ToolCall
+				c.ID, c.Type = "c1", "function"
+				c.Function.Name, c.Function.Arguments = "check_reading", `{"concern":"The figure shows 120 V."}`
+				return llmtest.Reply{ToolCalls: []llm.ToolCall{c}}
+			}
+			return llmtest.Reply{Text: aGuide("120 V")}
+		case asks(req, "several readings") && strings.Contains(opening(req), "questioned this point"):
+			return llmtest.Reply{Text: "- 120 V source from B to A.\n\nDiffered:\nNone"}
+		case isSolve(req) && strings.Contains(opening(req), "120 V source"):
+			return llmtest.Reply{Text: "120 V"}
+		case isSolve(req):
+			return llmtest.Reply{Text: "8 V"}
+		case isCompare(req) && !strings.Contains(req.Messages[1].Content.Text(), "solve's final answers:\n120 V"):
+			return llmtest.Reply{Text: differs}
+		}
+		return finder(req)
+	})
+	set, qs := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2 in Figure 2.7")
+	id := qs[0]
+	e.waitState(id, "check", "done")
+	if d := e.guideOf(id); answerOf(d.Blocks) != "120 V" || blockTypes(d.Blocks) != "hint para answer" {
+		t.Fatalf("the corrected guide is [%s] %s", blockTypes(d.Blocks), answerOf(d.Blocks))
+	}
+	d, err := e.svc.Detail(bg, set)
+	if err != nil || len(d.Readings) != 1 || doc.Plain(d.Readings[0].Lines[0]) != "120 V source from B to A." {
+		t.Fatalf("the reading: %+v %v", d.Readings, err)
+	}
+	if got := e.state(id, "guide"); got != "done" {
+		t.Fatalf("the guide is %s", got)
+	}
+}
+
+// held is a model whose answers to what is asked wait until let go.
+type held struct {
+	asked chan struct{}
+	gate  chan struct{}
+	once  sync.Once
+	let   sync.Once
+}
+
+func hold(t *testing.T) *held {
+	h := &held{asked: make(chan struct{}), gate: make(chan struct{})}
+	t.Cleanup(h.release)
+	return h
+}
+
+func (h *held) wait()    { h.once.Do(func() { close(h.asked) }); <-h.gate }
+func (h *held) release() { h.let.Do(func() { close(h.gate) }) }
+
+// A done guide's check is done, on its way or failed, whatever happens while
+// it runs: here a note is added while it solves, and undone after it gave up.
+func TestAnEditUndoneWhileTheCheckSolvesStillChecks(t *testing.T) {
+	e := newFindEnv(t)
+	h := hold(t)
+	e.model.Fallback(func(req llm.ChatRequest) llmtest.Reply {
+		if isSolve(req) {
+			h.wait()
+		}
+		return finder(req)
+	})
+	_, qs := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2")
+	id := qs[0]
+	<-h.asked
+	e.waitState(id, "guide", "done")
+	note := e.must("question.notes", QuestionNotes{ID: id, Notes: []string{"Only part (c)."}})
+	e.waitState(id, "guide", "out_of_date")
+	h.release()
+	e.waitState(id, "check", "not_asked")
+	if _, err := e.c.Undo(bg, note.Action, false); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(id, "guide", "done")
+	e.waitState(id, "check", "done")
+	if n := len(e.openings()); n != 1 {
+		t.Fatalf("%d guides written, want 1", n)
+	}
+}
+
+// A check still comparing the old guide when its rewrite is done checks the
+// new one, and says nothing of the old.
+func TestACheckOutrunByARewriteChecksTheNewGuide(t *testing.T) {
+	for name, late := range map[string]string{"it agreed": agrees, "it differed": differs, "it failed": "I can't tell."} {
+		t.Run(name, func(t *testing.T) {
+			e := newFindEnv(t)
+			h := hold(t)
+			var mu sync.Mutex
+			compares := 0
+			e.model.Fallback(func(req llm.ChatRequest) llmtest.Reply {
+				if isCompare(req) {
+					mu.Lock()
+					compares++
+					first := compares == 1
+					mu.Unlock()
+					if first {
+						h.wait()
+						return llmtest.Reply{Text: late}
+					}
+				}
+				if isGuide(req) && strings.Contains(opening(req), "Only part (c).") {
+					return llmtest.Reply{Text: aGuide("9 V")}
+				}
+				return finder(req)
+			})
+			_, qs := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2")
+			id := qs[0]
+			<-h.asked
+			e.must("question.notes", QuestionNotes{ID: id, Notes: []string{"Only part (c)."}})
+			e.must("question.guide", QuestionGuide{ID: id, Rewrite: true})
+			e.waitState(id, "guide", "done")
+			h.release()
+			e.waitState(id, "check", "done")
+			if d := e.guideOf(id); answerOf(d.Blocks) != "9 V" {
+				t.Fatalf("the guide says %s", answerOf(d.Blocks))
+			}
+			checked := false
+			for _, r := range e.model.Chats() {
+				checked = checked || isCompare(r) && strings.Contains(r.Messages[1].Content.Text(), "9 V")
+			}
+			if !checked {
+				t.Fatal("the new guide was never compared")
+			}
+			var n int
+			if err := e.s.DB.QueryRow(`SELECT count(*) FROM incidents`).Scan(&n); err != nil || n != 0 {
+				t.Fatalf("%d failures said (%v)", n, err)
+			}
+		})
+	}
+}
+
 // The check's solve starts while the guide is being written: here the
 // writer answers only once it has.
 func TestTheCheckSolvesBesideTheGuide(t *testing.T) {
@@ -529,8 +668,8 @@ func TestAGuideTriedAgainAsksForItsCheckOnce(t *testing.T) {
 			solves++
 		}
 	}
-	if solves != 1 {
-		t.Fatalf("the check solved it %d times, want 1", solves)
+	if solves > 1 { // none when the guide failed before the check began
+		t.Fatalf("the check solved it %d times, want one at most", solves)
 	}
 }
 
@@ -607,6 +746,181 @@ func TestACheckThatFailsLeavesTheGuide(t *testing.T) {
 	}
 }
 
+// A failed check is said until it is tried again: an edit and its Undo
+// neither hide it nor pay for another.
+func TestAFailedCheckOutlastsAnEditUndone(t *testing.T) {
+	e := newFindEnv(t)
+	e.model.Fallback(func(req llm.ChatRequest) llmtest.Reply {
+		if isCompare(req) {
+			return llmtest.Reply{Text: "They look the same to me."}
+		}
+		return finder(req)
+	})
+	_, qs := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2")
+	id := qs[0]
+	e.waitState(id, "check", "failed")
+	calls := len(e.model.Chats())
+	note := e.must("question.notes", QuestionNotes{ID: id, Notes: []string{"Only part (c)."}})
+	e.waitState(id, "guide", "out_of_date")
+	if _, err := e.c.Undo(bg, note.Action, false); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(id, "guide", "done")
+	time.Sleep(100 * time.Millisecond)
+	var open int
+	if err := e.s.DB.QueryRow(`SELECT count(*) FROM incidents WHERE state = 'open'`).Scan(&open); err != nil || open != 1 || e.state(id, "check") != "failed" {
+		t.Fatalf("the check is %s with %d failures said (%v)", e.state(id, "check"), open, err)
+	}
+	if n := len(e.model.Chats()); n != calls {
+		t.Fatalf("%d more calls were made", n-calls)
+	}
+}
+
+// A rewrite stopped part way (its problem removed) and then failing leaves
+// the guide it was to replace.
+func TestARewriteCutShortThenFailingKeepsTheOldGuide(t *testing.T) {
+	e := newFindEnv(t)
+	h := hold(t)
+	var mu sync.Mutex
+	rewriting, broken := false, false
+	set := func(b *bool) { mu.Lock(); *b = true; mu.Unlock() }
+	e.model.Fallback(func(req llm.ChatRequest) llmtest.Reply {
+		mu.Lock()
+		again, bad := rewriting, broken
+		mu.Unlock()
+		switch {
+		case isGuide(req) && bad:
+			return llmtest.Reply{Status: 400, Text: `{"error": {"message": "bad request"}}`}
+		case isGuide(req) && again:
+			r := llmtest.Reply{Text: aGuide("7 V"), Pause: 100 * time.Millisecond}
+			h.once.Do(func() { close(h.asked) })
+			return r
+		}
+		return finder(req)
+	})
+	_, qs := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2")
+	id := qs[0]
+	e.waitState(id, "check", "done")
+	set(&rewriting)
+	e.must("question.notes", QuestionNotes{ID: id, Notes: []string{"Only part (c)."}})
+	e.must("question.guide", QuestionGuide{ID: id, Rewrite: true})
+	<-h.asked
+	deadline := time.Now().Add(20 * time.Second)
+	for e.guideOf(id).State != document.StateWriting {
+		if time.Now().After(deadline) {
+			t.Fatal("the rewrite never had a block")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	set(&broken)
+	gone := e.must("question.remove", RemoveQuestion{ID: id})
+	e.r.Wake()
+	e.waitState(id, "guide", "waiting")
+	if _, err := e.c.Undo(bg, gone.Action, false); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(id, "guide", "failed")
+	if d := e.guideOf(id); d.State != document.StateDone || answerOf(d.Blocks) != "6 V" || blockTypes(d.Blocks) != "hint para answer" {
+		t.Fatalf("the guide is %s [%s] %s", d.State, blockTypes(d.Blocks), answerOf(d.Blocks))
+	}
+}
+
+// A guide never waits behind a find that failed: Rewrite says to fix that
+// first, and once the problem is found its guide is written, with nothing
+// more asked for.
+func TestAGuideDoesNotWaitBehindAFailedFind(t *testing.T) {
+	e := newFindEnv(t)
+	_, qs := e.set("Problem set 1", "2026-11-01", "Boil the kettle problem", "Find the voltage across the resistor R2")
+	lost, found := qs[0], qs[1]
+	e.waitState(lost, "find", "failed")
+	e.waitState(lost, "guide", "not_asked")
+	e.waitState(found, "check", "done")
+	if got := e.state(lost, "guide") + " " + e.state(lost, "check"); got != "not_asked not_asked" {
+		t.Fatalf("behind the failed find they are %s", got)
+	}
+	if done := e.must("question.guide", QuestionGuide{ID: lost}); done.Action != "" || e.state(lost, "guide") != "not_asked" {
+		t.Fatalf("opened, its guide is %s", e.state(lost, "guide"))
+	}
+	if _, err := e.run("question.guide", QuestionGuide{ID: lost, Rewrite: true}); errs.Resolve(err).ID != guideBlocked.ID {
+		t.Fatalf("Rewrite said %v", err)
+	}
+
+	// One out of date, its find failing after an edit.
+	e.must("question.edit", QuestionEdit{ID: found, Text: "Boil the kettle problem again", Find: true})
+	e.waitState(found, "find", "failed")
+	e.waitState(found, "guide", "out_of_date")
+	if _, err := e.run("question.guide", QuestionGuide{ID: found, Rewrite: true}); errs.Resolve(err).ID != guideBlocked.ID {
+		t.Fatalf("Rewrite said %v", err)
+	}
+	e.must("question.edit", QuestionEdit{ID: lost, Text: "Find the voltage across the resistor R3", Find: true})
+	e.waitState(lost, "check", "done")
+}
+
+// A guide due again while its find is made again and fails is let go of, and
+// so is its check, rather than hold a place for a guide that can't come.
+func TestAFindFailingUnderAGuideLetsGoOfItsCheck(t *testing.T) {
+	e := newFindEnv(t)
+	h := hold(t)
+	e.model.Fallback(func(req llm.ChatRequest) llmtest.Reply {
+		if isGuide(req) {
+			h.wait()
+			return llmtest.Reply{Status: 429, Text: `{"error": {"message": "slow down"}}`}
+		}
+		return finder(req)
+	})
+	_, qs := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2")
+	id := qs[0]
+	<-h.asked
+	e.must("question.edit", QuestionEdit{ID: id, Text: "Boil the kettle problem", Find: true})
+	e.waitState(id, "find", "failed")
+	h.release()
+	e.waitState(id, "guide", "not_asked")
+	e.waitState(id, "check", "not_asked")
+}
+
+// An edit undone looks the problem up again, and its guide is in date once
+// it is found where it was, however its words and figures were read this
+// time.
+func TestAnEditUndoneBringsTheGuideBackInDate(t *testing.T) {
+	e := newFindEnv(t)
+	var mu sync.Mutex
+	read := 0
+	e.model.Fallback(func(req llm.ChatRequest) llmtest.Reply {
+		if asks(req, "You write out one homework problem") {
+			mu.Lock()
+			defer mu.Unlock()
+			read++
+			return llmtest.Reply{Text: strings.Repeat("Now find", read) + " the voltage across $R_2$."}
+		}
+		return finder(req)
+	})
+	set, qs := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2 in Figure 2.7")
+	id := qs[0]
+	e.waitState(id, "check", "done")
+	was := doc.Plain(e.find(set, id).Statement)
+	// Written out: its find is dropped.
+	typed := e.must("question.edit", QuestionEdit{ID: id, Text: "Sketch it.", Find: false})
+	e.waitState(id, "guide", "out_of_date")
+	deadline := time.Now().Add(20 * time.Second)
+	for there := 1; there > 0; time.Sleep(5 * time.Millisecond) {
+		if err := e.s.DB.QueryRow(`SELECT count(*) FROM finds WHERE question_id = ? AND removed_at = ''`, id).Scan(&there); err != nil || time.Now().After(deadline) {
+			t.Fatalf("written out, it keeps its find (%v)", err)
+		}
+	}
+	e.settleStep(id, "figures")
+	if _, err := e.c.Undo(bg, typed.Action, false); err != nil {
+		t.Fatal(err)
+	}
+	e.waitState(id, "guide", "done")
+	e.waitState(id, "check", "done")
+	if now := doc.Plain(e.find(set, id).Statement); now == was {
+		t.Fatalf("the find was not worded anew: %q", now)
+	}
+	if n := len(e.openings()); n != 1 {
+		t.Fatalf("%d guides written, want 1", n)
+	}
+}
+
 // A guide carries on from the rounds saved for the problem as it is, and
 // starts over when the problem changed since.
 func TestAGuideCarriesOnFromItsRounds(t *testing.T) {
@@ -616,7 +930,7 @@ func TestAGuideCarriesOnFromItsRounds(t *testing.T) {
 	e.waitState(id, "check", "done")
 	d := e.guideOf(id)
 	e.must("question.notes", QuestionNotes{ID: id, Notes: []string{"Only part (c)."}})
-	inputs, err := e.svc.guideInput(bg, e.s.DB, id)
+	inputs, err := guideInput(bg, e.s.DB, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -726,6 +1040,14 @@ func TestAGuideFollowsThePreferences(t *testing.T) {
 	}
 	if told != 1 {
 		t.Fatalf("%d guides were told the preference, want 1", told)
+	}
+	// A new one is for the guides written from then on.
+	e.svc.c.Preferences = func(context.Context, string) ([]string, error) { return []string{"Long ones."}, nil }
+	if err := e.r.Touched(bg, store.Thing{Kind: change.ResourceQuestion, ID: qs[0]}); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.state(qs[0], "guide") + " " + e.state(qs[0], "check"); got != "done done" {
+		t.Fatalf("after a new preference they are %s", got)
 	}
 }
 
