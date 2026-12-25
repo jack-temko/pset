@@ -215,10 +215,8 @@ export function Workspace({
                 }));
             }}
             onBox={(problem) => {
-              if (problem) startBoxing(side, set, problem);
-            }}
-            onFix={(fix, problem) => {
-              if (fix === 'box') startBoxing(side, set, problem);
+              const p = problem ?? set.problems.at(0)?.id;
+              if (p) startBoxing(side, set, p);
             }}
             onAsk={(problem) => {
               apply((s) => m.askAbout(s, side, problem));

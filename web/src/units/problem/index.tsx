@@ -34,6 +34,7 @@ const MENU: readonly MenuItem<ProblemMenuItem>[] = [
   { id: 'notes', label: 'Edit the note' },
   { id: 'check-figure', label: 'Check how the figure reads' },
   { id: 'wrong-problem', label: 'This is the wrong problem' },
+  { id: 'point-out', label: 'Box it on the page' },
   { id: 'remove', label: 'Remove', danger: true },
 ];
 

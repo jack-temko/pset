@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { get } from '@/api/client';
 import type { Material } from '@/api/gen/material';
-import type { Detail, Find } from '@/api/gen/work';
+import type { Detail, Find, Question } from '@/api/gen/work';
 import { useLiveData } from '@/data/live';
 import { currentPlace, readPlaces } from '@/data/places';
 import { useRead } from '@/data/read';
@@ -17,7 +17,8 @@ import {
   useThings,
 } from '@/data/resources';
 import { useStudyTime, type Doing } from '@/data/time';
-import { boxAround, problemMemory } from '@/data/work';
+import { boxAround, drawnBoxes, problemMemory, wireBoxes } from '@/data/work';
+import { act } from '@/data/said';
 import {
   bookOf,
   keepSides,
@@ -30,7 +31,11 @@ import {
 import { CommandsContext } from '@/lib/commands';
 import { ErrorNotice } from '@/units/error-notice';
 import type { Memory } from '@/units/material/memory';
-import { pageLabel, type Rect } from '@/units/material/types';
+import {
+  pageLabel,
+  type Box as Drawn,
+  type Rect,
+} from '@/units/material/types';
 import type { MenuGroup } from '@/units/menu';
 import { TopBar } from '@/units/top-bar';
 import * as m from '@/units/workspace/model';
@@ -274,6 +279,67 @@ function Open({
     }
   };
 
+  /** The boxing going on: in which tab, for which problem (or a new one of
+   *  the set), and what is drawn so far, so leaving the tab loses nothing. */
+  const [boxing, setBoxing] = useState<{
+    tab: string;
+    setId: string;
+    question?: string;
+    label: string;
+    page?: number;
+    boxes: readonly Drawn[];
+  }>();
+  const startBoxing = async (
+    side: m.Side,
+    setId: string,
+    q: Question | undefined,
+    find: Find | undefined,
+  ) => {
+    // On the page it was found on; else in the book in view, else the
+    // textbook, where the student is.
+    const seen = m.showing(st).find((t) => t.kind === 'material');
+    const ref =
+      find?.materialId ?? seen?.ref ?? (textbook ?? materials.at(0))?.id;
+    if (ref === undefined) return;
+    await readPlaces([{ kind: 'material', id: ref }]);
+    const page =
+      find?.page ??
+      (seen?.ref === ref ? seen.page : undefined) ??
+      lastPage(ref);
+    const next = m.follow(st, side, ref, page);
+    setState(next);
+    const tab = m
+      .showing(next)
+      .find((t) => t.kind === 'material' && t.ref === ref);
+    if (tab === undefined) return;
+    setBoxing({
+      tab: tab.id,
+      setId,
+      question: q?.id,
+      label:
+        q === undefined
+          ? 'the problem'
+          : q.label === '' || !q.find
+            ? 'this problem'
+            : q.label,
+      page,
+      boxes: q ? drawnBoxes(q, matOf(ref)?.versionId ?? '') : [],
+    });
+  };
+  const endBoxing = (tab: m.Tab, drawn: readonly Drawn[]) => {
+    const versionId = matOf(tab.ref)?.versionId;
+    if (boxing === undefined || versionId === undefined) return;
+    const boxes = wireBoxes(drawn);
+    void (
+      boxing.question === undefined
+        ? act('question.box', { setId: boxing.setId, versionId, boxes })
+        : act('question.point_out', { id: boxing.question, versionId, boxes })
+    ).then((done) => {
+      // Refused, the boxes stay: the toast says what is wrong with them.
+      if (done !== undefined) setBoxing(undefined);
+    });
+  };
+
   // Study time goes to what the student last touched: a problem in the
   // work, or reading in a material.
   // The side last touched also takes the keys, when both hold an assignment.
@@ -397,6 +463,21 @@ function Open({
                 memory={memoryOf(tab.ref)}
                 page={tab.page}
                 flash={flash?.tab === tab.id ? flash : undefined}
+                boxing={
+                  boxing?.tab === tab.id
+                    ? { label: boxing.label, page: boxing.page }
+                    : undefined
+                }
+                startBoxes={boxing?.tab === tab.id ? boxing.boxes : undefined}
+                onBoxes={(boxes) => {
+                  setBoxing((b) => b && { ...b, boxes });
+                }}
+                onDone={(boxes) => {
+                  endBoxing(tab, boxes);
+                }}
+                onCancel={() => {
+                  setBoxing(undefined);
+                }}
                 onPage={(page) => {
                   setState((s) => m.setPage(s, tab.id, page));
                 }}
@@ -416,6 +497,9 @@ function Open({
                       : pageLabel(bookOf(mat), pdf);
                   }}
                   book={textbook && bookOf(textbook)}
+                  onBox={(q, find) => {
+                    void startBoxing(side, tab.ref, q, find);
+                  }}
                   onOpenFind={(find) => {
                     openFind(side, find);
                   }}

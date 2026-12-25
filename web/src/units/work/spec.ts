@@ -141,7 +141,7 @@ export default defineSpec({
     {
       id: 'set-menu',
       label: 'The assignment menu',
-      does: 'Add problems, Box one on the page, Edit, Print worksheet, Turn in or Take back, Remove (with Undo).',
+      does: 'Add problems, Add one by boxing it on the page, Edit, Print worksheet, Turn in or Take back, Remove (with Undo).',
     },
     {
       id: 'add-problems',
@@ -222,7 +222,10 @@ export default defineSpec({
     { name: 'onTurnIn', does: 'Called when it is turned in, or taken back.' },
     { name: 'onDelete', does: 'Called to remove the assignment.' },
     { name: 'onPrint', does: 'Called to print the worksheet.' },
-    { name: 'onBox', does: 'Called to box a problem on the page.' },
+    {
+      name: 'onBox',
+      does: 'Called to box a problem on the page, or a new one.',
+    },
     { name: 'onProblem', does: 'Called with the problem on screen.' },
     {
       name: 'onProblemMenu',

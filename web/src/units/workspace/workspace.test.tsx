@@ -93,7 +93,7 @@ describe('the workspace and its material', () => {
     );
     press(more);
     const item = [...document.querySelectorAll('button')].find(
-      (b) => b.textContent === 'Box one on the page',
+      (b) => b.textContent === 'Add one by boxing it on the page',
     );
     press(item);
     expect(el.textContent).toContain('Draw a box around');
@@ -108,7 +108,7 @@ describe('the workspace and its material', () => {
     press(more);
     press(
       [...document.querySelectorAll('button')].find(
-        (b) => b.textContent === 'Box one on the page',
+        (b) => b.textContent === 'Add one by boxing it on the page',
       ),
     );
     wait(300);

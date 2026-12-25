@@ -10,6 +10,7 @@ import {
 
 import { Button } from '@/units/button';
 import { ErrorNotice, type ErrorWords } from '@/units/error-notice';
+import { SegmentedControl } from '@/units/segmented-control';
 import { Controls, type Api } from './controls';
 import { Contents } from './contents';
 import { sessionMemory, type Memory } from './memory';
@@ -284,6 +285,11 @@ function PageSlot({
             height: `${String(b.h * 100)}%`,
           }}
         >
+          {b.kind === 'figure' && (
+            <span className="ds-label absolute top-0 left-0 rounded-br-(--ds-radius-control) bg-(--ds-accent-solid) px-1 text-(--ds-on-accent)">
+              Figure
+            </span>
+          )}
           <button
             type="button"
             aria-label="Remove this box"
@@ -408,6 +414,8 @@ export function Material({
   const [contents, setContents] = useState(startContents ?? false);
   const [boxes, setBoxes] = useState<readonly Box[]>(startBoxes ?? []);
   const [boxed, setBoxed] = useState(boxing);
+  /** What the next box goes round (material boxing). */
+  const [round, setRound] = useState<'text' | 'figure'>('text');
   // Pages that have arrived live with the tab's place, so a tab switched
   // back to does not fade them in again.
   const [loaded] = useState(
@@ -433,7 +441,8 @@ export function Material({
   // Boxes belong to one boxing: they go when the mode ends.
   if ((boxing === undefined) !== (boxed === undefined)) {
     setBoxed(boxing);
-    if (boxing === undefined) setBoxes([]);
+    setRound('text');
+    setBoxes(boxing === undefined ? [] : (startBoxes ?? []));
   }
 
   const beside = contents && !boxing && paneW >= besideAt;
@@ -823,6 +832,18 @@ export function Material({
             {/* The action first, Cancel rightmost, as every confirm
                 (material-d20). */}
             <div className="flex shrink-0 items-center gap-2">
+              {/* Its words are read as the problem; a figure is cut out. */}
+              <SegmentedControl
+                label="What the next box is around"
+                value={round}
+                onChange={(v) => {
+                  setRound(v === 'figure' ? 'figure' : 'text');
+                }}
+                options={[
+                  { id: 'text', label: 'Words' },
+                  { id: 'figure', label: 'Figure' },
+                ]}
+              />
               <span className={boxes.length === 0 ? 'invisible' : undefined}>
                 <Button
                   variant="primary"
@@ -919,7 +940,10 @@ export function Material({
                   boxing={boxing !== undefined}
                   boxes={boxes.filter((b) => b.pdf === pdf)}
                   onBox={(b) => {
-                    const all = [...boxes, b];
+                    const all = [
+                      ...boxes,
+                      round === 'figure' ? { ...b, kind: round } : b,
+                    ];
                     setBoxes(all);
                     onBoxes?.(all);
                   }}

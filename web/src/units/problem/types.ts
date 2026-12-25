@@ -93,4 +93,5 @@ export type ProblemMenuItem =
   | 'notes'
   | 'check-figure'
   | 'wrong-problem'
+  | 'point-out'
   | 'remove';

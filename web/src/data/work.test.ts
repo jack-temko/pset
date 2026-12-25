@@ -5,7 +5,15 @@ import type { Step } from '@/api/gen/step';
 import type { Find, Question, Set } from '@/api/gen/work';
 
 import { resetPlacesForTest } from './places';
-import { boxAround, foundOf, problemMemory, typed, workSet } from './work';
+import {
+  boxAround,
+  drawnBoxes,
+  foundOf,
+  problemMemory,
+  typed,
+  wireBoxes,
+  workSet,
+} from './work';
 
 const step = (over: Partial<Step>): Step => ({
   id: 'st',
@@ -174,6 +182,27 @@ describe('the box a page link outlines', () => {
       boxAround([box(7, 0.25, 0.5), box(7, 0.5, 0.25), box(8, 0, 0)], 7),
     ).toEqual({ x: 0.25, y: 0.25, w: 0.5, h: 0.5 });
     expect(boxAround([box(8, 0, 0)], 7)).toBeUndefined();
+  });
+});
+
+describe('boxes the student drew', () => {
+  const drawn = [
+    { pdf: 7, x: 0.1, y: 0.2, w: 0.5, h: 0.1 },
+    { pdf: 7, x: 0.1, y: 0.4, w: 0.3, h: 0.2, kind: 'figure' as const },
+  ];
+  it('go as words unless they are a figure, and come back to draw on', () => {
+    const boxes = wireBoxes(drawn);
+    expect(boxes.map((b) => b.kind)).toEqual(['text', 'figure']);
+    const q = question({ boxedVersionId: 'v1', boxes });
+    expect(drawnBoxes(q, 'v1')).toHaveLength(2);
+    expect(drawnBoxes(q, 'v2')).toEqual([]);
+  });
+  it('name a problem by its place until it is read', () => {
+    const q = question({ text: '', label: '', boxedVersionId: 'v1' });
+    const label = (f?: Find) =>
+      workSet(set, [q], f ? [f] : [], [], [], String).problems[0].label;
+    expect(label()).toBe('Problem 1');
+    expect(label({ ...find, label: '2.14' })).toBe('2.14');
   });
 });
 

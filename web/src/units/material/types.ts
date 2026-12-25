@@ -36,6 +36,8 @@ export interface Rect {
 export interface Box extends Rect {
   /** The PDF page it is on. */
   pdf: number;
+  /** What it is round: a figure, or (left out) the problem's words. */
+  kind?: 'text' | 'figure';
 }
 
 const maps = new WeakMap<readonly Run[], PageMap>();
