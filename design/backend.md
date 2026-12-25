@@ -430,7 +430,11 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   (`Runner.Touched`); a problem written out drops its find and reading. Every
   question has its steps from the start, a written-out one's ending at once, so an
   edit never starts a step Undo couldn't take back. A reference must name one
-  problem.
+  problem. A find or any other failed step runs again when what it failed on
+  changes (`Runner.Changed`); one waiting on a key keeps waiting. The dropped
+  find is hidden, not deleted, so until its problem is purged it still keeps the
+  material version it points into; and a later set's problem that was built on it
+  keeps the statement it copied until it is found again itself.
 
 - **Worksheet** (`internal/work/worksheet.go`, track 5b): the old printable
   worksheet, a Letter sheet a problem with room to work: a problem found is its

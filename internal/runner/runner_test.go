@@ -440,6 +440,64 @@ func TestAChangedInputRerunsEagerAndStalesLazy(t *testing.T) {
 	}
 }
 
+// A failed step whose input changed runs again by itself, its failure put
+// away; the same input leaves it failed, and one waiting on the student (a
+// key) keeps waiting, whatever its input.
+func TestAFailedStepRunsAgainWhenItsInputChanges(t *testing.T) {
+	e := newEnv(t)
+	title := func(_ context.Context, d *sql.DB, id string) (string, error) {
+		var title string
+		err := d.QueryRow(`SELECT title FROM sets WHERE id = ?`, id).Scan(&title)
+		return title, err
+	}
+	var ran atomic.Int32
+	wrong := Handler{Name: stepA, Input: title, Run: func(ctx context.Context, run *Run) error {
+		ran.Add(1)
+		if t, err := title(ctx, e.s.DB, run.SubjectID); err != nil || t != "right" {
+			return errors.Join(err, errs.Gone.New("thing", "problem"))
+		}
+		return nil
+	}}
+	e.key.Store("")
+	keyless := Handler{Name: stepB, Input: title, After: []step.Name{}, Run: func(ctx context.Context, run *Run) error {
+		_, err := run.Client(ctx)
+		return err
+	}}
+	r := e.runner(nil, wrong, keyless)
+	start(t, r)
+	e.begin(r, "s1")
+	failed := e.wait("s1", stepA, step.StateFailed)
+	deadline := time.Now().Add(5 * time.Second)
+	for e.step("s1", stepB).incident == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("never waited on the key")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if err := r.Changed(bg, change.ResourceSet, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.step("s1", stepA); got.state != step.StateFailed || ran.Load() != 1 {
+		t.Fatalf("nothing changed, but the failed step is %s after %d runs", got.state, ran.Load())
+	}
+
+	e.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE sets SET title = 'right' WHERE id = 's1'`)
+		return err
+	})
+	if err := r.Changed(bg, change.ResourceSet, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	e.wait("s1", stepA, step.StateDone)
+	if n := e.count(`SELECT count(*) FROM incidents WHERE id = '` + failed.incident + `' AND state = 'tried_again'`); n != 1 {
+		t.Fatal("its failure is still open")
+	}
+	if got := e.step("s1", stepB); got.state != step.StateWaiting || got.incident == "" {
+		t.Fatalf("the step waiting on the key is %+v", got)
+	}
+}
+
 // A step's model calls are kept on it, add up to its usage, and go with
 // their subject.
 func TestCallsAreKeyedToTheirStepAndGoWithTheirSubject(t *testing.T) {
