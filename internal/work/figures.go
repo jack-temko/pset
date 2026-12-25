@@ -36,6 +36,8 @@ type placed struct {
 	page              int
 	statement         []doc.Run
 	figures           []homework.FoundFigure
+	// boxes are around its words, on the find that holds the page.
+	boxes []Box
 }
 
 // maxEarlier is how many earlier problems a find is followed through to
@@ -46,9 +48,9 @@ const maxEarlier = 5
 // to the version its figures are on; ok is false with none.
 func (s *Service) placedFind(ctx context.Context, questionID string) (placed, bool, error) {
 	var p placed
-	var earlier, statement, figures string
-	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT id, version_id, page, earlier_id, statement, figures FROM finds
-		WHERE question_id = ? AND removed_at = ''`, questionID).Scan(&p.findID, &p.versionID, &p.page, &earlier, &statement, &figures)
+	var earlier, statement, figures, boxes string
+	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT id, version_id, page, earlier_id, statement, figures, boxes FROM finds
+		WHERE question_id = ? AND removed_at = ''`, questionID).Scan(&p.findID, &p.versionID, &p.page, &earlier, &statement, &figures, &boxes)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return p, false, nil
@@ -59,13 +61,17 @@ func (s *Service) placedFind(ctx context.Context, questionID string) (placed, bo
 		return p, false, errs.Data.Wrap(err)
 	}
 	// An earlier problem's find holds the page: its statement and figures
-	// were copied, so only where they are is taken from it.
+	// were copied, so only where they are (the page, the boxes) is taken
+	// from it.
 	for range maxEarlier + 1 {
 		if earlier == "" {
+			if err := json.Unmarshal([]byte(boxes), &p.boxes); err != nil {
+				return p, false, errs.Data.Wrap(err)
+			}
 			return p, p.versionID != "", nil
 		}
-		err := s.c.Store.DB.QueryRowContext(ctx, `SELECT version_id, page, earlier_id FROM finds
-			WHERE question_id = ? AND removed_at = ''`, earlier).Scan(&p.versionID, &p.page, &earlier)
+		err := s.c.Store.DB.QueryRowContext(ctx, `SELECT version_id, page, earlier_id, boxes FROM finds
+			WHERE question_id = ? AND removed_at = ''`, earlier).Scan(&p.versionID, &p.page, &earlier, &boxes)
 		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return p, false, nil

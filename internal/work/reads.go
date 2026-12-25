@@ -201,4 +201,5 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	}))
 	s.readRoutes(mux)
 	s.figureRoutes(mux)
+	s.worksheetRoutes(mux)
 }
