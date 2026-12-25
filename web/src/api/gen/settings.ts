@@ -64,6 +64,16 @@ export interface SaveResult {
  * ResetCounts is Reset's dry run, for the confirm dialog.
  */
 export interface ResetCounts {
+  /**
+   * Courses, Materials and Sets are what the student has, removed ones
+   * left out.
+   */
+  courses: number /* int */;
+  materials: number /* int */;
+  sets: number /* int */;
+  /**
+   * Books and Pages are the old library's, until the cut-over.
+   */
   books: number /* int */;
   pages: number /* int */;
 }

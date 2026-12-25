@@ -2,6 +2,8 @@ package db
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -39,7 +41,7 @@ func TestMigrateIsIdempotentAndWipeStartsOver(t *testing.T) {
 	}
 
 	testx.Check(t, testx.Err(d.Exec(`INSERT INTO a VALUES (2)`)))
-	if err := Wipe(ctx, d, migs); err != nil {
+	if err := Wipe(ctx, d, migs, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	testx.Check(t, d.QueryRow(`SELECT count(*) FROM a`).Scan(&n))
@@ -49,6 +51,29 @@ func TestMigrateIsIdempotentAndWipeStartsOver(t *testing.T) {
 	p, _ := Pending(ctx, d, migs)
 	if len(p) != 0 {
 		t.Fatalf("pending after wipe: %v", p)
+	}
+}
+
+// A wipe that fails leaves everything as it was, and foreign keys on.
+func TestAWipeThatFailsChangesNothing(t *testing.T) {
+	ctx := context.Background()
+	d, err := Open(filepath.Join(t.TempDir(), "pset.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cleanup.Close(d)
+	d.SetMaxOpenConns(1) // the wipe's connection is the one looked at after
+	migs := []Migration{{Name: "a/1", SQL: `CREATE TABLE a (id INTEGER PRIMARY KEY)`}}
+	testx.Check(t, Migrate(ctx, d, migs))
+	testx.Check(t, testx.Err(d.Exec(`INSERT INTO a VALUES (1)`)))
+	if err := Wipe(ctx, d, migs, nil, func(*sql.Tx) error { return errors.New("no") }); err == nil {
+		t.Fatal("the wipe did not fail")
+	}
+	var n, on int
+	testx.Check(t, d.QueryRow(`SELECT count(*) FROM a`).Scan(&n))
+	testx.Check(t, d.QueryRow(`PRAGMA foreign_keys`).Scan(&on))
+	if n != 1 || on != 1 {
+		t.Fatalf("after a failed wipe: %d rows, foreign keys %d", n, on)
 	}
 }
 

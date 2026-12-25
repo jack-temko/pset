@@ -1025,6 +1025,29 @@ func TestAStepOutlastsABurstOfTroubleBesideWorkingCalls(t *testing.T) {
 	e.wait("s1", stepA, step.StateDone)
 }
 
+// A step waiting out its space after an outage runs as soon as the student
+// opens what it is for; one waiting out a passing failure's own wait doesn't.
+func TestAskingForASpacedStepRunsIt(t *testing.T) {
+	e := newEnv(t, "s1", "s2")
+	r := e.runner(nil, Handler{Name: stepA, Run: func(context.Context, *Run) error { return nil }})
+	later := db.At(time.Now().Add(time.Hour))
+	e.begin(r, "s1")
+	e.begin(r, "s2")
+	e.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE steps SET state = 'retrying', retry_at = ?, attempts = 1, probes = iif(subject_id = 's1', 3, 0)`, later)
+		return err
+	})
+	start(t, r)
+	e.write(func(tx *sql.Tx) error {
+		return errors.Join(r.Ask(bg, tx, change.ResourceSet, "s1", stepA, PriorityOpened), r.Ask(bg, tx, change.ResourceSet, "s2", stepA, PriorityOpened))
+	})
+	r.Wake()
+	e.wait("s1", stepA, step.StateDone)
+	if got := e.step("s2", stepA); got.state != step.StateRetrying {
+		t.Fatalf("a passing failure's wait was cut short: %+v", got)
+	}
+}
+
 // Shut down while a step waits to be tried again: it keeps its place and
 // its tries, and runs when due after the next start.
 func TestAStepRetryingAcrossARestartRunsWhenDue(t *testing.T) {
@@ -1211,5 +1234,73 @@ func TestARunnerStoppedWhileStartingReturnsNil(t *testing.T) {
 	cancel()
 	if err := New(e.s, Options{}).Run(ctx); err != nil {
 		t.Fatalf("a runner stopped while starting: %v", err)
+	}
+}
+
+// Halted has every step ended, and starts none, while it runs; then the
+// one it cut short runs again, no try spent.
+func TestHaltedRunsWithNoStepRunning(t *testing.T) {
+	e := newEnv(t, "s1", "s2")
+	var ran atomic.Int32
+	var going atomic.Int32
+	h := Handler{Name: stepA, Run: func(ctx context.Context, _ *Run) error {
+		going.Add(1)
+		defer going.Add(-1)
+		if ran.Add(1) == 1 {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}}
+	r := e.runner(map[string]int{"": 1}, h)
+	start(t, r)
+	e.begin(r, "s1")
+	e.wait("s1", stepA, step.StateRunning)
+	if err := r.Halted(bg, func() error {
+		e.begin(r, "s2")
+		r.Wake()
+		time.Sleep(50 * time.Millisecond)
+		if n := going.Load(); n != 0 {
+			t.Errorf("%d steps running while stopped", n)
+		}
+		if n := ran.Load(); n != 1 {
+			t.Errorf("a step started while stopped (%d runs)", n)
+		}
+		if got := e.step("s1", stepA); got.state != step.StateWaiting {
+			t.Errorf("the step cut short is %s", got.state)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.wait("s1", stepA, step.StateDone)
+	e.wait("s2", stepA, step.StateDone)
+}
+
+// A Halted given up on (the page closed) while steps are still stopping
+// leaves the runner as it was, however many are starting and ending.
+func TestHaltedGivenUpLeavesTheRunnerRunning(t *testing.T) {
+	const sets = 60
+	var ids []string
+	for i := range sets {
+		ids = append(ids, fmt.Sprintf("s%d", i))
+	}
+	e := newEnv(t, ids...)
+	var ran atomic.Int32
+	r := e.runner(map[string]int{"": 2}, ok(stepA, &ran))
+	start(t, r)
+	for _, id := range ids {
+		e.begin(r, id)
+	}
+	gone, cancel := context.WithCancel(bg)
+	cancel()
+	for e.count(`SELECT count(*) FROM steps WHERE state != 'done'`) > 0 {
+		// Either is right: given up on, or nothing was running.
+		if err := r.Halted(gone, func() error { return nil }); err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Halted(bg, func() error { return nil }); err != nil {
+		t.Fatal(err)
 	}
 }
