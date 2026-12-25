@@ -401,3 +401,31 @@ func TestUndoNamesTheAssignment(t *testing.T) {
 		t.Fatalf("undo said %q", u.Said)
 	}
 }
+
+// A set is finished when its last problem is marked done, and no longer when
+// one is unmarked.
+func TestASetSaysWhenItWasFinished(t *testing.T) {
+	e := newEnv(t)
+	id := e.must("set.add", AddSet{CourseID: "c1", Title: "Problem set 9"}).ID
+	if got := e.detail(id).Set.FinishedAt; got != "" {
+		t.Fatalf("a set with no problems finished at %q", got)
+	}
+	e.must("question.add", AddQuestions{SetID: id, Drafts: []Draft{{Text: "Sketch it."}, {Text: "Label it."}}})
+	qs := e.detail(id).Questions
+	e.must("question.done", QuestionMark{ID: qs[1].ID, Done: true})
+	if got := e.detail(id).Set.FinishedAt; got != "" {
+		t.Fatalf("with one of two done it finished at %q", got)
+	}
+	e.must("question.done", QuestionMark{ID: qs[0].ID, Done: true})
+	var last string
+	if err := e.s.DB.QueryRow(`SELECT done_at FROM questions WHERE id = ?`, qs[0].ID).Scan(&last); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.detail(id).Set.FinishedAt; got != last || got == "" {
+		t.Fatalf("finished at %q, want %q", got, last)
+	}
+	e.must("question.done", QuestionMark{ID: qs[1].ID, Done: false})
+	if got := e.detail(id).Set.FinishedAt; got != "" {
+		t.Fatalf("with one unmarked it finished at %q", got)
+	}
+}

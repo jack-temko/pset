@@ -3,6 +3,7 @@
 // ideas/backend-courses.md). The old usage package keeps the old screens'
 // views on the old database, which takes no new calls.
 //
+//	GET /api/spend/days            every call's by study day, or one course's
 //	GET /api/courses/{id}/spend    a course: its materials', sets', problems' and Ask's
 //	GET /api/materials/{id}/spend  a material's import
 //	GET /api/sets/{id}/spend       a set's: its own steps and its problems'
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/jackt/pset/internal/cleanup"
+	"github.com/jackt/pset/internal/day"
 	"github.com/jackt/pset/internal/db"
 	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/httpx"
@@ -133,7 +135,38 @@ func (s *Service) Since(ctx context.Context, since string) (Totals, error) {
 	return out, errs.Database.Of(rows.Err())
 }
 
-// Routes mounts the three reads.
+// Days is what each study day's calls cost, with a course only its own. As
+// in Since, a removed course's still count.
+func (s *Service) Days(ctx context.Context, on day.Days, courseID string) (Days, error) {
+	rows, err := s.s.DB.QueryContext(ctx, `SELECT c.at, c.cost FROM calls c JOIN steps s ON s.id = c.step_id
+		WHERE c.cost > 0 AND c.at >= ?1 AND (?2 = '' OR `+courseOf+` = ?2) ORDER BY c.at`, db.At(on.Since()), courseID)
+	if err != nil {
+		return Days{}, errs.Database.Wrap(err)
+	}
+	defer cleanup.Close(rows)
+	out := Days{Days: []Day{}}
+	for rows.Next() {
+		var at string
+		var cost float64
+		if err := rows.Scan(&at, &cost); err != nil {
+			return Days{}, errs.Database.Wrap(err)
+		}
+		t, err := time.Parse(time.RFC3339Nano, at)
+		if err != nil {
+			return Days{}, errs.Data.Wrap(err)
+		}
+		// In order of time, so a day's calls are together.
+		date, n := on.Of(t), len(out.Days)
+		if n == 0 || out.Days[n-1].Date != date {
+			out.Days = append(out.Days, Day{Date: date})
+			n++
+		}
+		out.Days[n-1].Cost += cost
+	}
+	return out, errs.Database.Of(rows.Err())
+}
+
+// Routes mounts the reads.
 func (s *Service) Routes(mux *http.ServeMux) {
 	// ?since= (RFC 3339) or nothing for all the calls kept.
 	mux.HandleFunc("GET /api/spend", httpx.Reply(func(r *http.Request) (Totals, error) {
@@ -146,6 +179,13 @@ func (s *Service) Routes(mux *http.ServeMux) {
 			return Totals{}, badSince.New().OnField("since")
 		}
 		return s.Since(r.Context(), db.At(since))
+	}))
+	mux.HandleFunc("GET /api/spend/days", httpx.Reply(func(r *http.Request) (Days, error) {
+		on, err := day.Query(r.URL.Query(), time.Now())
+		if err != nil {
+			return Days{}, err
+		}
+		return s.Days(r.Context(), on, r.URL.Query().Get("courseId"))
 	}))
 	mux.HandleFunc("GET /api/courses/{id}/spend", httpx.Reply(func(r *http.Request) (Spend, error) {
 		return s.Course(r.Context(), r.PathValue("id"))

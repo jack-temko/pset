@@ -354,6 +354,9 @@ GET  /api/health              every condition, in condition.All's order, checked
 POST /api/time                a stretch of study {id, courseId, kind, started, ended,
                               questionId?}: the same id again only moves its end on
 GET  /api/time?since=         the week's minutes by kind and by course
+GET  /api/time/days?since=&tz=&courseId=   study by day: minutes by course, problems
+                              done and left; a day ends at 4 am in tz (internal/day)
+GET  /api/spend/days?since=&tz=&courseId=  what the calls of each such day cost
 GET  /api/courses/{id}/spend  what the model calls cost, by model: a course's,
 GET  /api/materials/{id}/spend   a material's import, a set's (its problems'
 GET  /api/sets/{id}/spend        included)

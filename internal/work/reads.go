@@ -49,24 +49,31 @@ func (s *Service) setsWhere(ctx context.Context, where string, args ...any) (Set
 // fill gives a set what it carries about its questions and its steps.
 func (s *Service) fill(ctx context.Context, t *Set) error {
 	t.Bar, t.Steps = []BarEntry{}, []step.Step{}
-	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT done_at != '', difficulty FROM questions
+	last := "" // the latest a problem was marked done: stamps sort as text
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT done_at, difficulty FROM questions
 		WHERE set_id = ? AND removed_at = '' ORDER BY position, created_at, id`, t.ID)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
 	for rows.Next() {
 		var b BarEntry
-		if err := rows.Scan(&b.Done, &b.Weight); err != nil {
+		var doneAt string
+		if err := rows.Scan(&doneAt, &b.Weight); err != nil {
 			return errs.Database.Of(errors.Join(err, rows.Close()))
 		}
+		b.Done = doneAt != ""
 		t.Total++
 		if b.Done {
 			t.Done++
+			last = max(last, doneAt)
 		}
 		t.Bar = append(t.Bar, b)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return errs.Database.Wrap(err)
+	}
+	if t.Total > 0 && t.Done == t.Total {
+		t.FinishedAt = last
 	}
 	if s.c.Runner != nil {
 		steps, err := s.c.Runner.Steps(ctx, change.ResourceSet, t.ID)
