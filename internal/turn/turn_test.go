@@ -508,6 +508,19 @@ func TestAnAnswerSpacedOutIsNotInTheWay(t *testing.T) {
 	e.start()
 	e.model.Script(llmtest.Reply{Text: answered})
 	e.settle(e.ask("And this?"), step.StateDone)
+	// Asked for by hand, it runs at once, not at its hour.
+	e.model.Script(llmtest.Reply{Text: answered})
+	e.must("ask.retry", Retry{ID: id})
+	e.settle(id, step.StateDone)
+	// Due, it is in the way, however often it was tried.
+	e.halt()
+	e.write(`UPDATE steps SET state = 'retrying', probes = 2, retry_at = ? WHERE subject_id = ?`, db.Now(), id)
+	if _, err := e.do("ask.send", Send{CourseID: "c1", Question: "x"}); err == nil || errs.Resolve(err).ID != "turn.still_answering" {
+		t.Fatalf("asked while an answer was due: %v", err)
+	}
+	e.write(`UPDATE steps SET retry_at = ? WHERE subject_id = ?`, db.At(time.Now().Add(time.Hour)), id)
+	e.write(`UPDATE documents SET state = 'writing' WHERE owner_id = ?`, id)
+	e.start()
 	e.must("ask.stop", Stop{ID: id})
 	if _, d := e.settle(id, step.StateStopped); d.State != document.StateStopped {
 		t.Fatalf("stopped while it waited: the answer is %s", d.State)

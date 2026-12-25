@@ -394,3 +394,35 @@ func TestADocumentIsGoneWhileItsOwnerIs(t *testing.T) {
 		t.Fatalf("read %d %s", rec.Code, rec.Body)
 	}
 }
+
+// What goes with the document (With) changes in the write that replaces the
+// old blocks, and not before: one that failed leaves both, and Holds says so
+// until the next one works.
+func TestWhatGoesWithADocumentChangesWithIt(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(change.ResourceTurn, "t1")
+	testx.Check(t, e.Set(context.Background(), id, StateStopped, []doc.Block{doc.Block(`{"type":"math","tex":"x"}`)}, nil))
+	w := e.Write(context.Background(), id, doc.Options{Mode: doc.Ask})
+	fail := true
+	w.With(func(tx *sql.Tx) error {
+		if fail {
+			return errors.New("the disk is full")
+		}
+		_, err := tx.Exec(`UPDATE turns SET tools = '["new"]' WHERE id = 't1'`)
+		return err
+	})
+	is := func(when, blocks, tools string, holds bool) {
+		t.Helper()
+		var got string
+		testx.Check(t, e.s.DB.QueryRow(`SELECT tools FROM turns WHERE id = 't1'`).Scan(&got))
+		if b := types(e.get(id).Blocks); b != blocks || got != tools || w.Holds() != holds {
+			t.Fatalf("%s: [%s] with %s, holds %v, want [%s] with %s, %v", when, b, got, w.Holds(), blocks, tools, holds)
+		}
+	}
+	is("before", "math", "[]", true)
+	w.Feed(`{"type":"para","text":"One."}` + "\n")
+	is("the save failed", "math", "[]", true)
+	fail = false
+	w.Feed(`{"type":"para","text":"Two."}` + "\n")
+	is("the next worked", "para para", `["new"]`, false)
+}

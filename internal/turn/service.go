@@ -107,15 +107,15 @@ func there(ctx context.Context, tx *sql.Tx, k change.Resource, id, thing string)
 }
 
 // free fails when the course is being answered in: nothing queues (K11). An
-// answer waiting for credit or the provider is not in the way, nor one the
-// runner will only try again later to see whether that is back (probes).
+// answer waiting for credit or the provider is not in the way, nor one whose
+// next try is still ahead; one running, or due to, is.
 func free(ctx context.Context, tx *sql.Tx, courseID string) error {
 	var busy bool
 	err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM turns t
 		JOIN steps s ON s.subject_kind = 'turn' AND s.subject_id = t.id
 		WHERE t.course_id = ? AND t.removed_at = '' AND s.state IN ('waiting', 'running', 'retrying') AND s.incident_id = ''
-			AND NOT (s.state = 'retrying' AND s.probes > 0))`,
-		courseID).Scan(&busy)
+			AND NOT (s.state = 'retrying' AND s.retry_at > ?))`,
+		courseID, db.Now()).Scan(&busy)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}

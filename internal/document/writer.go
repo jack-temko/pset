@@ -192,8 +192,10 @@ func (w *Writer) save(state State, blocks []doc.Block) error {
 // save tries again.
 func (w *Writer) With(fn func(tx *sql.Tx) error) { w.with = fn }
 
-// Holds says whether what was there before still stands (see With).
-func (w *Writer) Holds() bool { return w.holds() }
+// Holds says whether what was there before still stands (see With): until
+// the save that replaces it has worked, not only until there is a block to
+// replace it with.
+func (w *Writer) Holds() bool { return !w.saved && w.before.any() }
 
 // holds says whether what was there stays for now: there are older blocks,
 // and none of this writer's could be read yet.
