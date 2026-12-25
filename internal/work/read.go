@@ -462,9 +462,13 @@ func (s *Service) importRead(ctx context.Context, do *action.Do, in ImportRead) 
 		if err := visible(ctx, tx, change.ResourceRead, in.ReadID, "reading"); err != nil {
 			return err
 		}
-		var courseID, sheet string
-		if err := tx.QueryRowContext(ctx, `SELECT course_id, sheet_id FROM reads WHERE id = ?`, in.ReadID).Scan(&courseID, &sheet); err != nil {
+		var courseID, sheet, result string
+		if err := tx.QueryRowContext(ctx, `SELECT course_id, sheet_id, result FROM reads WHERE id = ?`, in.ReadID).Scan(&courseID, &sheet, &result); err != nil {
 			return errs.Database.Wrap(err)
+		}
+		var a Assignment
+		if err := json.Unmarshal([]byte(result), &a); err != nil {
+			return errs.Data.Wrap(err)
 		}
 		_, st, err := textbook(ctx, tx, courseID)
 		if err != nil {
@@ -472,7 +476,11 @@ func (s *Service) importRead(ctx context.Context, do *action.Do, in ImportRead) 
 		}
 		changed := false
 		for _, g := range in.Groups {
-			did, err := s.importGroup(ctx, tx, courseID, sheet, g, st)
+			from, err := groupOf(a, g)
+			if err != nil {
+				return err
+			}
+			did, err := s.importGroup(ctx, tx, courseID, sheet, from, g, st)
 			if err != nil {
 				return err
 			}
@@ -488,8 +496,9 @@ func (s *Service) importRead(ctx context.Context, do *action.Do, in ImportRead) 
 
 // importGroup makes one group's set, or applies it to the set it names: new
 // lines added (what the set has skipped), instructions rewritten, questions
-// taken out. It says whether anything changed.
-func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet string, g ImportGroup, st probnum.Style) (bool, error) {
+// taken out, its due date moved. The set keeps what it took from the sheet's
+// group it is from. It says whether anything changed.
+func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet string, from *AssignmentGroup, g ImportGroup, st probnum.Style) (bool, error) {
 	var rows []Draft
 	for _, r := range g.Rows {
 		if strings.TrimSpace(r.Text) == "" {
@@ -521,7 +530,10 @@ func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet s
 		if err != nil {
 			return false, err
 		}
-		return true, s.insertQuestions(ctx, tx, id, drafts)
+		if err := s.insertQuestions(ctx, tx, id, drafts); err != nil {
+			return false, err
+		}
+		return true, accept(ctx, tx, id, sheet, from, st)
 	}
 	if err := inCourse(ctx, tx, g.SetID, courseID); err != nil {
 		return false, err
@@ -569,6 +581,21 @@ func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet s
 		}
 		changed = true
 	}
+	if g.MoveDue {
+		due, err := cleanDate(g.Due)
+		if err != nil {
+			return false, err
+		}
+		res, err := tx.ExecContext(ctx, `UPDATE sets SET due = ? WHERE id = ? AND due != ?`, due, g.SetID, due)
+		if err != nil {
+			return false, errs.Database.Wrap(err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return false, errs.Database.Wrap(err)
+		}
+		changed = changed || n > 0
+	}
 	if len(add) > 0 {
 		if err := s.insertQuestions(ctx, tx, g.SetID, add); err != nil {
 			return false, err
@@ -580,6 +607,9 @@ func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet s
 	if changed {
 		if _, err := tx.ExecContext(ctx, `UPDATE sets SET sheet_id = ? WHERE id = ? AND sheet_id = ''`, sheet, g.SetID); err != nil {
 			return false, errs.Database.Wrap(err)
+		}
+		if err := accept(ctx, tx, g.SetID, sheet, from, st); err != nil {
+			return false, err
 		}
 	}
 	return changed, nil
@@ -656,23 +686,28 @@ func setHas(ctx context.Context, q queryer, setID string, st probnum.Style) (set
 	return c, nil
 }
 
-// compare marks a sheet's date against the set: each line's labels the set
-// has, whether it has the whole line, whose instructions changed, and the
-// set's problems the date no longer lists.
-func (c setContents) compare(g *AssignmentGroup) {
+// compare marks a sheet's date against the set, and what the set last took
+// from the sheet (nil when it took nothing from it): each line's labels the
+// set has or has had, whether it has the whole line, whose instructions the
+// professor changed, and the set's problems the date no longer lists. What
+// the student changed since is not the professor's change (D10).
+func (c setContents) compare(g *AssignmentGroup, took *accepted) {
 	g.Gone = []SetQuestion{}
 	listed := map[string]bool{}
 	for ri := range g.Rows {
 		row := &g.Rows[ri]
 		row.Present, row.Changed, row.Added = []string{}, []NotesChange{}, false
 		for _, l := range row.Labels {
-			q := c.byLabel[l]
+			q, had := c.byLabel[l], took.item(l)
 			if q == nil {
+				if had != nil {
+					row.Present = append(row.Present, l)
+				}
 				continue
 			}
 			listed[q.id] = true
 			row.Present = append(row.Present, l)
-			if row.Kind == RowKindTextbook && !slices.Equal(q.notes, row.Notes) {
+			if row.Kind == RowKindTextbook && !slices.Equal(q.notes, row.Notes) && (had == nil || !slices.Equal(had.Notes, row.Notes)) {
 				was := q.notes
 				if was == nil {
 					was = []string{}
@@ -683,14 +718,14 @@ func (c setContents) compare(g *AssignmentGroup) {
 		if row.Kind == RowKindTextbook && len(row.Labels) > 0 {
 			row.Added = len(row.Present) == len(row.Labels)
 		} else {
-			row.Added = c.texts[normText(row.Text)]
+			row.Added = c.texts[normText(row.Text)] || took.item(normText(row.Text)) != nil
 		}
 	}
 	if len(c.qs) == 0 {
 		return
 	}
 	for _, q := range c.qs {
-		if !listed[q.id] {
+		if !listed[q.id] && (took == nil || slices.ContainsFunc(q.labels, func(l string) bool { return took.item(l) != nil })) {
 			g.Gone = append(g.Gone, SetQuestion{QuestionID: q.id, Label: q.label})
 		}
 	}
@@ -765,50 +800,51 @@ func (s *Service) Reads(ctx context.Context, courseID string) (Reads, error) {
 }
 
 // mark marks each group against the set it updates: the one the read names,
-// or the one made from the same sheet with the group's due date.
+// or the one made from the same sheet that is this group's (match).
 func (s *Service) mark(ctx context.Context, st probnum.Style, r *Read, a *Assignment) error {
-	named := r.SetID
-	if named != "" {
+	if r.SetID != "" {
 		var there bool
-		if err := s.c.Store.DB.QueryRowContext(ctx, `SELECT `+store.Visible(change.ResourceSet, "?"), named).Scan(&there); err != nil {
+		if err := s.c.Store.DB.QueryRowContext(ctx, `SELECT `+store.Visible(change.ResourceSet, "?"), r.SetID).Scan(&there); err != nil {
 			return errs.Database.Wrap(err)
 		}
 		if !there {
 			// The set it was read for has gone since: its dates update
 			// nothing, and read.import would refuse it.
-			named, r.SetID = "", ""
+			r.SetID = ""
 		}
 	}
-	sets := map[string]string{}
-	if named == "" {
-		rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT due, id FROM sets t WHERE sheet_id = ? AND due != '' AND `+
-			store.Visible(change.ResourceSet, "t.id")+` ORDER BY created_at`, r.SheetID)
-		if err != nil {
-			return errs.Database.Wrap(err)
-		}
-		for rows.Next() {
-			var due, id string
-			if err := rows.Scan(&due, &id); err != nil {
-				return errs.Database.Of(errors.Join(err, rows.Close()))
-			}
-			sets[due] = id
-		}
-		if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-			return errs.Database.Wrap(err)
-		}
+	sets, err := s.sheetSets(ctx, r.SheetID, st)
+	if err != nil {
+		return err
 	}
+	own := match(a.Groups, sets)
 	for gi := range a.Groups {
 		g := &a.Groups[gi]
-		id := named
-		if id == "" && g.Due != "" {
-			id = sets[g.Due]
+		set := own[gi]
+		// The set named takes every date, but for a sheet of several dates
+		// it came from itself: there each date is its own set's.
+		if r.SetID != "" && (len(a.Groups) == 1 || !slices.ContainsFunc(sets, func(t sheetSet) bool { return t.id == r.SetID && t.took != nil })) {
+			set = &sheetSet{id: r.SetID}
+			for i := range sets {
+				if sets[i].id == r.SetID {
+					set = &sets[i]
+				}
+			}
+		} else {
+			g.Imported = set != nil
 		}
-		g.Imported, g.SetID = named == "" && id != "", id
-		c, err := setHas(ctx, s.c.Store.DB, id, st)
+		if set == nil {
+			set = &sheetSet{}
+		}
+		g.SetID = set.id
+		c, err := setHas(ctx, s.c.Store.DB, set.id, st)
 		if err != nil {
 			return err
 		}
-		c.compare(g)
+		c.compare(g, set.took)
+		if set.took != nil && g.Due != "" && g.Due != set.took.Due && g.Due != set.due {
+			g.DueChange = &DueChange{Was: set.due, Now: g.Due}
+		}
 	}
 	return nil
 }

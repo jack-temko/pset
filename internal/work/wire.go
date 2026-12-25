@@ -338,15 +338,30 @@ type AssignmentGroup struct {
 	Title string `json:"title"`
 	// Rows is its lines, in order. Never null.
 	Rows []AssignmentRow `json:"rows"`
-	// Imported is true when a set from this source already has this due
-	// date: a page checked again offers only what is new.
+	// Imported is true when a set made from this sheet is this date's, by
+	// the date it had or by its problems when the professor has moved it: a
+	// sheet checked again offers only what the professor has changed.
 	Imported bool `json:"imported,omitempty"`
 	// SetID is the set this date updates: the one made from it before, or
 	// the one the student is updating.
 	SetID string `json:"setId,omitempty"`
-	// Gone is what that set has that the sheet no longer lists: offered for
-	// removal, never removed unasked. Never null.
+	// DueChange is the date moved by the professor since the set took it:
+	// offered, never applied unasked. Absent when it has not moved, or the
+	// set is due then already.
+	DueChange *DueChange `json:"dueChange,omitempty"`
+	// Gone is what that set took from the sheet, or was made with, that the
+	// sheet no longer lists: offered for removal, never removed unasked. A
+	// question the student added to a set from this sheet is never in it.
+	// Never null.
 	Gone []SetQuestion `json:"gone"`
+}
+
+// DueChange is a set's due date and the one its sheet gives now.
+type DueChange struct {
+	// Was is the set's due date, or empty.
+	Was string `json:"was"`
+	// Now is the sheet's.
+	Now string `json:"now"`
 }
 
 // AssignmentRow is one line of an assignment, as read out for review.
@@ -363,13 +378,15 @@ type AssignmentRow struct {
 	Unread bool `json:"unread,omitempty"`
 	// Notes are the professor's instructions the line carries. Never null.
 	Notes []string `json:"notes"`
-	// Present is which of its labels the set it updates already has. Never
-	// null.
+	// Present is which of its labels the set it updates already has, or took
+	// from this sheet before and the student has removed: not offered again.
+	// Never null.
 	Present []string `json:"present"`
-	// Added is true when the set it updates already has the whole line.
+	// Added is true when the whole line is so.
 	Added bool `json:"added,omitempty"`
 	// Changed is each question the set has whose instructions the sheet
-	// now gives differently. Never null.
+	// gives differently now: from the set, and from what the set took from
+	// it, so a note the student edited is not offered back. Never null.
 	Changed []NotesChange `json:"changed"`
 }
 
@@ -499,6 +516,9 @@ type (
 
 // ImportGroup is one date's lines as the student kept them.
 type ImportGroup struct {
+	// Group is its index among the read's groups, so what the set took from
+	// the sheet is kept with it, whatever the student changed in the review.
+	Group *int    `json:"group,omitempty"`
 	Title string  `json:"title"`
 	Due   string  `json:"due"`
 	Rows  []Draft `json:"rows"`
@@ -508,6 +528,9 @@ type ImportGroup struct {
 	SetID  string        `json:"setId,omitempty"`
 	Notes  []NotesUpdate `json:"notes,omitempty"`
 	Remove []string      `json:"remove,omitempty"`
+	// MoveDue gives the set SetID names the due date Due (its DueChange,
+	// taken); without it, an updated set keeps its own.
+	MoveDue bool `json:"moveDue,omitempty"`
 }
 
 // NotesUpdate is a question's new professor's instructions.

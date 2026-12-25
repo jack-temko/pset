@@ -150,6 +150,11 @@ CREATE TABLE sets (
 	due          TEXT NOT NULL DEFAULT '',
 	turned_in_at TEXT NOT NULL DEFAULT '',
 	sheet_id     TEXT NOT NULL DEFAULT '',
+	-- What the set last took from its sheet, JSON (internal/work's accepted):
+	-- a sheet read again is compared with this, so the student's own changes
+	-- are never offered back as the professor's (ideas/material-sources-
+	-- grill.md, D10). null for a set that came from no sheet.
+	accepted     TEXT NOT NULL DEFAULT 'null',
 	opened_at    TEXT NOT NULL DEFAULT '',
 	created_at   TEXT NOT NULL,
 	removed_at   TEXT NOT NULL DEFAULT '',
@@ -499,7 +504,9 @@ var (
 			Name: "sets", Kind: change.ResourceSet,
 			SetID: "{r}.id", CourseID: "{r}.course_id",
 			Student: []string{"title", "due", "turned_in_at", "sheet_id", "removed_at"},
-			PSet:    []string{"course_id"},
+			// accepted is written only by the student's read.import, so Undo of
+			// one puts it back; the page never sees it.
+			PSet: []string{"course_id", "accepted"},
 			// When the student last opened it is not an action, and never
 			// undone: Home reads it when it loads.
 			Meta:    []string{"opened_at", "created_at", "seq"},

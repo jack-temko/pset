@@ -43,6 +43,8 @@ type readEnv struct {
 	model *llmtest.Server
 	mu    sync.Mutex
 	asked int
+	// reply is what the model reads a sheet as.
+	reply string
 	dir   string
 }
 
@@ -67,13 +69,14 @@ func newIdleReadEnv(t *testing.T) *readEnv {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanup.Close(s.DB) })
-	e := &readEnv{env: &env{t: t, s: s, c: action.New(s)}, model: llmtest.New(t), dir: dir}
+	e := &readEnv{env: &env{t: t, s: s, c: action.New(s)}, model: llmtest.New(t), reply: sheetReply, dir: dir}
 	e.model.Fallback(func(req llm.ChatRequest) llmtest.Reply {
 		if len(req.Messages) > 0 && strings.Contains(req.Messages[0].Content.Text(), "homework assignment") {
 			e.mu.Lock()
 			e.asked++
+			reply := e.reply
 			e.mu.Unlock()
-			return llmtest.Reply{Text: sheetReply}
+			return llmtest.Reply{Text: reply}
 		}
 		return llmtest.Reply{Text: "{}"}
 	})
@@ -98,6 +101,13 @@ func (e *readEnv) start() {
 		close(done)
 	}()
 	e.t.Cleanup(func() { cancel(); <-done })
+}
+
+// says makes the model read a sheet as reply from now on.
+func (e *readEnv) says(reply string) {
+	e.mu.Lock()
+	e.reply = reply
+	e.mu.Unlock()
 }
 
 // calls is how many times the model was asked to read a sheet.
@@ -213,14 +223,16 @@ func TestAddingFromASheetThenCheckingAgain(t *testing.T) {
 		t.Fatal("the read was not done with")
 	}
 
-	// Checked again: the date it made is marked against its set.
+	// Checked again, the professor having changed the line's notes:
+	// the date it made is marked against its set.
+	e.says(strings.Replace(sheetReply, "(do c, 6 pts each)", "(do b, 6 pts each)", 1))
 	second := e.waitRead(e.must("read.start", StartRead{CourseID: "c1", UploadID: e.upload()}).ID)
 	mg := second.Assignment.Groups[0]
 	if !mg.Imported || mg.SetID != sets.Sets[0].ID {
 		t.Fatalf("the date it was made from is not marked: %+v", mg)
 	}
 	if row := mg.Rows[0]; !row.Added || len(row.Changed) != 2 {
-		t.Fatalf("the textbook line: added %v, changed %+v (its notes are now \"do c\")", row.Added, row.Changed)
+		t.Fatalf("the textbook line: added %v, changed %+v (its notes are now \"do b\")", row.Added, row.Changed)
 	}
 	if !mg.Rows[1].Added {
 		t.Fatal("the written-out problem is not marked as added")
@@ -232,11 +244,11 @@ func TestAddingFromASheetThenCheckingAgain(t *testing.T) {
 	// Applying the change rewrites the notes and adds nothing twice.
 	q := mg.Rows[0].Changed[0].QuestionID
 	e.must("read.import", ImportRead{ReadID: second.ID, Groups: []ImportGroup{{
-		SetID: mg.SetID, Rows: []Draft{{Text: "2.1: 1, 4 (do c, 6 pts each)", Find: true}},
-		Notes: []NotesUpdate{{QuestionID: q, Notes: []string{"do c"}}},
+		SetID: mg.SetID, Rows: []Draft{{Text: "2.1: 1, 4 (do b, 6 pts each)", Find: true}},
+		Notes: []NotesUpdate{{QuestionID: q, Notes: []string{"do b"}}},
 	}}})
 	d := e.detail(mg.SetID)
-	if len(d.Questions) != 3 || strings.Join(noteText(d.Questions[0].Notes), "|") != "do c" {
+	if len(d.Questions) != 3 || strings.Join(noteText(d.Questions[0].Notes), "|") != "do b" {
 		t.Fatalf("after the update: %d questions, notes %q", len(d.Questions), noteText(d.Questions[0].Notes))
 	}
 
