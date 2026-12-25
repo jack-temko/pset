@@ -68,6 +68,7 @@ export function SampleWork({
               : p,
           ),
         );
+        return undefined;
       }}
       onNote={(id, lines) => {
         withProblems(
@@ -81,6 +82,7 @@ export function SampleWork({
               : p,
           ),
         );
+        return undefined;
       }}
       onAdd={(problems) => {
         withProblems([
@@ -98,6 +100,7 @@ export function SampleWork({
             done: false,
           })),
         ]);
+        return undefined;
       }}
       onEdit={({ name, due }) => {
         change({
@@ -105,6 +108,7 @@ export function SampleWork({
           name,
           due: due === '' ? undefined : parseDueDate(due),
         });
+        return undefined;
       }}
       onTurnIn={(turnedIn) => {
         change({ ...set, turnedInAt: turnedIn ? now : undefined });

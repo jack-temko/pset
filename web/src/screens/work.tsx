@@ -13,7 +13,7 @@ import {
   useList,
   useThing,
 } from '@/data/resources';
-import { act } from '@/data/said';
+import { act, actFromForm } from '@/data/said';
 import { sayDid } from '@/data/undo';
 import { workSet } from '@/data/work';
 import { ErrorNotice } from '@/units/error-notice';
@@ -149,7 +149,7 @@ export function WorkTab({
         }}
         onEditProblem={(q, next) => {
           const page = next.page === undefined ? 0 : Number(next.page);
-          void act('question.edit', {
+          return actFromForm('question.edit', {
             id: q,
             text: next.text,
             find: next.find,
@@ -158,7 +158,7 @@ export function WorkTab({
           });
         }}
         onNote={(q, notes) =>
-          void act('question.notes', { id: q, notes: [...notes] })
+          actFromForm('question.notes', { id: q, notes: [...notes] })
         }
         onFix={(fix, q) => {
           const step = questions.items
@@ -169,15 +169,17 @@ export function WorkTab({
           }
         }}
         onAdd={(drafts) =>
-          void act('question.add', { setId: id, drafts: [...drafts] })
+          actFromForm('question.add', { setId: id, drafts: [...drafts] })
         }
-        onEdit={(next) => {
-          if (next.name !== set.name) {
-            void act('set.rename', { id, title: next.name });
+        onEdit={async (next) => {
+          const renamed =
+            next.name === set.name
+              ? undefined
+              : await actFromForm('set.rename', { id, title: next.name });
+          if (renamed !== undefined || next.due === it.value.due) {
+            return renamed;
           }
-          if (next.due !== it.value.due) {
-            void act('set.due', { id, due: next.due });
-          }
+          return actFromForm('set.due', { id, due: next.due });
         }}
         onTurnIn={(turnedIn) => void act('set.turn_in', { id, turnedIn })}
         onDelete={() => {

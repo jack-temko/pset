@@ -23,6 +23,7 @@ import {
   EditNote,
   EditProblem,
   EditSet,
+  type Saved,
   type TypedProblem,
 } from './forms';
 import {
@@ -64,15 +65,15 @@ export interface WorkProps {
   /** One place earlier (-1) or later (1). */
   onMove?: (problemId: string, by: -1 | 1) => void;
   /** What it is, typed again; without it the menu has no such item. */
-  onEditProblem?: (problemId: string, next: TypedProblem) => void;
+  onEditProblem?: (problemId: string, next: TypedProblem) => Saved;
   /** The professor's note, one instruction a line. */
-  onNote?: (problemId: string, lines: readonly string[]) => void;
+  onNote?: (problemId: string, lines: readonly string[]) => Saved;
   /** The rest of a problem's menu. */
   onProblemMenu?: (item: ProblemMenuItem, problemId: string) => void;
   onFix?: (fix: Fix, problemId: string) => void;
-  onAdd?: (problems: readonly NewProblem[]) => void;
+  onAdd?: (problems: readonly NewProblem[]) => Saved;
   /** Its name and its due date ("2026-10-15", or empty). */
-  onEdit?: (next: { name: string; due: string }) => void;
+  onEdit?: (next: { name: string; due: string }) => Saved;
   onTurnIn?: (turnedIn: boolean) => void;
   onDelete?: () => void;
   onPrint?: () => void;
@@ -409,14 +410,7 @@ export function Loaded({
   ]);
 
   const adding = open === 'add' && (
-    <AddProblems
-      onAdd={(made) => {
-        close();
-        setSummary(false);
-        onAdd?.(made);
-      }}
-      onCancel={close}
-    />
+    <AddProblems onAdd={(made) => onAdd?.(made)} onCancel={close} />
   );
 
   // A problem being found or not found keeps the loaded layout (problem-d9);
@@ -494,10 +488,7 @@ export function Loaded({
         <EditSet
           name={set.name}
           due={set.due ? dayKey(set.due) : ''}
-          onSave={(n) => {
-            close();
-            onEdit?.(n);
-          }}
+          onSave={(n) => onEdit?.(n)}
           onCancel={close}
         />
       )}
@@ -567,10 +558,7 @@ export function Loaded({
                       here.noteText ??
                       (here.note ?? []).map((n) => n.t ?? '').join('')
                     }
-                    onSave={(lines) => {
-                      close();
-                      onNote?.(here.id, lines);
-                    }}
+                    onSave={(lines) => onNote?.(here.id, lines)}
                     onCancel={close}
                   />
                 ) : open === 'text' || open === 'paste' ? (
@@ -580,10 +568,7 @@ export function Loaded({
                         ? { text: '', find: false }
                         : (here.typed ?? { text: here.label, find: true })
                     }
-                    onSave={(next) => {
-                      close();
-                      onEditProblem?.(here.id, next);
-                    }}
+                    onSave={(next) => onEditProblem?.(here.id, next)}
                     onCancel={close}
                   />
                 ) : undefined

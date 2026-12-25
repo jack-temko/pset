@@ -1,3 +1,4 @@
+import { errorView } from '@/api/client';
 import type { Done } from '@/api/gen/action';
 import type { ActionId, ActionInputs } from '@/api/gen/actions';
 
@@ -27,5 +28,20 @@ export async function act<A extends ActionId>(
   } catch (e) {
     sayRefused(e);
     return undefined;
+  }
+}
+
+/** Runs an action from a form. Why it was refused is the form's to say, by
+ *  what was typed, so it is returned: nothing means it took. */
+export async function actFromForm<A extends ActionId>(
+  id: A,
+  input: ActionInputs[A],
+): Promise<string | undefined> {
+  try {
+    await runAction(id, input);
+    return undefined;
+  } catch (e) {
+    const { what, fix } = errorView(e);
+    return fix === undefined ? what : `${what} ${fix}`;
   }
 }
