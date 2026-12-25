@@ -10,8 +10,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackt/pset/internal/change"
+	"github.com/jackt/pset/internal/cleanup"
 	"github.com/jackt/pset/internal/db"
-	"github.com/jackt/pset/internal/usage"
+	"github.com/jackt/pset/internal/store"
 )
 
 func inRepoRoot(t *testing.T) {
@@ -20,6 +22,16 @@ func inRepoRoot(t *testing.T) {
 		t.Skip("pdftotext is not installed")
 	}
 	t.Chdir(filepath.Join("..", ".."))
+}
+
+func openStore(t *testing.T, dir string) *sql.DB {
+	t.Helper()
+	s, err := store.Open(context.Background(), filepath.Join(dir, "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanup.Close(s.DB) })
+	return s.DB
 }
 
 func count(t *testing.T, d *sql.DB, q string, args ...any) int {
@@ -31,119 +43,94 @@ func count(t *testing.T, d *sql.DB, q string, args ...any) int {
 	return n
 }
 
-func TestBuildHasEveryAuditTarget(t *testing.T) {
+// The sample has something for every screen and state to show.
+func TestTheSampleHasEveryStateToLookAt(t *testing.T) {
 	inRepoRoot(t)
-	ctx := context.Background()
-	dir := filepath.Join(t.TempDir(), "fixture")
-	if err := build(ctx, dir, time.Now().UTC()); err != nil {
+	dir := filepath.Join(t.TempDir(), "sample")
+	if err := build(context.Background(), dir, time.Now().UTC()); err != nil {
 		t.Fatal(err)
 	}
-	d, err := db.Open(filepath.Join(dir, "pset.db"))
-	if err != nil {
-		t.Fatal(err)
+	d := openStore(t, dir)
+	question := func(state string) string {
+		return `SELECT count(*) FROM steps WHERE subject_kind = 'question' AND name = 'find' AND ` + state
 	}
-	defer func() { _ = d.Close() }()
-
-	if n := count(t, d, `SELECT COUNT(*) FROM books WHERE state = 'ready'`); n != 3 {
-		t.Errorf("ready books = %d, want 3", n)
-	}
-	// The scan is the empty variant: no contents, homework or Ask turns.
-	if n := count(t, d, `SELECT COUNT(*) FROM sections WHERE book_id = 'fx-scanned'`) +
-		count(t, d, `SELECT COUNT(*) FROM homework WHERE book_id = 'fx-scanned'`) +
-		count(t, d, `SELECT COUNT(*) FROM turns WHERE book_id = 'fx-scanned'`); n != 0 {
-		t.Errorf("the scanned book holds %d contents, sets or turns, want none", n)
-	}
-	for _, id := range []string{"fx-digital", "fx-flat"} {
-		if _, err := os.Stat(filepath.Join(dir, "books", id+".pdf")); err != nil {
-			t.Error(err)
-		}
-		if n := count(t, d, `SELECT COUNT(*) FROM pages WHERE book_id = ? AND status = 'text'`, id); n == 0 {
-			t.Errorf("%s has no page text", id)
-		}
-		if n := count(t, d, `SELECT COUNT(*) FROM sections WHERE book_id = ?`, id); n == 0 {
-			t.Errorf("%s has no sections", id)
-		}
-		// One set of each variant: in progress, finished, turned in (the flat
-		// book has none turned in, so its list is "active"), and an empty one.
-		plain := ` AND h.id NOT LIKE '%-states' AND h.id NOT LIKE '%-empty'`
-		if n := count(t, d, `SELECT COUNT(*) FROM homework h WHERE h.book_id = ? AND h.turned_in_at = '' AND h.due_date != ''
-			AND EXISTS (SELECT 1 FROM questions q WHERE q.homework_id = h.id AND q.done_at = '')`+plain, id); n != 1 {
-			t.Errorf("%s: in-progress sets = %d, want 1", id, n)
-		}
-		if n := count(t, d, `SELECT COUNT(*) FROM homework h WHERE h.book_id = ? AND h.turned_in_at = ''
-			AND EXISTS (SELECT 1 FROM questions q WHERE q.homework_id = h.id)
-			AND NOT EXISTS (SELECT 1 FROM questions q WHERE q.homework_id = h.id AND q.done_at = '')`, id); n != 1 {
-			t.Errorf("%s: finished sets = %d, want 1", id, n)
-		}
-		wantTurnedIn := 1
-		if id == "fx-flat" {
-			wantTurnedIn = 0
-		}
-		if n := count(t, d, `SELECT COUNT(*) FROM homework WHERE book_id = ? AND turned_in_at != ''`, id); n != wantTurnedIn {
-			t.Errorf("%s: turned-in sets = %d, want %d", id, n, wantTurnedIn)
-		}
-		if n := count(t, d, `SELECT COUNT(*) FROM questions q JOIN homework h ON h.id = q.homework_id WHERE h.book_id = ? AND q.state = 'unwritten'`, id); n == 0 {
-			t.Errorf("%s has no unwritten question", id)
-		}
-		if n := count(t, d, `SELECT COUNT(*) FROM calls WHERE subject_type = 'book' AND subject_id = ? AND stage != '' AND run != ''`, id); n == 0 {
-			t.Errorf("%s has no import calls", id)
+	for what, c := range map[string]struct {
+		q    string
+		want int
+	}{
+		"textbooks":               {`SELECT count(*) FROM versions WHERE textbook = 1 AND problems != 'null'`, 2},
+		"materials with contents": {`SELECT count(DISTINCT version_id) FROM sections`, 2},
+		"scans":                   {`SELECT count(*) FROM versions WHERE kind = 'scanned'`, 1},
+		"unfinished imports":      {`SELECT count(*) FROM steps WHERE subject_kind = 'version' AND state != 'done'`, 0},
+		"sets turned in":          {`SELECT count(*) FROM sets WHERE turned_in_at != ''`, 1},
+		"sets with no problems":   {`SELECT count(*) FROM sets WHERE id NOT IN (SELECT set_id FROM questions)`, 1},
+		"problems not found":      {question(`state = 'failed' AND incident_id != ''`), 1},
+		"problems left to run":    {question(`state = 'waiting'`), 1},
+		"problems written out":    {`SELECT count(*) FROM questions WHERE find = 0`, 1},
+		"answered questions": {`SELECT count(*) FROM turns t JOIN documents o ON o.owner_id = t.id AND o.id = t.answer_id
+			JOIN steps s ON s.subject_id = t.id WHERE o.state = 'done' AND s.state = 'done' AND json_array_length(o.blocks) >= 4`, 2},
+		"memories":            {`SELECT count(*) FROM memories`, 2},
+		"courses studied in":  {`SELECT count(DISTINCT course_id) FROM study`, 2},
+		"saved settings":      {`SELECT count(*) FROM settings`, 0},
+		"things to undo":      {`SELECT count(*) FROM actions`, 0},
+		"calls with no usage": {`SELECT count(*) FROM calls WHERE counted = 0`, 0},
+	} {
+		if got := count(t, d, c.q); got != c.want {
+			t.Errorf("%d %s, want %d", got, what, c.want)
 		}
 	}
-	if n := count(t, d, `SELECT COUNT(*) FROM turns WHERE book_id = 'fx-digital' AND state = 'done' AND answer != '[]'`); n != 2 {
-		t.Errorf("answered turns = %d, want 2", n)
+	if n := count(t, d, `SELECT count(*) FROM readings r JOIN finds f ON f.question_id = r.question_id WHERE f.figures != '[]'`); n == 0 {
+		t.Error("no problem has a figure and how it reads")
 	}
-	// Ask answers carry what real ones do (math of each kind, a long
-	// paragraph), and questions carry captioned figures that can be cropped.
-	var answer string
-	if err := d.QueryRow(`SELECT group_concat(answer) FROM turns WHERE book_id = 'fx-digital'`).Scan(&answer); err != nil {
+	// Every block an answer can have that is easy to break: math of each
+	// kind, a derivation, a callout.
+	var answers string
+	if err := d.QueryRow(`SELECT group_concat(blocks) FROM documents`).Scan(&answers); err != nil {
 		t.Fatal(err)
 	}
 	for _, want := range []string{`"type":"math"`, `"type":"derivation"`, `"type":"callout"`, `"m":`, `\\frac`, `pmatrix`} {
-		if !strings.Contains(answer, want) {
-			t.Errorf("the Ask answers lack %s", want)
+		if !strings.Contains(answers, want) {
+			t.Errorf("the answers lack %s", want)
 		}
 	}
-	var longest int
-	if err := d.QueryRow(`SELECT max(length(answer)) FROM turns`).Scan(&longest); err != nil || longest < 600 {
-		t.Errorf("the longest Ask answer is %d bytes, want one long enough to wrap", longest)
+}
+
+// What the sample wrote is what the steps would hash: looking again changes
+// nothing, or the first click in the app would run every step again.
+func TestTheSampleStaysAsItWasMade(t *testing.T) {
+	inRepoRoot(t)
+	dir := filepath.Join(t.TempDir(), "sample")
+	b, err := open(context.Background(), dir, time.Now().UTC())
+	if err != nil {
+		t.Fatal(err)
 	}
-	if n := count(t, d, `SELECT COUNT(*) FROM questions WHERE figures LIKE '%"label":"Figure %'  AND page IS NOT NULL`); n == 0 {
-		t.Error("no question has a captioned figure")
+	defer cleanup.Close(b.store.DB)
+	if err := b.fill(); err != nil {
+		t.Fatal(err)
 	}
-	// This week's study on two books (Home's week bar), and a current question
-	// with a figure and its hint open.
-	if n := count(t, d, `SELECT COUNT(DISTINCT book_id) FROM study WHERE ended > datetime('now', '-1 day')`); n != 2 {
-		t.Errorf("study this week on %d books, want 2", n)
+	const done = `SELECT count(*) FROM steps WHERE state = 'done'`
+	before := count(t, b.store.DB, done)
+	rows, err := b.store.DB.Query(`SELECT 'question', id FROM questions UNION SELECT 'version', id FROM versions UNION SELECT 'turn', id FROM turns`)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if n := count(t, d, `SELECT COUNT(*) FROM questions WHERE figures != '[]' AND revealed LIKE '%hint%' AND done_at = ''`); n == 0 {
-		t.Error("no unfinished question has a figure and its hint open")
-	}
-	// Every state a question can be in, in one set; and a set with no questions.
-	for _, state := range []string{"ready", "unwritten", "pending", "writing", "failed"} {
-		if n := count(t, d, `SELECT COUNT(*) FROM questions WHERE homework_id = 'fx-hw-digital-states' AND state = ?`, state); n != 1 {
-			t.Errorf("the every-state set has %d %s questions, want 1", n, state)
+	var things []store.Thing
+	for rows.Next() {
+		var th store.Thing
+		if err := rows.Scan(&th.Kind, &th.ID); err != nil {
+			t.Fatal(err)
 		}
+		things = append(things, th)
 	}
-	if n := count(t, d, `SELECT COUNT(*) FROM questions WHERE homework_id = 'fx-hw-flat-empty'`); n != 0 {
-		t.Errorf("the empty set has %d questions", n)
+	cleanup.Close(rows)
+	if err := b.steps.Touched(context.Background(), things...); err != nil {
+		t.Fatal(err)
 	}
-	// The audit's usage scenarios look for a finished question and an answered
-	// turn that carry a usage line.
-	// A written guide has all its rows, or the page shows a spinner for the
-	// missing one for ever.
-	if n := count(t, d, `SELECT COUNT(*) FROM questions WHERE state = 'ready' AND (hint = '[]' OR walkthrough NOT LIKE '%"answer"%')`); n != 0 {
-		t.Errorf("%d ready questions lack a hint or an answer", n)
+	if after := count(t, b.store.DB, done); after != before || len(things) == 0 {
+		t.Fatalf("%d steps done, %d once all %d things were looked at again", before, after, len(things))
 	}
-	uses, err := usage.ForSubjects(ctx, d, usage.SubjectQuestion, []string{"fx-hw-digital-due-q1"})
-	if err != nil || uses["fx-hw-digital-due-q1"] == nil {
-		t.Errorf("question usage = %v, %v", uses, err)
-	}
-	uses, err = usage.ForSubjects(ctx, d, usage.SubjectTurn, []string{"fx-turn-1", "fx-turn-2"})
-	if err != nil || uses["fx-turn-1"] == nil || uses["fx-turn-2"] == nil {
-		t.Errorf("turn usage = %v, %v", uses, err)
-	}
-	if n := count(t, d, `SELECT COUNT(*) FROM settings WHERE key IN ('chat', 'embeddings')`); n != 0 {
-		t.Errorf("the fixture holds %d model settings, want none", n)
+	if n := count(t, b.store.DB, `SELECT count(*) FROM steps WHERE subject_kind = ? AND state = 'done'`, change.ResourceSet); n < 5 {
+		t.Fatalf("%d sets ranked", n)
 	}
 }
 
@@ -160,11 +147,11 @@ func TestRefusals(t *testing.T) {
 	if err := os.MkdirAll(full, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(full, "pset.db"), nil, 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(full, "store.db"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if err := build(ctx, full, time.Now()); err == nil || !strings.Contains(err.Error(), "pset.db") {
-		t.Errorf("a directory with a pset.db: %v", err)
+	if err := build(ctx, full, time.Now()); err == nil || !strings.Contains(err.Error(), "store.db") {
+		t.Errorf("a directory with a store.db: %v", err)
 	}
 
 	for _, rel := range []string{".local/share/pset", ".local/share/pset-test-library", ".local/share/pset/sub", ".local/share"} {
@@ -199,35 +186,31 @@ func TestStudyStaysInTheWeek(t *testing.T) {
 			if err := build(ctx, dir, now); err != nil {
 				t.Fatal(err)
 			}
-			d, err := db.Open(filepath.Join(dir, "pset.db"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer func() { _ = d.Close() }()
+			d := openStore(t, dir)
 			start := weekStart(now)
-			rows, err := d.Query(`SELECT book_id, started, ended FROM study`)
+			rows, err := d.Query(`SELECT course_id, started, ended FROM study`)
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer func() { _ = rows.Close() }()
-			books := map[string]bool{}
+			defer cleanup.Close(rows)
+			courses := map[string]bool{}
 			for rows.Next() {
-				var book, a, b string
-				if err := rows.Scan(&book, &a, &b); err != nil {
+				var course, a, b string
+				if err := rows.Scan(&course, &a, &b); err != nil {
 					t.Fatal(err)
 				}
-				from, err1 := time.Parse(time.RFC3339Nano, a)
-				to, err2 := time.Parse(time.RFC3339Nano, b)
+				from, err1 := time.Parse(db.Stamp, a)
+				to, err2 := time.Parse(db.Stamp, b)
 				if err1 != nil || err2 != nil {
 					t.Fatal(err1, err2)
 				}
 				if from.Before(start) || to.After(now) || !to.After(from) {
 					t.Errorf("stretch %s to %s is outside %s to %s", from, to, start, now)
 				}
-				books[book] = true
+				courses[course] = true
 			}
-			if len(books) != 2 {
-				t.Errorf("study on %d books, want 2", len(books))
+			if len(courses) != 2 {
+				t.Errorf("study in %d courses, want 2", len(courses))
 			}
 		})
 	}

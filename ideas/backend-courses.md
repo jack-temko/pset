@@ -344,8 +344,11 @@ offers Undo only when the action's reply carries an `action`.
 
 **9. Cut over.**
 
-- The old screens and their API go. `tools/testlib`, `fixturelib`, `samplegen` and
-  `seedusage` are rebuilt on the new schema, and the test library is made again.
+- The old screens and their API go. `tools/testlib` is rebuilt on the new schema and
+  the test library is made again. `fixturelib` is rebuilt already (`make sample`, a
+  library with every state in it and no key; it replaces `seedusage`); `make
+  jumps-check`, off for now, still expects the old one and is fixed when it is
+  turned back on. `samplegen` makes PDFs only and stays.
 - `design/backend.md` is rewritten from this spec; each package's README with it.
 - Jack's library: the old folder is set aside, and he imports again.
 - Done when: `design` is merged into `dev` and `make check` is green there.
