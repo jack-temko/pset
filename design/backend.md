@@ -476,7 +476,7 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
     course with one textbook sends exactly the old prompt and tools.
   - `tools` keeps each tool's line and how many blocks were written before it
     (`after`); the one running is the step's activity. `remembered` keeps what Ask
-    saved and the action that did, for its Undo.
+    saved, corrected or forgot and the action that did, for its Undo.
   - Stop (`ask.stop`) keeps what was written: the step and the document are both
     `stopped`, with no incident. A failure keeps it too, with one. Try again
     (`ask.retry`) writes either over from the start.

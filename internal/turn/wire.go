@@ -74,15 +74,19 @@ type ToolUse struct {
 	After int `json:"after"`
 }
 
-// Remembered is a preference Ask saved during a turn.
+// Remembered is a preference Ask saved, corrected or forgot during a turn.
 type Remembered struct {
 	// MemoryID is the memory saved, for Undo and Edit.
 	MemoryID string `json:"memoryId"`
 	// Text is what was kept, as it was saved ("you use V_0 for node
 	// voltages").
 	Text string `json:"text"`
-	// Action is the action that saved it: POST /api/undo with it takes back
-	// exactly that, the words a correction replaced included.
+	// Forgotten is true when Ask forgot it: the row says so, with Undo and
+	// no Edit. Absent when it was saved.
+	Forgotten bool `json:"forgotten,omitempty"`
+	// Action is the action that did it: POST /api/undo with it takes back
+	// that, the words a correction replaced included. Refused once the
+	// student has kept or edited the memory since (undo that first).
 	Action string `json:"action"`
 }
 
