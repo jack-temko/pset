@@ -27,9 +27,11 @@ type Memory struct {
 	// edited it yet: the list's New side. It is followed either way.
 	Kept bool `json:"kept"`
 	// TurnID is the question Ask saved it in, to open that chat; absent for
-	// the student's own, and once that question is cleared.
+	// the student's own, and once that question is cleared. Clearing sends
+	// nothing for the memory, so a page may hold the id of a question it no
+	// longer has: no link then (and it is back if the clearing is undone).
 	TurnID string `json:"turnId,omitempty"`
-	// CreatedAt is when it was saved (RFC 3339).
+	// CreatedAt is when it was saved, or Ask last corrected it (RFC 3339).
 	CreatedAt string `json:"createdAt"`
 	// RemovedAt is when the student removed it (RFC 3339): hidden, and back
 	// with Undo for a week. Absent while it is there.
@@ -61,13 +63,5 @@ type (
 	// Remove forgets a memory: hidden, and back with Undo for a week.
 	Remove struct {
 		ID string `json:"id"`
-	}
-	// Save is a memory Ask saves when the student tells it to: the server's
-	// own, never the page's. Replaces is the memory it corrects, if any.
-	Save struct {
-		CourseID string `json:"courseId"`
-		TurnID   string `json:"turnId,omitempty"`
-		Text     string `json:"text"`
-		Replaces string `json:"replaces,omitempty"`
 	}
 )

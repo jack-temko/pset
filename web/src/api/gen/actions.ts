@@ -23,7 +23,6 @@ export type ActionId =
   | "memory.edit"
   | "memory.keep"
   | "memory.remove"
-  | "memory.save"
   | "question.add"
   | "question.done"
   | "question.edit"
@@ -151,13 +150,6 @@ export const ACTIONS: Record<ActionId, Entry> = {
   "memory.remove": {
     id: "memory.remove",
     name: "Forget memory",
-    needs: [],
-    undoable: true,
-    costs: false,
-  },
-  "memory.save": {
-    id: "memory.save",
-    name: "Remember",
     needs: [],
     undoable: true,
     costs: false,
@@ -294,7 +286,6 @@ export interface ActionInputs {
   "memory.edit": remember.Edit;
   "memory.keep": remember.Keep;
   "memory.remove": remember.Remove;
-  "memory.save": remember.Save;
   "question.add": work.AddQuestions;
   "question.done": work.QuestionMark;
   "question.edit": work.QuestionEdit;

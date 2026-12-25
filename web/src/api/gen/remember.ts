@@ -47,11 +47,13 @@ export interface Memory {
   kept: boolean;
   /**
    * TurnID is the question Ask saved it in, to open that chat; absent for
-   * the student's own, and once that question is cleared.
+   * the student's own, and once that question is cleared. Clearing sends
+   * nothing for the memory, so a page may hold the id of a question it no
+   * longer has: no link then (and it is back if the clearing is undone).
    */
   turnId?: string;
   /**
-   * CreatedAt is when it was saved (RFC 3339).
+   * CreatedAt is when it was saved, or Ask last corrected it (RFC 3339).
    */
   createdAt: string;
   /**
@@ -94,14 +96,4 @@ export interface Keep {
  */
 export interface Remove {
   id: string;
-}
-/**
- * Save is a memory Ask saves when the student tells it to: the server's
- * own, never the page's. Replaces is the memory it corrects, if any.
- */
-export interface Save {
-  courseId: string;
-  turnId?: string;
-  text: string;
-  replaces?: string;
 }

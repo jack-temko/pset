@@ -569,10 +569,11 @@ var (
 			Name: "memories", Kind: change.ResourceMemory,
 			CourseID: "{r}.course_id",
 			Student:  []string{"text", "kept", "removed_at"},
-			PSet:     []string{"course_id", "source", "turn_id"},
-			Meta:     []string{"created_at", "seq"},
-			Removed:  "removed_at",
-			Wire:     map[string]Field{"kept": {"kept", truth}},
+			// created_at moves when Ask corrects one, which Undo takes back.
+			PSet:    []string{"course_id", "source", "turn_id", "created_at"},
+			Meta:    []string{"seq"},
+			Removed: "removed_at",
+			Wire:    map[string]Field{"kept": {"kept", truth}},
 		},
 		{
 			Name: "incidents", Kind: change.ResourceIncident,

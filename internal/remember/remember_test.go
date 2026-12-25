@@ -234,6 +234,97 @@ func TestAskCorrectsAndForgets(t *testing.T) {
 	}
 }
 
+// A correction may change only what duplicates are compared without: case,
+// symbols, punctuation.
+func TestACorrectionOfOneSymbol(t *testing.T) {
+	e := setup(t)
+	n := e.svc.Notebook("c1").ForTurn("t1", func(Memory, string) {})
+	id := e.must("memory.add", Add{CourseID: "c1", Text: "Call it v"}).ID
+	other := e.must("memory.add", Add{CourseID: "c1", Text: "Round to 3 places"}).ID
+	e.write(`UPDATE memories SET created_at = CASE id WHEN ? THEN '2026-01-01' ELSE '2026-01-02' END`, id)
+	before := e.list("c1")
+	m, out, err := n.Remember(bg, "", agent.NewNote{Text: "Call it V", Replaces: id})
+	if err != nil || out != agent.Replaced || m.Text != "Call it V" {
+		t.Fatalf("v to V: %+v, %q, %v", m, out, err)
+	}
+	// Now the newest thing known, until it is undone.
+	if got := e.texts("c1"); !reflect.DeepEqual(got, []string{"Call it V", "Round to 3 places"}) {
+		t.Fatalf("corrected: %q, want it first", got)
+	}
+	if _, err := e.c.Undo(bg, "", true); err != nil {
+		t.Fatal(err)
+	}
+	after := e.list("c1")
+	for i := range after {
+		after[i].Seq = before[i].Seq
+	}
+	if !reflect.DeepEqual(after, before) {
+		t.Fatalf("undone %+v, want %+v", after, before)
+	}
+	// The very same words, or another memory's, change nothing.
+	for text, as := range map[string]string{"Call it  v": id, "round to 3 places.": other} {
+		if m, out, err := n.Remember(bg, "", agent.NewNote{Text: text, Replaces: id}); err != nil || out != agent.Duplicate || m.ID != as {
+			t.Errorf("%q: %+v, %q, %v", text, m, out, err)
+		}
+	}
+	if d := e.must("memory.save", Save{CourseID: "c1", Text: "Call it v", Replaces: id}); d.Action != "" {
+		t.Error("a correction that changes nothing left something to undo")
+	}
+}
+
+// Ask's save is PSet's to run: the page can't, and it names a question of
+// its own course.
+func TestOnlyAskRunsItsSave(t *testing.T) {
+	e := setup(t)
+	mux := http.NewServeMux()
+	e.c.Routes(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/actions/memory.save", strings.NewReader(`{"courseId":"c1","text":"x"}`)))
+	if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "action.unknown") || len(e.list("c1")) != 0 {
+		t.Fatalf("the page's own save: %d %s", w.Code, w.Body)
+	}
+	for _, a := range e.c.Entries() {
+		if a.ID == "memory.save" {
+			t.Error("memory.save is on the page's list")
+		}
+	}
+	if _, err := e.do("memory.save", Save{CourseID: "c2", TurnID: "t1", Text: "x"}); !errors.Is(err, errs.Gone) {
+		t.Fatalf("saved into c2 from c1's question: %v", err)
+	}
+}
+
+// What the stream says of the student's changes is what the read says: kept
+// is a bool, and one brought back carries an empty removedAt.
+func TestTheStreamPatchesAMemory(t *testing.T) {
+	e := setup(t)
+	m, _, err := e.svc.Notebook("c1").Remember(bg, "", agent.NewNote{Text: "No PSpice"})
+	testx.Check(t, err)
+	last := func(since int64) string {
+		t.Helper()
+		cs, err := e.s.Since(bg, since, 100)
+		testx.Check(t, err)
+		if len(cs) != 1 || cs[0].Kind != change.ResourceMemory || cs[0].ID != m.ID || cs[0].CourseID != "c1" {
+			t.Fatalf("the stream sent %+v", cs)
+		}
+		return string(cs[0].After)
+	}
+	at := e.list("c1")[0].Seq
+	kept := e.must("memory.keep", Keep{ID: m.ID})
+	if got := last(at); got != `{"kept":true}` {
+		t.Fatalf("kept: %s", got)
+	}
+	removed := e.must("memory.remove", Remove{ID: m.ID})
+	if got := last(kept.Seq); !strings.HasPrefix(got, `{"removedAt":"2`) {
+		t.Fatalf("removed: %s", got)
+	}
+	if _, err := e.c.Undo(bg, removed.Action, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := last(removed.Seq); got != `{"removedAt":""}` {
+		t.Fatalf("brought back: %s", got)
+	}
+}
+
 func TestWhatFitsInAPrompt(t *testing.T) {
 	long := strings.Repeat("x", 290)
 	var ms []Memory

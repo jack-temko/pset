@@ -98,7 +98,7 @@ func (n *Notebook) Remember(ctx context.Context, _ string, in agent.NewNote) (ag
 		}
 		save.Replaces, outcome = old.ID, agent.Replaced
 	}
-	if m, dup := same(ms, in.Text, ""); dup {
+	if m, dup := same(ms, in.Text, save.Replaces); dup {
 		return note(m), agent.Duplicate, nil
 	}
 	id, act, err := n.run(ctx, "memory.save", save)
@@ -109,7 +109,8 @@ func (n *Notebook) Remember(ctx context.Context, _ string, in agent.NewNote) (ag
 		return agent.Note{}, "", err
 	}
 	if id == "" {
-		// Someone saved the same words between the look and the write.
+		// The memory it corrects says exactly this, or someone saved the
+		// same words between the look and the write.
 		if m, dup := same(ms, in.Text, ""); dup {
 			return note(m), agent.Duplicate, nil
 		}

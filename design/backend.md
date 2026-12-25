@@ -467,8 +467,11 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   sentence or two per memory, on a course. `memory.add`, `memory.edit` and
   `memory.remove` are the student's; `memory.keep` takes one Ask saved off the
   list's New side (`kept`), and editing it does too. Ask saves through the catalog
-  as well (`memory.save`, C4 of the actions grill), so its row's Undo takes back
-  exactly what it did, a correction (`replaces`) included. A memory from Ask names
+  as well (`memory.save`, C4 of the actions grill; `Internal`, so the page neither
+  lists it nor can run it), so its row's Undo takes back what it did, a correction
+  (`replaces`) included, until the student keeps or edits that memory: then Undo
+  that first, as for any two changes to one thing. A corrected memory counts as the
+  newest. A memory from Ask names
   its question (`turnId`) while that is there. A sentence the course already has
   (case, spacing and punctuation aside) is refused under the field; Ask is told it
   is already remembered. A New memory is followed at once: New only marks it for a
