@@ -296,8 +296,9 @@ const (
 
 // Ask asks for a step, inside the caller's store.Write: a lazy step not yet
 // asked, a step out of date (Rewrite), or a failed one (Try again). A done
-// step, or one already on its way, only takes the higher priority. Call
-// Wake after the commit.
+// step, or one already on its way, only takes the higher priority, but for
+// one waiting out its space after an outage, which runs now. Call Wake after
+// the commit.
 func (r *Runner) Ask(ctx context.Context, tx *sql.Tx, kind change.Resource, id string, name step.Name, priority int) error {
 	var stepID, state, incident string
 	err := tx.QueryRowContext(ctx, `SELECT id, state, incident_id FROM steps WHERE subject_kind = ? AND subject_id = ? AND name = ?`,
@@ -310,6 +311,11 @@ func (r *Runner) Ask(ctx context.Context, tx *sql.Tx, kind change.Resource, id s
 	}
 	switch step.State(state) {
 	case step.StateNotAsked, step.StateOutOfDate, step.StateFailed:
+	case step.StateRetrying:
+		// One spaced after the provider came back (see spaced) runs now: the
+		// wait is for when nobody is looking. It keeps its count.
+		_, err := tx.ExecContext(ctx, `UPDATE steps SET retry_at = '' WHERE id = ? AND probes > 0`, stepID)
+		return errs.Database.Of(err)
 	default:
 		return nil
 	}

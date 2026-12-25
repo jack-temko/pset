@@ -1025,6 +1025,29 @@ func TestAStepOutlastsABurstOfTroubleBesideWorkingCalls(t *testing.T) {
 	e.wait("s1", stepA, step.StateDone)
 }
 
+// A step waiting out its space after an outage runs as soon as the student
+// opens what it is for; one waiting out a passing failure's own wait doesn't.
+func TestAskingForASpacedStepRunsIt(t *testing.T) {
+	e := newEnv(t, "s1", "s2")
+	r := e.runner(nil, Handler{Name: stepA, Run: func(context.Context, *Run) error { return nil }})
+	later := db.At(time.Now().Add(time.Hour))
+	e.begin(r, "s1")
+	e.begin(r, "s2")
+	e.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE steps SET state = 'retrying', retry_at = ?, attempts = 1, probes = iif(subject_id = 's1', 3, 0)`, later)
+		return err
+	})
+	start(t, r)
+	e.write(func(tx *sql.Tx) error {
+		return errors.Join(r.Ask(bg, tx, change.ResourceSet, "s1", stepA, PriorityOpened), r.Ask(bg, tx, change.ResourceSet, "s2", stepA, PriorityOpened))
+	})
+	r.Wake()
+	e.wait("s1", stepA, step.StateDone)
+	if got := e.step("s2", stepA); got.state != step.StateRetrying {
+		t.Fatalf("a passing failure's wait was cut short: %+v", got)
+	}
+}
+
 // Shut down while a step waits to be tried again: it keeps its place and
 // its tries, and runs when due after the next start.
 func TestAStepRetryingAcrossARestartRunsWhenDue(t *testing.T) {
