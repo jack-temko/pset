@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
@@ -101,12 +100,10 @@ func clean(text string) (string, error) {
 	return text, nil
 }
 
-// normalize is a sentence as duplicates are compared: lower case, letters
-// and digits, single spaces.
+// normalize is a sentence as duplicates are compared: case, spacing and the
+// punctuation it ends with aside. Symbols count: "Use C" is not "Use C++".
 func normalize(s string) string {
-	return strings.Join(strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
-		return !unicode.IsLetter(r) && !unicode.IsDigit(r)
-	}), " ")
+	return strings.TrimRight(strings.Join(strings.Fields(strings.ToLower(s)), " "), ".,;:!?… ")
 }
 
 // queryer is a database or a transaction.

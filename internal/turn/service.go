@@ -87,7 +87,7 @@ func New(c Config) *Service {
 	})
 	if c.Runner != nil {
 		c.Runner.Add(runner.Pipeline{Kind: change.ResourceTurn, Steps: []runner.Handler{
-			{Name: step.NameAnswer, Model: lane, Run: s.answerStep},
+			{Name: step.NameAnswer, Model: lane, Run: s.answerStep, Stopped: markStopped},
 		}})
 	}
 	return s
@@ -154,6 +154,13 @@ func (s *Service) send(ctx context.Context, do *action.Do, in Send) error {
 			if err := there(ctx, tx, change.ResourceQuestion, in.About.QuestionID, "problem"); err != nil {
 				return err
 			}
+			var its string
+			if err := tx.QueryRowContext(ctx, `SELECT t.course_id FROM questions q JOIN sets t ON t.id = q.set_id WHERE q.id = ?`, in.About.QuestionID).Scan(&its); err != nil {
+				return errs.Database.Wrap(err)
+			}
+			if its != in.CourseID {
+				return errs.Gone.New("thing", "problem")
+			}
 		}
 		if err := free(ctx, tx, in.CourseID); err != nil {
 			return err
@@ -208,14 +215,18 @@ func (s *Service) stop(ctx context.Context, do *action.Do, in Stop) error {
 		if !stopped {
 			return action.ErrUnchanged // it was done first
 		}
-		// One that never started has no run to say so; a run under way says
-		// it again with its last words as it ends.
-		_, err = tx.ExecContext(ctx, `UPDATE documents SET state = 'stopped'
-			WHERE owner_kind = 'turn' AND owner_id = ? AND state = 'writing'`, in.ID)
-		return errs.Database.Of(err)
+		return nil
 	})
 	s.wake()
 	return err
+}
+
+// markStopped is the step's Stopped: an answer being written is one that was
+// stopped.
+func markStopped(ctx context.Context, tx *sql.Tx, turnID string) error {
+	_, err := tx.ExecContext(ctx, `UPDATE documents SET state = 'stopped'
+		WHERE owner_kind = 'turn' AND owner_id = ? AND state = 'writing'`, turnID)
+	return errs.Database.Of(err)
 }
 
 func (s *Service) retry(ctx context.Context, do *action.Do, in Retry) error {
@@ -223,14 +234,17 @@ func (s *Service) retry(ctx context.Context, do *action.Do, in Retry) error {
 		if err := there(ctx, tx, change.ResourceTurn, in.ID, "question"); err != nil {
 			return err
 		}
-		var courseID, state string
-		err := tx.QueryRowContext(ctx, `SELECT t.course_id, s.state FROM turns t
-			JOIN steps s ON s.subject_kind = 'turn' AND s.subject_id = t.id WHERE t.id = ?`, in.ID).Scan(&courseID, &state)
+		var courseID, state, ended string
+		err := tx.QueryRowContext(ctx, `SELECT t.course_id, s.state, s.ended_at FROM turns t
+			JOIN steps s ON s.subject_kind = 'turn' AND s.subject_id = t.id WHERE t.id = ?`, in.ID).Scan(&courseID, &state, &ended)
 		if err != nil {
 			return errs.Database.Wrap(err)
 		}
 		if state != string(step.StateFailed) && state != string(step.StateStopped) {
 			return action.ErrUnchanged // done, or on its way
+		}
+		if ended == "" {
+			return stillAnswering.New() // stopped a moment ago, its run still ending
 		}
 		if err := free(ctx, tx, courseID); err != nil {
 			return err

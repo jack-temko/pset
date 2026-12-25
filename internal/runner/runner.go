@@ -59,6 +59,12 @@ type Handler struct {
 	// run.Request, and says what it is doing with run.Activity. A failure's
 	// catalog kind decides what happens next.
 	Run func(ctx context.Context, run *Run) error
+	// Stopped marks what the step was making as stopped, when Stop stops it
+	// and again once its run has ended, however it did (PSet closing first
+	// included), since a run can still save as Stop lands. In the same write
+	// as the step's own state, so the two never disagree for good. Nil:
+	// nothing to mark.
+	Stopped func(ctx context.Context, tx *sql.Tx, subjectID string) error
 }
 
 // Pipeline is the steps of one kind of subject, in order.
@@ -354,8 +360,50 @@ func (r *Runner) Stop(ctx context.Context, tx *sql.Tx, kind change.Resource, id 
 	if err != nil {
 		return false, errs.Database.Wrap(err)
 	}
-	n, err := res.RowsAffected()
-	return n > 0, errs.Database.Of(err)
+	if n, err := res.RowsAffected(); err != nil || n == 0 {
+		return false, errs.Database.Of(err)
+	}
+	return true, r.markStopped(ctx, tx, kind, id, name)
+}
+
+// markStopped has a stopped step's handler mark what it was making.
+func (r *Runner) markStopped(ctx context.Context, tx *sql.Tx, kind change.Resource, id string, name step.Name) error {
+	if h, _, ok := r.handler(kind, name); ok && h.Stopped != nil {
+		return h.Stopped(ctx, tx, id)
+	}
+	return nil
+}
+
+// closeStopped ends the stopped runs a crash left: PSet went away before
+// they had ended.
+func (r *Runner) closeStopped(ctx context.Context, tx *sql.Tx) error {
+	rows, err := tx.QueryContext(ctx, `UPDATE steps SET ended_at = ? WHERE state = 'stopped' AND ended_at = ''
+		RETURNING subject_kind, subject_id, name`, db.At(r.Now()))
+	if err != nil {
+		return errs.Database.Wrap(err)
+	}
+	type stopped struct {
+		kind change.Resource
+		id   string
+		name step.Name
+	}
+	var all []stopped
+	for rows.Next() {
+		var s stopped
+		if err := rows.Scan(&s.kind, &s.id, &s.name); err != nil {
+			return errs.Database.Of(errors.Join(err, rows.Close()))
+		}
+		all = append(all, s)
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return errs.Database.Wrap(err)
+	}
+	for _, s := range all {
+		if err := r.markStopped(ctx, tx, s.kind, s.id, s.name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Stopped says whether ctx, a running step's, ended because the student
@@ -486,9 +534,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', attempts = max(attempts - 1, 0) WHERE state = 'running'`); err != nil {
 			return errs.Database.Wrap(err)
 		}
-		// Stopped, and PSet closed before its run had ended.
-		_, err := tx.ExecContext(ctx, `UPDATE steps SET ended_at = ? WHERE state = 'stopped' AND ended_at = ''`, db.At(r.Now()))
-		return errs.Database.Of(err)
+		return r.closeStopped(ctx, tx)
 	})
 	if err == nil {
 		err = r.loadBroken(ctx)
@@ -870,8 +916,11 @@ func (r *Runner) end(ctx context.Context, run *Run, fn func(*sql.Tx) error) erro
 		if err != nil {
 			return errs.Database.Wrap(err)
 		}
-		if n, err := res.RowsAffected(); err != nil || n > 0 {
-			return errs.Database.Of(err)
+		switch n, err := res.RowsAffected(); {
+		case err != nil:
+			return errs.Database.Wrap(err)
+		case n > 0:
+			return r.markStopped(ctx, tx, run.Kind, run.SubjectID, run.Name)
 		}
 		return fn(tx)
 	})

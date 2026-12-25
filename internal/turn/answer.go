@@ -53,11 +53,16 @@ type answer struct {
 	w   *document.Writer
 	// tool is the one being called now, as the page names it.
 	tool string
+	// kept is true while an earlier run's answer (stopped, or failed part
+	// way) still stands: its blocks, its tools' lines and the book it cites
+	// go together, and are replaced together once this run has a block.
+	kept bool
 }
 
 // answerStep is a turn's one step. It starts from the question every time:
 // an answer cut short by PSet closing is written again, not carried on, as
-// the old tutor's was.
+// the old tutor's was. What an earlier run wrote stands until this one has
+// something to put in its place, so a try that fails at once loses nothing.
 func (s *Service) answerStep(ctx context.Context, run *runner.Run) error {
 	t, err := s.Get(ctx, run.SubjectID)
 	if err != nil {
@@ -79,8 +84,9 @@ func (s *Service) answerStep(ctx context.Context, run *runner.Run) error {
 	}
 	// Failed, or stopped by the student: what was written stays.
 	if a.w == nil {
+		ctx := context.WithoutCancel(ctx)
 		cleanup.Log("ask: end an answer that never started",
-			s.c.Documents.Set(context.WithoutCancel(ctx), t.AnswerID, document.StateStopped, nil, nil))
+			run.Write(ctx, func(tx *sql.Tx) error { return markStopped(ctx, tx, t.ID) }))
 	} else {
 		cleanup.Log("ask: end an answer part way", a.w.Stop())
 	}
@@ -108,13 +114,7 @@ func (a *answer) write(ctx context.Context) error {
 	} else if err := s.c.Store.DB.QueryRowContext(ctx, `SELECT name FROM courses WHERE id = ?`, a.t.CourseID).Scan(&book.Title); err != nil {
 		return errs.Database.Wrap(err)
 	}
-	// A new run starts over: what an earlier one wrote and did goes. What it
-	// remembered stays, since that was saved.
-	a.t.VersionID, a.t.Tools = book.ID, []ToolUse{}
-	if err := a.save(ctx); err != nil {
-		return err
-	}
-	if err := s.c.Documents.Set(ctx, a.t.AnswerID, document.StateWriting, nil, nil); err != nil {
+	if err := a.begin(ctx, book.ID); err != nil {
 		return err
 	}
 	client, err := a.run.Client(ctx)
@@ -158,10 +158,40 @@ func (a *answer) write(ctx context.Context) error {
 		Mode: doc.Ask, Pages: book.Pages, PageCount: book.PageCount,
 		Model: client.MechanicalWrapped(s.c.ChatModel, a.run.Request),
 	})
-	loop.Delta = a.w.Feed
+	loop.Delta = func(text string) {
+		a.w.Feed(text)
+		a.replaced(ctx)
+	}
 	err = loop.Run(ctx, msgs)
 	a.w.Finish()
+	a.replaced(ctx)
 	return err
+}
+
+// begin marks the answer as being written, from this book. An earlier run's
+// blocks and tools stay as they are for now (kept).
+func (a *answer) begin(ctx context.Context, versionID string) error {
+	a.t.VersionID, a.t.Tools = versionID, []ToolUse{}
+	err := a.run.Write(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE documents SET state = 'writing' WHERE id = ?`, a.t.AnswerID)
+		if err != nil {
+			return errs.Database.Wrap(err)
+		}
+		return errs.Database.Of(tx.QueryRowContext(ctx, `SELECT blocks != '[]' FROM documents WHERE id = ?`, a.t.AnswerID).Scan(&a.kept))
+	})
+	if err != nil {
+		return err
+	}
+	return a.saveTools(ctx)
+}
+
+// replaced drops an earlier run's tools and book once this run's first block
+// has taken the place of its answer.
+func (a *answer) replaced(ctx context.Context) {
+	if a.kept && a.w.Len() > 0 {
+		a.kept = false
+		cleanup.Log("ask: save what replaced an earlier answer", a.saveTools(ctx))
+	}
 }
 
 // toolNames is each tool of the loop as the page names it (ToolUse.Tool).
@@ -184,7 +214,7 @@ func (a *answer) step(ctx context.Context, label string, running bool) {
 		return
 	}
 	a.t.Tools = append(a.t.Tools, ToolUse{Tool: a.tool, Label: label, After: a.w.Len()})
-	cleanup.Log("ask: save a tool's line", a.save(ctx))
+	cleanup.Log("ask: save a tool's line", a.saveTools(ctx))
 }
 
 func (a *answer) remembered(ctx context.Context, m remember.Memory, action string) {
@@ -196,22 +226,31 @@ func (a *answer) remembered(ctx context.Context, m remember.Memory, action strin
 	} else {
 		a.t.Remembered = append(a.t.Remembered, r)
 	}
-	cleanup.Log("ask: save what was remembered", a.save(ctx))
+	ctx = context.WithoutCancel(ctx) // it is remembered: a Stop now doesn't lose its Undo
+	raw, err := json.Marshal(a.t.Remembered)
+	if err == nil {
+		err = a.run.Write(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE turns SET remembered = ? WHERE id = ?`, string(raw), a.t.ID)
+			return errs.Database.Of(err)
+		})
+	}
+	cleanup.Log("ask: save what was remembered", err)
 }
 
-// save writes what the turn says of its answer so far.
-func (a *answer) save(ctx context.Context) error {
-	tools, err := json.Marshal(a.t.Tools)
+// saveTools writes what this run did and the book it reads, unless an
+// earlier run's answer still stands. A tool that ran as Stop landed is still
+// said.
+func (a *answer) saveTools(ctx context.Context) error {
+	if a.kept {
+		return nil
+	}
+	raw, err := json.Marshal(a.t.Tools)
 	if err != nil {
 		return errs.Data.Wrap(err)
 	}
-	remembered, err := json.Marshal(a.t.Remembered)
-	if err != nil {
-		return errs.Data.Wrap(err)
-	}
+	ctx = context.WithoutCancel(ctx)
 	return a.run.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE turns SET version_id = ?, tools = ?, remembered = ? WHERE id = ?`,
-			a.t.VersionID, string(tools), string(remembered), a.t.ID)
+		_, err := tx.ExecContext(ctx, `UPDATE turns SET version_id = ?, tools = ? WHERE id = ?`, a.t.VersionID, string(raw), a.t.ID)
 		return errs.Database.Of(err)
 	})
 }
