@@ -49,6 +49,8 @@ export interface CourseRead {
   source: string;
   /** "Reading, about 20 s", while it is being read. */
   reading?: string;
+  /** It waits on what the page says over the lists. */
+  waits?: boolean;
   failed?: ReadFailure;
   /** What was read, one group for each due date. */
   groups?: readonly {
@@ -69,6 +71,8 @@ export interface CourseMaterial {
   pages: number;
   /** "Reading, about 2 min", while PSet reads it in. */
   reading?: string;
+  /** It waits on what the page says over the lists. */
+  waits?: boolean;
   failed?: ReadFailure;
   href?: string;
 }
@@ -79,8 +83,9 @@ export interface CourseData {
   materials: readonly CourseMaterial[];
   /** Assignment sheets not added yet. */
   reads?: readonly CourseRead[];
-  /** Something every reading waits on (the key), said once over the lists. */
-  waiting?: { what: string; fix?: string };
+  /** What readings wait on that only the student can give (the key), each
+   *  said once over the lists. */
+  waiting?: readonly { what: string; fix?: string }[];
   /** Study by day for this course alone, oldest first: the heatmap and the
    *  week's figures come from it. */
   study: readonly StudyDay[];
@@ -231,10 +236,13 @@ export const REVIEW: CourseData = {
 /** What went wrong while reading in: one failed, the rest wait on the key. */
 export const TROUBLE: CourseData = {
   ...ECE,
-  waiting: {
-    what: 'There’s no OpenRouter key yet.',
-    fix: 'Add your OpenRouter key in Settings, under Model.',
-  },
+  waiting: [
+    {
+      what: 'There’s no OpenRouter key yet.',
+      fix: 'Add your OpenRouter key in Settings, under Model.',
+    },
+  ],
+  reads: [{ id: 'r2', source: 'Homework 9.pdf', waits: true }],
   materials: [
     ...ECE.materials,
     {

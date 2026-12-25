@@ -35,7 +35,9 @@ export function ReadRow({
       <ListRow
         title={read.source}
         meta={[
-          failed === undefined ? (
+          read.waits === true ? (
+            'Waiting'
+          ) : failed === undefined ? (
             <span key="reading" className="ds-shimmer">
               {read.reading ?? 'Reading'}
             </span>

@@ -161,7 +161,9 @@ export function MaterialRow({
   const [renaming, setRenaming] = useState(false);
   const { failed } = material;
   const state: ReactNode =
-    material.reading !== undefined ? (
+    material.waits === true ? (
+      'Waiting to be read'
+    ) : material.reading !== undefined ? (
       <span key="reading" className="ds-shimmer">
         {material.reading}
       </span>

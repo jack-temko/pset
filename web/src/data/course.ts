@@ -93,12 +93,16 @@ export function materialRow(
   incidents: readonly Incident[],
 ): CourseMaterial {
   const failed = failureOf(m.steps, incidents);
+  const reading = failed === undefined ? readingOf(m) : undefined;
   return {
     id: m.id,
     name: m.title,
     textbook: m.textbook,
     pages: m.pageCount,
-    reading: failed === undefined ? readingOf(m) : undefined,
+    reading,
+    // Only while its pages are still to read: what waits after that keeps
+    // nobody from opening it.
+    waits: reading !== undefined && stuck(m.steps).length > 0,
     failed,
     href: materialHref(m.courseId, m.id),
   };
@@ -151,6 +155,7 @@ export function readRow(r: Read, incidents: readonly Incident[]): CourseRead {
   }
   const failed = failureOf(r.steps, incidents);
   if (failed !== undefined) return { ...base, failed };
+  if (stuck(r.steps).length > 0) return { ...base, waits: true };
   const typical = step?.typicalSeconds;
   return {
     ...base,
@@ -184,19 +189,21 @@ export function importGroups(
   });
 }
 
-/** What every waiting step waits on, said once: the first open failure that
- *  only the student can clear and that this course's reading names. */
+/** A step that waits on something only the student can give. One waiting its
+ *  turn names no incident. */
+const stuck = (steps: readonly Step[]) =>
+  steps.filter((s) => s.state === 'waiting' && s.incidentId !== undefined);
+
+/** What these steps wait on, each said once: one open incident is shared by
+ *  every step waiting on the same thing. */
 export function waitingOn(
   steps: readonly Step[],
   incidents: readonly Incident[],
-): CourseData['waiting'] {
-  const named = new Set(
-    steps.filter((s) => s.state === 'waiting').map((s) => s.incidentId),
-  );
-  const i = incidents.find(
-    (x) => x.state === 'open' && x.kind === 'waiting_on_you' && named.has(x.id),
-  );
-  return i && { what: i.error.what, fix: i.error.fix };
+): NonNullable<CourseData['waiting']> {
+  const named = new Set(stuck(steps).map((s) => s.incidentId));
+  return incidents
+    .filter((i) => i.state === 'open' && named.has(i.id))
+    .map((i) => ({ what: i.error.what, fix: i.error.fix }));
 }
 
 /** Everything the page shows. Gaps 13 and 14: no study or spend by day yet,

@@ -21,6 +21,7 @@ const view = (p: Partial<Parameters<typeof Course>[0]> = {}) => (
     workHref={PLACEHOLDER.courseWork}
     materialsHref={PLACEHOLDER.courseWork}
     memoriesHref={PLACEHOLDER.memories}
+    onRetry={() => undefined}
     {...p}
   />
 );

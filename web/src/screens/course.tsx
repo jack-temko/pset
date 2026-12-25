@@ -22,7 +22,14 @@ import { sayDid } from '@/data/undo';
 import { Course } from '@/units/course';
 
 import { Frame } from './frame';
-import { ASSIGNMENTS, filtered, HOME, MATERIALS, setHref } from './hrefs';
+import {
+  ASSIGNMENTS,
+  filtered,
+  HOME,
+  MATERIALS,
+  setHref,
+  SETTINGS,
+} from './hrefs';
 
 /** What the course cost, this month and in all. It can't fail the page: a
  *  cost that can't be read leaves the figures at nothing. */
@@ -86,6 +93,7 @@ function CoursePage({ id }: { id: string }) {
           ? reads.items.find((r) => r.id === x)?.assignment
           : undefined,
       onSet: (setId) => void navigate(setHref(id, setId)),
+      onSettings: () => void navigate(SETTINGS),
       onRemoved: () => void navigate(HOME),
     },
     sayDid,
@@ -95,7 +103,12 @@ function CoursePage({ id }: { id: string }) {
     course.state === 'gone' ||
     (course.state === 'ready' && course.value.removedAt !== undefined);
   const failed = removed
-    ? viewOf('request.gone')
+    ? {
+        ...viewOf('request.gone'),
+        what: 'That course isn’t there.',
+        why: 'It was removed, or the link is out of date.',
+        fix: undefined,
+      }
     : [course, sets, materials, reads]
         .flatMap((s) => (s.state === 'failed' ? [s.error] : []))
         .at(0);
@@ -105,9 +118,12 @@ function CoursePage({ id }: { id: string }) {
     textbooksHref: filtered(MATERIALS, { course: id, state: 'textbooks' }),
     materialsHref: filtered(MATERIALS, { course: id, state: 'materials' }),
     actions,
-    onRetry: () => {
-      window.location.reload();
-    },
+    // Nothing to try again on a course that isn't there.
+    onRetry: removed
+      ? undefined
+      : () => {
+          window.location.reload();
+        },
   };
   return (
     <Frame title={data?.name}>

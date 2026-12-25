@@ -44,7 +44,7 @@ export default defineSpec({
     {
       id: 'trouble',
       name: 'Reading in, in trouble',
-      when: 'There is no key, said once under Materials; and one PDF could not be opened, said in its own row.',
+      when: 'There is no key, said once over the lists, and a sheet waits on it; and one PDF could not be opened, said in its own row.',
       text: 'no OpenRouter key',
     },
     {
@@ -76,6 +76,11 @@ export default defineSpec({
     },
   ],
   actions: [
+    {
+      id: 'open-settings',
+      label: 'Open Settings',
+      does: 'Beside what readings wait on: goes to Settings, where it is fixed.',
+    },
     {
       id: 'add-work',
       label: 'Add assignment',
@@ -259,7 +264,7 @@ export default defineSpec({
     {
       id: 'course-d38',
       decision:
-        'What every reading waits on (the key) is said once, under Materials. What failed on its own is said in its row, with Try again in its menu.',
+        'What every reading waits on (the key) is said once, over the lists. What failed on its own is said in its row, with Try again in its menu.',
       why: 'A cause shared by every row would be said on each (say-it-once).',
       beat: 'The same sentence in every waiting row',
       date: '2026-12-25',

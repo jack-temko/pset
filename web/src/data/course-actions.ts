@@ -20,6 +20,7 @@ export interface Acting {
   assignmentOf?: (readId: string) => Assignment | undefined;
   /** An empty assignment was made: open it. */
   onSet?: (setId: string) => void;
+  onSettings?: () => void;
   /** The course was removed: leave its page. */
   onRemoved?: () => void;
 }
@@ -116,5 +117,6 @@ export function courseActions(
     },
     dismissRead: (id) =>
       void act('read.dismiss', { id }, 'Dismissed the reading.'),
+    openSettings: () => a.onSettings?.(),
   };
 }

@@ -181,7 +181,7 @@ export default defineSpec({
   log: 'web/src/units/list-page/log.md',
   decisions: [
     {
-      id: 'list-page-d9',
+      id: 'list-page-d10',
       decision:
         'Materials have this page too, with Textbooks and Materials as its switch. Its rows, and an assignment’s, are Course’s own, menu and all.',
       why: 'Course’s Materials capped at five and "Show all" had nowhere to go. One row for a thing everywhere it is listed.',

@@ -54,7 +54,7 @@ function AddAssignment({
   const [at, setAt] = useState<{ x: number; y: number }>();
   const box = useRef<HTMLDivElement>(null);
   return (
-    <div ref={box} data-menu-trigger>
+    <div ref={box} data-menu-trigger={at ? 'open' : 'closed'}>
       <Button
         icon={Plus}
         onPress={() => {
@@ -255,7 +255,7 @@ export function CoursePage({
     homeHref?: string;
     settingsHref?: string;
     actions?: CourseActions;
-    /** Reads the course again. */
+    /** Reads the course again; absent when that can't help. */
     onRetry?: () => void;
   },
   { course: CourseData }
@@ -379,7 +379,9 @@ export function CoursePage({
             {failed && (
               <ErrorNotice
                 error={failed}
-                actions={[{ label: 'Try again', onPress: onRetry }]}
+                actions={
+                  onRetry ? [{ label: 'Try again', onPress: onRetry }] : []
+                }
               />
             )}
             {body && (
@@ -387,6 +389,23 @@ export function CoursePage({
                 {/* The work first, then the stats box, then memories
                 (course-d31): the assignment is above the fold. */}
                 <div className="space-y-10">
+                  {(body.waiting ?? []).length > 0 && (
+                    <div className="space-y-2">
+                      {body.waiting?.map((w) => (
+                        <ErrorNotice
+                          key={w.what}
+                          variant="line"
+                          error={w}
+                          actions={[
+                            {
+                              label: 'Open Settings',
+                              onPress: actions.openSettings,
+                            },
+                          ]}
+                        />
+                      ))}
+                    </div>
+                  )}
                   <div>
                     <SectionHeading
                       count={
@@ -495,11 +514,6 @@ export function CoursePage({
                     >
                       Materials
                     </SectionHeading>
-                    {body.waiting && (
-                      <div className="mt-2">
-                        <ErrorNotice variant="line" error={body.waiting} />
-                      </div>
-                    )}
                     <div className="mt-3">
                       <List
                         cap={LIST_CAP}

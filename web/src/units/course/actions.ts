@@ -24,6 +24,8 @@ export interface CourseActions {
   /** Adds the kept lines of a sheet that was read. */
   importRead: (id: string, kept: readonly ReadLine[]) => void;
   dismissRead: (id: string) => void;
+  /** Where what a reading waits on is fixed. */
+  openSettings: () => void;
 }
 
 const nothing = () => undefined;
@@ -45,4 +47,5 @@ export const SAMPLE_ACTIONS: CourseActions = {
   tryAgain: nothing,
   importRead: nothing,
   dismissRead: nothing,
+  openSettings: nothing,
 };
