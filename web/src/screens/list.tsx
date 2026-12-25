@@ -82,15 +82,18 @@ function List({ kind }: { kind: Kind }) {
           const course = names.get(s.courseId);
           if (course === undefined) return [];
           const row = setRow(s);
+          const stamp = s.turnedInAt ?? s.finishedAt;
           return [
             {
               ...row,
               course,
               courseId: s.courseId,
               finished:
-                s.turnedInAt === undefined
-                  ? row.finished === true || undefined
-                  : new Date(s.turnedInAt),
+                row.finished !== true
+                  ? undefined
+                  : stamp === undefined
+                    ? true
+                    : new Date(stamp),
             },
           ];
         }),

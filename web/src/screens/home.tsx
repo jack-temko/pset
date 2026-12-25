@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 
+import { studyDays } from '@/data/days';
 import { courseRows, homeSets, readHome } from '@/data/home';
 import { useLiveData } from '@/data/live';
 import { useNow } from '@/data/now';
@@ -11,10 +12,6 @@ import { Home } from '@/units/home';
 
 import { Frame } from './frame';
 import { ASSIGNMENTS, courseHref, COURSES } from './hrefs';
-
-/** Gap 13: no read of study by day yet, so the heatmap, the bars and the
- *  sparklines are empty rather than made up. */
-const NO_STUDY = [] as const;
 
 /**
  * Home on the new backend: the Home unit, given what the store holds. A set
@@ -46,6 +43,7 @@ function HomePage() {
       reads.state === 'ready'
         ? {
             name: reads.value.name,
+            study: studyDays(reads.value.days, courses.items),
             sets: homeSets(sets.items, courses.items),
             courses: courseRows(
               courses.items,
@@ -77,7 +75,6 @@ function HomePage() {
     <Home
       {...known}
       {...all}
-      study={NO_STUDY}
       onAddCourse={(name) => {
         void act('course.add', { name }).then((done) => {
           if (done?.id !== undefined) void navigate(courseHref(done.id));

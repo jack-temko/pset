@@ -24,6 +24,7 @@ import type {
 } from '@/units/course/sample';
 import { parseDueDate } from '@/units/set-line/dates';
 
+import { SPARK_DAYS } from './days';
 import { dueOf, isFinished, minutesLeftOf } from './home';
 import { memoryRow } from './memories';
 
@@ -51,9 +52,11 @@ export const setRow = (s: WorkSet): CourseSet => ({
   minutesLeft: minutesLeftOf(s),
   finished: isFinished(s),
   finishedText:
-    s.turnedInAt === undefined
-      ? undefined
-      : `Turned in ${DAY.format(new Date(s.turnedInAt))}`,
+    s.turnedInAt !== undefined
+      ? `Turned in ${DAY.format(new Date(s.turnedInAt))}`
+      : s.finishedAt !== undefined
+        ? `Finished ${DAY.format(new Date(s.finishedAt))}`
+        : undefined,
   href: setHref(s.courseId, s.id),
 });
 
@@ -208,8 +211,8 @@ export function waitingOn(
     .map((i) => ({ what: i.error.what, fix: i.error.fix }));
 }
 
-/** Everything the page shows. Gaps 13 and 14: no study or spend by day yet,
- *  so both draw empty. */
+/** Everything the page shows. Study and spend by day are read apart,
+ *  and draw empty when they can't be. */
 export function courseData(
   course: Course,
   sets: readonly WorkSet[],
@@ -218,6 +221,10 @@ export function courseData(
   incidents: readonly Incident[],
   spend: { month: Totals; allTime: Totals } | undefined,
   memories: readonly Memory[] = [],
+  days: Pick<CourseData, 'study' | 'costSpark'> = {
+    study: [],
+    costSpark: Array.from({ length: SPARK_DAYS }, () => 0),
+  },
 ): CourseData {
   const costOf = (t: Totals | undefined) =>
     t?.byCourse.find((c) => c.courseId === course.id)?.total.cost ?? 0;
@@ -230,10 +237,9 @@ export function courseData(
       [...materials, ...reads].flatMap((x) => x.steps),
       incidents,
     ),
-    study: [],
+    ...days,
     cost: costOf(spend?.allTime),
     monthCost: costOf(spend?.month),
-    costSpark: Array.from({ length: 14 }, () => 0),
     memories: memories.map(memoryRow),
   };
 }

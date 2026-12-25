@@ -5,6 +5,12 @@ import { get, viewOf } from '@/api/client';
 import type { Totals } from '@/api/gen/spend';
 import { blockedBy, blockedText } from '@/data/actions';
 import { courseData } from '@/data/course';
+import {
+  costSpark,
+  readSpendDays,
+  readStudyDays,
+  studyDays,
+} from '@/data/days';
 import { courseActions } from '@/data/course-actions';
 import { useLiveData } from '@/data/live';
 import { memoryActions } from '@/data/memories';
@@ -64,6 +70,10 @@ function CoursePage({ id }: { id: string }) {
   const memories = useList(memoriesOf(id));
   const incidents = useList(incidentsList);
   const [spend] = useRead(readSpend);
+  // Waited for with the rest, so nothing arrives late; one that can't be
+  // read is empty.
+  const [study] = useRead(() => readStudyDays(id));
+  const [costs] = useRead(() => readSpendDays(id));
 
   const data = useMemo(
     () =>
@@ -71,7 +81,9 @@ function CoursePage({ id }: { id: string }) {
       sets.state === 'ready' &&
       materials.state === 'ready' &&
       reads.state === 'ready' &&
-      spend.state !== 'loading'
+      spend.state !== 'loading' &&
+      study.state !== 'loading' &&
+      costs.state !== 'loading'
         ? courseData(
             course.value,
             sets.items,
@@ -83,9 +95,18 @@ function CoursePage({ id }: { id: string }) {
             spend.state === 'ready' ? spend.value : undefined,
             // Memories are at the foot: failing to read them fails nothing.
             memories.state === 'ready' ? memories.items : [],
+            {
+              study:
+                study.state === 'ready'
+                  ? studyDays(study.value, [course.value])
+                  : [],
+              costSpark: costSpark(
+                costs.state === 'ready' ? costs.value : { days: [] },
+              ),
+            },
           )
         : undefined,
-    [course, sets, materials, reads, incidents, spend, memories],
+    [course, sets, materials, reads, incidents, spend, memories, study, costs],
   );
 
   const conditions = useList(conditionsList);
