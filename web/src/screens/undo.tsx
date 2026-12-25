@@ -2,14 +2,20 @@ import { useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 
 import type { Undone } from '@/api/gen/action';
-import { clearPressed, pressRedo, usePressed } from '@/data/undo';
+import { clearPressed, pressRedo, pressUndoOf, usePressed } from '@/data/undo';
 import { TOAST_MS, UndoToast } from '@/units/undo-toast';
+
+import { courseHref } from './hrefs';
 
 /** Where Show goes for a kind of thing, once its screen is on the new
  *  backend. A kind with no page yet has no Show. */
 const pageOf = (u: Undone): string | undefined => {
-  if (u.id === undefined) return undefined;
+  // Undoing an add takes the thing away: there is nothing to show.
+  if (u.id === undefined || u.entry?.endsWith('.add') === true)
+    return undefined;
   switch (u.kind) {
+    case 'course':
+      return courseHref(u.id);
     default:
       return undefined;
   }
@@ -36,6 +42,22 @@ export function UndoToastHost() {
   if (pressed.kind === 'refused') {
     return (
       <UndoToast refused said={pressed.error.what} onClose={clearPressed} />
+    );
+  }
+  if (pressed.kind === 'did') {
+    const { action } = pressed;
+    return (
+      <UndoToast
+        said={pressed.said}
+        onUndo={
+          action === undefined
+            ? undefined
+            : () => {
+                void pressUndoOf(action);
+              }
+        }
+        onClose={clearPressed}
+      />
     );
   }
   const u = pressed.undone;

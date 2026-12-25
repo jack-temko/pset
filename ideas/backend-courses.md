@@ -425,6 +425,12 @@ offers Undo only when the action's reply carries an `action`.
     "the error" fits what Settings calls them. In review as #122 ("assignment" in
     `ownerWord` and the palette names, "Brought the error back.").
 
+13. **No study by day.** Home and Course draw six months of days, a week of bars and
+    14-day sparklines. Asked for: `GET /api/time/days?since=&tz=[&courseId=]`, each
+    day's minutes by course, problems done and problems left. Empty until then.
+14. **No spend by day**, for Course's cost sparkline. Asked for:
+    `GET /api/spend/days?since=&tz=[&courseId=]`.
+
 **Backend changes the screens follow** (from the backend session):
 
 - Material versions (#123, `ideas/material-sources-grill.md` D7): a material's pages

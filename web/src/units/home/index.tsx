@@ -5,6 +5,7 @@ import { HomeLists } from '@/units/assignment-row/home';
 import type { CourseSummary, HomeSet } from '@/units/assignment-row/lists';
 import { Ticker } from '@/design/ticker';
 import { BarChart } from '@/units/bar-chart';
+import { ErrorNotice, type ErrorWords } from '@/units/error-notice';
 import { Greeting } from '@/units/greeting';
 import type { StudyDay } from '@/units/heatmap';
 import { Heatmap } from '@/units/heatmap';
@@ -40,6 +41,8 @@ interface HomeData {
   sets: readonly HomeSet[];
   study: readonly StudyDay[];
   courses: readonly CourseSummary[];
+  /** Why Home could not be read: said under the top bar. */
+  failed?: ErrorWords;
 }
 
 /** Home (S14): the info area (greeting, the heatmap and this week beside it),
@@ -50,7 +53,7 @@ interface HomeData {
  *  greeting is data, so nothing below it is known (loading D2, A2). */
 export const Home = waits(
   {
-    data: ['name', 'sets', 'study', 'courses'],
+    data: ['name', 'sets', 'study', 'courses', 'failed'],
   } satisfies Loads<HomeData>,
   function Home({
     name,
@@ -63,6 +66,9 @@ export const Home = waits(
     coursesHref,
     homeHref = '/',
     settingsHref = '/settings',
+    onAddCourse,
+    failed,
+    onRetry,
     loading,
   }: Waits<
     {
@@ -75,11 +81,14 @@ export const Home = waits(
       coursesHref: string;
       homeHref?: string;
       settingsHref?: string;
+      /** Adds a course by name. */
+      onAddCourse?: (name: string) => void;
+      onRetry?: () => void;
     },
     HomeData
   >) {
     const [held] = useState(() => Math.random());
-    if (loading === true)
+    if (loading === true || failed !== undefined)
       return (
         <HomeFrame
           homeHref={homeHref}
@@ -88,7 +97,12 @@ export const Home = waits(
           greeting={null}
           info={null}
         >
-          {null}
+          {failed && (
+            <ErrorNotice
+              error={failed}
+              actions={[{ label: 'Try again', onPress: onRetry }]}
+            />
+          )}
         </HomeFrame>
       );
     const today = studyDay(now);
@@ -109,6 +123,7 @@ export const Home = waits(
         today={now}
         sets={sets}
         courses={courses}
+        onAddCourse={onAddCourse}
       />
     );
 

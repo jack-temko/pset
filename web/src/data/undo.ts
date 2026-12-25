@@ -1,10 +1,10 @@
 import { useSyncExternalStore } from 'react';
 
 import { errorView } from '@/api/client';
-import type { Undone } from '@/api/gen/action';
+import type { Done, Undone } from '@/api/gen/action';
 import type { View } from '@/api/gen/errs';
 
-import { redo, undoNewest } from './actions';
+import { canUndo, redo, undoAction, undoNewest } from './actions';
 import { useKey } from './keys';
 
 /**
@@ -15,6 +15,8 @@ import { useKey } from './keys';
  * pass, not this file's.
  */
 export type Pressed =
+  /** An action the screen ran, said with its Undo (when it has one). */
+  | { kind: 'did'; said: string; action?: string }
   | { kind: 'undone'; undone: Undone }
   | { kind: 'refused'; error: View };
 
@@ -48,6 +50,28 @@ export async function pressRedo(undone: Undone): Promise<void> {
   let next: Pressed;
   try {
     next = { kind: 'undone', undone: await redo(undone) };
+  } catch (e) {
+    next = { kind: 'refused', error: errorView(e) };
+  }
+  set(next);
+}
+
+/** Says what an action did, with Undo when it can be taken back. */
+export function sayDid(said: string, done: Done): void {
+  set({ kind: 'did', said, action: canUndo(done) ? done.action : undefined });
+}
+
+/** Says why an action was refused. */
+export function sayRefused(e: unknown): void {
+  set({ kind: 'refused', error: errorView(e) });
+}
+
+/** The toast's Undo: takes back that one action, by its own id. Never
+ *  rejects. */
+export async function pressUndoOf(action: string): Promise<void> {
+  let next: Pressed;
+  try {
+    next = { kind: 'undone', undone: await undoAction(action) };
   } catch (e) {
     next = { kind: 'refused', error: errorView(e) };
   }

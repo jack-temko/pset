@@ -97,7 +97,7 @@ function monthStart(now = new Date()): string {
 
 /** The start of this week (Monday, local midnight), as the server sums
  *  study time from. */
-function weekStart(now = new Date()): string {
+export function weekStart(now = new Date()): string {
   const d = new Date(now);
   d.setHours(0, 0, 0, 0);
   d.setDate(d.getDate() - ((d.getDay() + 6) % 7));

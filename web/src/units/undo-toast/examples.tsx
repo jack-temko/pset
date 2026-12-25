@@ -6,6 +6,14 @@ const noop = () => {};
 
 export default defineExamples(spec, UndoToast, {
   states: {
+    did: () => (
+      <UndoToast
+        floating={false}
+        said="Removed Problem set 4 and its 12 problems."
+        onUndo={noop}
+        onClose={noop}
+      />
+    ),
     undone: () => (
       <UndoToast
         floating={false}
