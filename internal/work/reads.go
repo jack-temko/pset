@@ -155,7 +155,7 @@ func (s *Service) Detail(ctx context.Context, id string) (Detail, error) {
 // finds are the finds of a set's questions still there.
 func (s *Service) finds(ctx context.Context, setID string) ([]Find, error) {
 	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT f.id, f.seq, f.question_id, coalesce(v.material_id, ''), f.version_id, f.page,
-		f.earlier_id, f.label, f.boxes, f.figures, f.statement
+		f.earlier_id, f.label, f.boxes, f.boxed, f.figures, f.statement
 		FROM finds f JOIN questions q ON q.id = f.question_id LEFT JOIN versions v ON v.id = f.version_id
 		WHERE q.set_id = ? AND q.removed_at = '' AND f.removed_at = '' ORDER BY q.position, q.id`, setID)
 	if err != nil {
@@ -168,7 +168,7 @@ func (s *Service) finds(ctx context.Context, setID string) ([]Find, error) {
 		var page int
 		var boxes, figures, statement string
 		if err := rows.Scan(&f.ID, &f.Seq, &f.QuestionID, &f.MaterialID, &f.VersionID, &page, &f.EarlierID, &f.Label,
-			&boxes, &figures, &statement); err != nil {
+			&boxes, &f.Boxed, &figures, &statement); err != nil {
 			return nil, errs.Database.Wrap(err)
 		}
 		if f.VersionID != "" {

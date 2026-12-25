@@ -158,7 +158,7 @@ type Image struct {
 // Find is where PSet found a question, and the problem as found: its
 // statement, its box on the page and its figures. Exactly one of
 // MaterialID (with Page) and EarlierID is set. A problem the student wrote
-// out in full has no find step and no find: its Text is its statement.
+// out in full has no find: its Text is its statement.
 type Find struct {
 	// ID is the find's id.
 	ID string `json:"id"`
@@ -184,6 +184,9 @@ type Find struct {
 	// Boxes are where the problem is on the page, drawn by the finder or by
 	// the student pointing it out: the page link outlines them. Never null.
 	Boxes []Box `json:"boxes"`
+	// Boxed is true when the student drew the boxes: its words were read off
+	// them, and it is not looked for again.
+	Boxed bool `json:"boxed,omitempty"`
 	// Figures are the figures it refers to, cropped from the page. Never
 	// null.
 	Figures []Figure `json:"figures"`
@@ -459,6 +462,22 @@ type (
 		Text    string `json:"text"`
 		Find    bool   `json:"find"`
 		PinPage int    `json:"pinPage"`
+	}
+	// QuestionPointOut shows where a question's problem is, by boxes drawn
+	// on a version's pages around its words and figures: its find is made
+	// from them (read off them), never looked for again, and the question
+	// becomes one looked up.
+	QuestionPointOut struct {
+		ID        string `json:"id"`
+		VersionID string `json:"versionId"`
+		Boxes     []Box  `json:"boxes"`
+	}
+	// QuestionBox adds a problem to a set by boxing it on a version's pages,
+	// read off the boxes as QuestionPointOut's is.
+	QuestionBox struct {
+		SetID     string `json:"setId"`
+		VersionID string `json:"versionId"`
+		Boxes     []Box  `json:"boxes"`
 	}
 	// RemoveQuestion removes a question.
 	RemoveQuestion struct {

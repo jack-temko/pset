@@ -31,7 +31,7 @@ func world(t *testing.T) (*store.Store, *action.Catalog, action.Seed) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanup.Close(s.DB) })
-	seed := action.Seed{CourseID: "c1", MaterialID: "m1", IncidentID: "INC001", SetID: "s1", QuestionID: "q1", ReadID: "rd1"}
+	seed := action.Seed{CourseID: "c1", MaterialID: "m1", IncidentID: "INC001", SetID: "s1", QuestionID: "q1", ReadID: "rd1", VersionID: "v1"}
 	if err := s.Write(context.Background(), change.ActorPSet, "", func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO courses (id, name, created_at) VALUES (?, 'ECE 210', ?)`, seed.CourseID, db.Now()); err != nil {
 			return err
@@ -40,7 +40,7 @@ func world(t *testing.T) (*store.Store, *action.Catalog, action.Seed) {
 			seed.MaterialID, seed.CourseID, db.Now()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO versions (id, material_id, file_hash, title, added_at) VALUES ('v1', ?, 'h1', 'Oppenheim', ?)`,
+		if _, err := tx.Exec(`INSERT INTO versions (id, material_id, file_hash, title, page_count, added_at) VALUES ('v1', ?, 'h1', 'Oppenheim', 200, ?)`,
 			seed.MaterialID, db.Now()); err != nil {
 			return err
 		}

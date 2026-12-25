@@ -67,17 +67,20 @@ type found struct {
 	runs json.RawMessage
 }
 
-// findInput is what a find reads from the question: a change to it finds the
-// problem again.
+// findInput is what a find reads from the question, and the boxes the
+// student drew for it: a change to either finds the problem again.
 func findInput(ctx context.Context, d *sql.DB, id string) (string, error) {
 	var text, label string
 	var pin int
 	var find bool
-	err := d.QueryRowContext(ctx, `SELECT text, label, pin_page, find FROM questions WHERE id = ?`, id).Scan(&text, &label, &pin, &find)
+	var boxed string
+	err := d.QueryRowContext(ctx, `SELECT text, label, pin_page, find,
+		coalesce((SELECT json_array(version_id, boxes) FROM finds WHERE question_id = q.id AND boxed = 1 AND removed_at = ''), '')
+		FROM questions q WHERE id = ?`, id).Scan(&text, &label, &pin, &find, &boxed)
 	if err != nil {
 		return "", errs.Database.Wrap(err)
 	}
-	raw, err := json.Marshal([]any{text, label, pin, find})
+	raw, err := json.Marshal([]any{text, label, pin, find, boxed})
 	return string(raw), errs.Data.Of(err)
 }
 
@@ -132,6 +135,13 @@ func (s *Service) lookUp(ctx context.Context, run *runner.Run) error {
 		// Written out by the student: its text is its statement, and a find
 		// from when it was looked up goes (its reading with it).
 		return run.Write(ctx, func(tx *sql.Tx) error { return dropFind(ctx, tx, q.id) })
+	}
+	// Boxed by the student: read off their boxes, never looked for.
+	if versionID, boxes, ok, err := s.boxedFind(ctx, q.id); err != nil || ok {
+		if err != nil {
+			return err
+		}
+		return s.readBoxed(ctx, run, q, versionID, boxes)
 	}
 	if q.pin > 0 {
 		// The student said where it is: there, in the first textbook, or
@@ -200,7 +210,8 @@ func problemName(q question) string {
 }
 
 // writeFind keeps a question's find, replacing what an earlier find made:
-// a question has one.
+// a question has one. A find the student boxed is theirs, and stays (they
+// boxed it while this find ran).
 func writeFind(ctx context.Context, tx *sql.Tx, questionID string, f found) error {
 	boxes, err := json.Marshal(orNone(f.boxes))
 	if err != nil {
@@ -220,7 +231,8 @@ func writeFind(ctx context.Context, tx *sql.Tx, questionID string, f found) erro
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (question_id) DO UPDATE SET version_id = excluded.version_id, page = excluded.page,
 			earlier_id = excluded.earlier_id, label = excluded.label, boxes = excluded.boxes,
-			figures = excluded.figures, statement = excluded.statement, removed_at = ''`,
+			figures = excluded.figures, statement = excluded.statement, boxed = 0, removed_at = ''
+		WHERE finds.boxed = 0 OR finds.removed_at != ''`,
 		uuid.NewString(), questionID, f.versionID, f.page, f.earlierID, f.label, string(boxes), string(figures), string(statement))
 	return errs.Database.Of(err)
 }

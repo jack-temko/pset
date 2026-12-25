@@ -66,6 +66,8 @@ type Seed struct {
 	SetID, QuestionID string
 	// ReadID is an assignment read, read and waiting for review.
 	ReadID string
+	// VersionID is the material's version, with pages to box on.
+	VersionID string
 }
 
 // def is a declared action, its input no longer typed.

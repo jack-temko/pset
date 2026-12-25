@@ -181,6 +181,9 @@ CREATE TABLE finds (
 	-- The problem's label as printed ("2.14"), when the finder read one.
 	label       TEXT NOT NULL DEFAULT '',
 	boxes       TEXT NOT NULL DEFAULT '[]',
+	-- The student drew the boxes (boxing by hand): its words are read off
+	-- them, and it is never looked for again.
+	boxed       INTEGER NOT NULL DEFAULT 0,
 	figures     TEXT NOT NULL DEFAULT '[]',
 	statement   TEXT NOT NULL DEFAULT '[]',
 	removed_at  TEXT NOT NULL DEFAULT '',
@@ -514,7 +517,7 @@ var (
 			SetID:    ofQuestion(questionSet, "question_id"),
 			CourseID: ofQuestion(questionCourse, "question_id"),
 			// Boxing a problem by hand says where it is: material, page, boxes.
-			Student: []string{"version_id", "page", "boxes", "removed_at"},
+			Student: []string{"version_id", "page", "boxes", "boxed", "removed_at"},
 			PSet:    []string{"question_id", "earlier_id", "label", "figures", "statement"},
 			Meta:    []string{"seq"},
 			// A find the student made by boxing is taken back by Undo.

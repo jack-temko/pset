@@ -129,6 +129,22 @@ func New(c Config) *Service {
 			return QuestionEdit{ID: sd.QuestionID, Text: "3.1 #7", Find: true, PinPage: 95}
 		},
 	})
+	action.Add(a, action.Def[QuestionPointOut]{
+		ID: "question.point_out", Name: "Show where it is", Undoable: true,
+		Undone: "{name} is back where it was found.", Redone: "Showed where {name} is again.",
+		Run: s.pointOut,
+		Try: func(sd action.Seed) QuestionPointOut {
+			return QuestionPointOut{ID: sd.QuestionID, VersionID: sd.VersionID, Boxes: []Box{{Page: 95, X: 0.1, Y: 0.2, W: 0.8, H: 0.15, Kind: BoxKindText}}}
+		},
+	})
+	action.Add(a, action.Def[QuestionBox]{
+		ID: "question.box", Name: "Box a problem", Undoable: true,
+		Undone: "Took back the problem boxed in {name}.", Redone: "Boxed the problem in {name} again.",
+		Run: s.addBoxed,
+		Try: func(sd action.Seed) QuestionBox {
+			return QuestionBox{SetID: sd.SetID, VersionID: sd.VersionID, Boxes: []Box{{Page: 95, X: 0.1, Y: 0.2, W: 0.8, H: 0.15, Kind: BoxKindText}}}
+		},
+	})
 	action.Add(a, action.Def[RemoveQuestion]{
 		ID: "question.remove", Name: "Remove problem", Undoable: true, Removes: true,
 		Undone: "Brought back {name}.", Redone: "Removed {name} again.",
