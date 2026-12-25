@@ -41,6 +41,21 @@ type Totals struct {
 	ByCourse []CourseSpend `json:"byCourse"`
 }
 
+// Day is what one study day's calls cost. A day ends at four in the morning
+// (internal/day).
+type Day struct {
+	// Date is the date it began on (YYYY-MM-DD).
+	Date string `json:"date"`
+	// Cost is in US dollars, as the provider reported it.
+	Cost float64 `json:"cost"`
+}
+
+// Days is spend by day, oldest first, only the days with a call that cost
+// something. Never null.
+type Days struct {
+	Days []Day `json:"days"`
+}
+
 // Spend is what a course, a material or a set cost in model calls, by
 // model, the most tokens first, and the sums. Its calls are those of the
 // thing's steps; a thing purged takes them with it.
