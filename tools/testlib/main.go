@@ -20,8 +20,11 @@ import (
 	"io/fs"
 	"net/url"
 	"os"
+	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/jackt/pset/internal/cleanup"
@@ -126,11 +129,23 @@ func snapshot(args []string) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
 		return err
 	}
+	// The copy holds the key until it is stripped, so none is ever left: not
+	// by Ctrl+C, and one a killed run left goes now.
+	if err := removeStale(dst); err != nil {
+		return err
+	}
 	tmp := dst + fmt.Sprintf(".tmp-%d", os.Getpid())
-	cleanup.RemoveAll(tmp)
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		return err
 	}
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer signal.Stop(stop)
+	go func() {
+		<-stop
+		cleanup.RemoveAll(tmp)
+		os.Exit(130)
+	}()
 	ok := false
 	defer func() {
 		if !ok {
@@ -167,6 +182,11 @@ func snapshot(args []string) error {
 	d, err := db.Open(file)
 	if err != nil {
 		return err
+	}
+	var courses int
+	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM courses WHERE removed_at = ''`).Scan(&courses); err != nil || courses == 0 {
+		cleanup.Close(d)
+		return errors.Join(fmt.Errorf("no courses in %s: nothing to make a test library from", src), err)
 	}
 	secrets, err := Strip(ctx, d)
 	if err == nil {
@@ -245,6 +265,25 @@ func snapshot(args []string) error {
 			fmt.Printf(" [%s: %d q]", s.Title, s.Questions)
 		}
 		fmt.Println()
+	}
+	return nil
+}
+
+// removeStale removes the unfinished copies of runs that are gone.
+func removeStale(dst string) error {
+	left, err := filepath.Glob(dst + ".tmp-*")
+	if err != nil {
+		return err
+	}
+	for _, p := range left {
+		pid, err := strconv.Atoi(strings.TrimPrefix(p, dst+".tmp-"))
+		if err != nil || (pid != os.Getpid() && syscall.Kill(pid, 0) == nil) {
+			continue // not ours, or still at it
+		}
+		makeWritable(p)
+		if err := os.RemoveAll(p); err != nil {
+			return fmt.Errorf("remove an unfinished copy, which may hold your key: %w", err)
+		}
 	}
 	return nil
 }

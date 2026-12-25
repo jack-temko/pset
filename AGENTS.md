@@ -113,13 +113,15 @@ no shared key: `key.txt` is retired.
 
 ## Test library
 
-`~/.local/share/pset-test-library/` is a read-only snapshot of Jack's books and
-textbooks with up to three of his newest homework sets per book (questions and
-guides included), and no key, tutor turns, memories, activity or usage. When a
-test needs a library, run `make seed` in your worktree: it copies the snapshot into
-`.dev/data` in seconds, with no model call (`try.sh start` does it for an empty
-worktree). Never use the snapshot directly or Jack's own library. `make test-library`
+`~/.local/share/pset-test-library/` is a read-only snapshot of Jack's courses and
+their materials, with up to three of the newest assignments per course (questions and
+guides included), the newest four Ask questions and what those cost, and no key,
+memories or activity. When a test needs a library, run `make seed` in your worktree:
+it copies the snapshot into `.dev/data` in seconds, with no model call (`try.sh start`
+does it for an empty worktree), and what was unfinished in it stays stopped until
+asked for. Never use the snapshot directly or Jack's own library. `make test-library`
 refreshes the snapshot from his library (he runs it, or an agent with his OK).
+`make sample` makes a small made-up library instead, for looking at every state.
 Spec: `ideas/test-library.md`.
 
 ## Skills

@@ -14,6 +14,7 @@ import (
 
 	"github.com/jackt/pset/internal/change"
 	"github.com/jackt/pset/internal/cleanup"
+	"github.com/jackt/pset/internal/db"
 	"github.com/jackt/pset/internal/store"
 	"github.com/jackt/pset/internal/testx"
 )
@@ -50,13 +51,13 @@ func fixture(t *testing.T) (string, *sql.DB) {
 	d := s.DB
 	t.Cleanup(func() { cleanup.Close(d) })
 	testx.Check(t, os.MkdirAll(filepath.Join(dir, "materials"), 0o755))
-	for _, v := range []string{"v1", "v2"} {
+	for _, v := range []string{"v1", "v2", "v3"} {
 		testx.Check(t, os.WriteFile(filepath.Join(dir, "materials", v+".pdf"), []byte("%PDF"), 0o644))
 	}
 	const ts = "2026-01-01T00:00:00.000000000Z"
 	exec(t, d, `INSERT INTO courses (id, name, created_at) VALUES ('c1', 'ECE 210', ?)`, ts)
-	exec(t, d, `INSERT INTO materials (id, course_id, version_id, added_at, removed_at) VALUES ('m1', 'c1', 'v1', ?1, ''), ('m2', 'c1', 'v2', ?1, ?1)`, ts)
-	exec(t, d, `INSERT INTO versions (id, material_id, title, textbook, added_at) VALUES ('v1', 'm1', 'Book', 1, ?1), ('v2', 'm2', 'Gone', 0, ?1)`, ts)
+	exec(t, d, `INSERT INTO materials (id, course_id, version_id, added_at, removed_at) VALUES ('m1', 'c1', 'v1', ?1, ''), ('m2', 'c1', 'v2', ?1, ?1), ('m3', 'c1', 'v3', ?1, '')`, ts)
+	exec(t, d, `INSERT INTO versions (id, material_id, title, textbook, added_at) VALUES ('v1', 'm1', 'Book', 1, ?1), ('v2', 'm2', 'Gone', 0, ?1), ('v3', 'm3', 'Sheet', 0, ?1)`, ts)
 	for n := 1; n <= 3; n++ {
 		exec(t, d, `INSERT INTO pages (version_id, number, text, status) VALUES ('v1', ?, 'hello page', 'text')`, n)
 	}
@@ -70,7 +71,7 @@ func fixture(t *testing.T) (string, *sql.DB) {
 	for i := 1; i <= 5; i++ {
 		at := fmt.Sprintf("2026-02-0%dT00:00:00.000000000Z", i)
 		set, q := fmt.Sprint("h", i), fmt.Sprint("q", i)
-		exec(t, d, `INSERT INTO sets (id, course_id, title, created_at) VALUES (?, 'c1', ?, ?)`, set, "Set "+set, at)
+		exec(t, d, `INSERT INTO sets (id, course_id, title, sheet_id, created_at) VALUES (?, 'c1', ?, iif(?1 = 'h1', 'm3', ''), ?)`, set, "Set "+set, at)
 		exec(t, d, `INSERT INTO questions (id, set_id, position, text, created_at) VALUES (?, ?, 1, 'q', ?)`, q, set, at)
 		exec(t, d, `INSERT INTO finds (id, question_id, version_id, page) VALUES (?, ?, 'v1', 2)`, "f-"+q, q)
 		step("s-"+q, "question", q, "find", "done")
@@ -105,6 +106,19 @@ func TestStripKeepsTheSampleAndDropsTheRest(t *testing.T) {
 		t.Fatal("check passed on a library still holding a key")
 	}
 	exec(t, d, `UPDATE steps SET state = 'waiting', incident_id = 'i1', attempts = 3 WHERE id = 's-q5'`)
+	// What says it is dropped must not stay in some corner of what is kept.
+	const mark = "dropped0marker"
+	exec(t, d, `UPDATE turns SET version_id = 'v2', remembered = json_array(json_object('text', ?1)),
+		tools = json_array(json_object('tool', 'remember', 'label', ?1), json_object('tool', 'search', 'label', 'Searched')) WHERE id = 't6'`, mark)
+	exec(t, d, `UPDATE documents SET state = 'writing', rounds = json_array(?) WHERE id = 'd-t6'`, mark)
+	exec(t, d, `UPDATE questions SET text = ? WHERE id IN ('q1', 'q2')`, mark)
+	exec(t, d, `UPDATE questions SET removed_at = '2026-05-01T00:00:00.000000000Z' WHERE id = 'q2'`)
+	exec(t, d, `UPDATE finds SET earlier_id = 'q1' WHERE id = 'f-q5'`)
+	exec(t, d, `UPDATE finds SET earlier_id = 'q2' WHERE id = 'f-q4'`)
+	exec(t, d, `INSERT INTO pages (version_id, number, text, status) VALUES ('v2', 1, ?, 'text')`, mark)
+	if _, err := d.Exec(`INSERT INTO images (id, type, ratio, data, created_at) VALUES ('unsent', 'image/png', 1, CAST(? AS BLOB), ?)`, mark, db.Now()); err != nil {
+		t.Fatal(err)
+	}
 	exec(t, d, `UPDATE steps SET state = 'running' WHERE id = 's-q4'`)
 	secrets, err := Strip(ctx, d)
 	if err != nil {
@@ -116,7 +130,7 @@ func TestStripKeepsTheSampleAndDropsTheRest(t *testing.T) {
 	if _, err := d.Exec(`PRAGMA journal_mode = DELETE`); err != nil {
 		t.Fatal(err)
 	}
-	if err := Check(ctx, d, dir, file, secrets); err != nil {
+	if err := Check(ctx, d, dir, file, append(secrets, mark)); err != nil {
 		t.Fatal(err)
 	}
 	// The same file with a secret put back is caught by the byte scan.
@@ -124,23 +138,24 @@ func TestStripKeepsTheSampleAndDropsTheRest(t *testing.T) {
 		t.Error("check passed with a removed secret still in the file")
 	}
 	for q, want := range map[string]int{
-		`SELECT count(*) FROM courses`:                                                     1,
-		`SELECT count(*) FROM materials`:                                                   1,
-		`SELECT count(*) FROM versions`:                                                    1,
-		`SELECT count(*) FROM pages`:                                                       3,
-		`SELECT count(*) FROM pages_fts WHERE pages_fts MATCH 'hello'`:                     3,
-		`SELECT count(*) FROM sets WHERE id IN ('h3', 'h4', 'h5')`:                         3,
-		`SELECT count(*) FROM sets`:                                                        3,
-		`SELECT count(*) FROM questions`:                                                   3,
-		`SELECT count(*) FROM finds`:                                                       3,
-		`SELECT count(*) FROM turns WHERE id IN ('t3', 't4', 't5', 't6')`:                  4,
-		`SELECT count(*) FROM turns`:                                                       4,
-		`SELECT count(*) FROM documents`:                                                   4,
-		`SELECT count(*) FROM steps`:                                                       8, // the import, 3 finds, 4 answers
-		`SELECT count(*) FROM calls`:                                                       8,
-		`SELECT count(*) FROM steps WHERE state = 'waiting' AND attempts = 0`:              2,
-		`SELECT count(*) FROM settings WHERE key = 'chat' AND value = '{"model":"m/one"}'`: 1,
-		`SELECT count(*) FROM settings WHERE key = 'profile' AND value LIKE '%Sam%'`:       1,
+		`SELECT count(*) FROM courses`:                                           1,
+		`SELECT count(*) FROM materials`:                                         1,
+		`SELECT count(*) FROM versions`:                                          1,
+		`SELECT count(*) FROM pages`:                                             3,
+		`SELECT count(*) FROM pages_fts WHERE pages_fts MATCH 'hello'`:           3,
+		`SELECT count(*) FROM sets WHERE id IN ('h3', 'h4', 'h5')`:               3,
+		`SELECT count(*) FROM sets`:                                              3,
+		`SELECT count(*) FROM questions`:                                         3,
+		`SELECT count(*) FROM finds`:                                             3,
+		`SELECT count(*) FROM turns WHERE id IN ('t3', 't4', 't5', 't6')`:        4,
+		`SELECT count(*) FROM turns`:                                             4,
+		`SELECT count(*) FROM documents`:                                         4,
+		`SELECT count(*) FROM steps`:                                             8, // the import, 3 finds, 4 answers
+		`SELECT count(*) FROM turns WHERE id = 't6' AND tools LIKE '%Searched%'`: 1,
+		`SELECT count(*) FROM calls`:                                             8,
+		`SELECT count(*) FROM steps WHERE state = 'stopped' AND ended_at != '' AND incident_id = ''`: 2,
+		`SELECT count(*) FROM settings WHERE key = 'chat' AND value = '{"model":"m/one"}'`:           1,
+		`SELECT count(*) FROM settings WHERE key = 'profile' AND value LIKE '%Sam%'`:                 1,
 	} {
 		if got := count(t, d, q); got != want {
 			t.Errorf("%s: %d, want %d", q, got, want)
@@ -251,9 +266,12 @@ func TestSnapshotThenSeed(t *testing.T) {
 		!m.Courses[0].Materials[0].Textbook || m.Courses[0].Materials[0].Title != "Book" {
 		t.Errorf("the manifest is %+v", m)
 	}
-	// What the student had removed left no file behind.
-	if exists(filepath.Join(snap, "materials", "v2.pdf")) {
-		t.Error("the snapshot holds the PDF of a removed material")
+	// Neither what the student had removed nor a dropped assignment's sheet
+	// left its file behind.
+	for _, f := range []string{"v2.pdf", "v3.pdf"} {
+		if exists(filepath.Join(snap, "materials", f)) {
+			t.Errorf("the snapshot holds %s, whose material is dropped", f)
+		}
 	}
 	// A second seed refuses; -force replaces; the snapshot and Jack's dir are never targets.
 	if err := seed([]string{data, "-from", snap}); err == nil {
@@ -271,6 +289,28 @@ func TestSnapshotThenSeed(t *testing.T) {
 	}
 	if err := seed([]string{"-force", link, "-from", snap}); err == nil {
 		t.Error("seed -force went into the snapshot through a symlink")
+	}
+}
+
+// A library with no course in it (one the new app has only just opened)
+// never replaces a snapshot that has some, and an unfinished copy, with the
+// key in it, is gone after the next run.
+func TestSnapshotOfAnEmptyLibraryIsRefused(t *testing.T) {
+	src, root := t.TempDir(), t.TempDir()
+	s, err := store.Open(context.Background(), filepath.Join(src, "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleanup.Close(s.DB)
+	testx.Check(t, os.MkdirAll(filepath.Join(src, "materials"), 0o755))
+	snap := filepath.Join(root, "lib")
+	stale := snap + ".tmp-999999999" // above any pid
+	testx.Check(t, os.MkdirAll(stale, 0o700))
+	if err := snapshot([]string{"-from", src, "-to", snap}); err == nil || !strings.Contains(err.Error(), "no courses") {
+		t.Errorf("snapshot of an empty library: %v", err)
+	}
+	if exists(snap) || exists(stale) {
+		t.Error("something is left of a refused snapshot, or of an unfinished one before it")
 	}
 }
 

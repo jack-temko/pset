@@ -62,6 +62,9 @@ type queryer interface {
 // the store's own purge takes them and all that is theirs.
 const longAgo = "2000-01-01T00:00:00.000000000Z"
 
+// settled are the states of a step nothing runs by itself.
+const settled = `'done', 'out_of_date', 'not_asked', 'stopped'`
+
 // pastNewest selects the ids of a table's rows past the newest n of each course.
 func pastNewest(table string, n int) string {
 	return fmt.Sprintf(`SELECT id FROM (
@@ -72,22 +75,35 @@ func pastNewest(table string, n int) string {
 // Strip removes from an open copy of a library everything the test library
 // does not keep: the dropped tables, every assignment past the newest three
 // of its course, all but its newest four Ask questions, whatever the student
-// had removed, and every secret in settings. It marks them removed long ago
-// and runs the store's own purge, so what goes with a thing (its problems,
-// finds, guides, steps and calls) is what goes with it in the app. A step
-// that was not done starts over, as the incident it waited on is not kept.
-// It returns the secret values it removed, for Check to look for; never
-// print them.
+// had removed, the words of memories in what is kept, and every secret in
+// settings. It marks them removed long ago and runs the store's own purge, so
+// what goes with a thing (its problems, finds, guides, steps and calls) is
+// what goes with it in the app. A step that was not done is left stopped, so
+// a copy opened with a key calls no model until someone asks. It returns the
+// secret values it removed, for Check to look for; never print them.
 func Strip(ctx context.Context, d *sql.DB) ([]string, error) {
 	s := store.New(d)
+	const goneQuestion = `SELECT q.id FROM questions q JOIN sets t ON t.id = q.set_id WHERE q.removed_at != '' OR t.removed_at != ''`
 	marks := []string{
 		`UPDATE sets SET removed_at = '` + longAgo + `' WHERE id IN (` + pastNewest("sets", setsPerCourse) + `)`,
 		`UPDATE turns SET removed_at = '` + longAgo + `' WHERE id IN (` + pastNewest("turns", turnsPerCourse) + `)`,
 		`UPDATE memories SET removed_at = '` + longAgo + `'`,
+		// A sheet goes with its assignments, unless it is a textbook too.
+		`UPDATE materials SET removed_at = '` + longAgo + `' WHERE id IN (SELECT sheet_id FROM sets WHERE removed_at != '' UNION SELECT sheet_id FROM reads)
+			AND id NOT IN (SELECT sheet_id FROM sets WHERE removed_at = '')
+			AND id NOT IN (SELECT m.id FROM materials m JOIN versions v ON v.id = m.version_id WHERE ` + store.MaterialTextbook + `)`,
 		`UPDATE reads SET removed_at = '` + longAgo + `'`,
+		// The purge keeps what something else refers to: a kept problem may
+		// have been found in one that goes, an answer cite a book that does.
+		`UPDATE finds SET earlier_id = '' WHERE earlier_id IN (` + goneQuestion + `)`,
+		`UPDATE turns SET version_id = '' WHERE version_id IN (SELECT v.id FROM versions v JOIN materials m ON m.id = v.material_id WHERE m.removed_at != '')`,
+		// Memories are said again where they were saved.
+		`UPDATE turns SET remembered = '[]', tools = (SELECT json_group_array(json(value)) FROM json_each(turns.tools) WHERE json_extract(value, '$.tool') != 'remember')`,
+		`UPDATE documents SET rounds = '[]', state = iif(state = 'writing', 'stopped', state)`,
 		`UPDATE places SET value = '{}'`,
 		`UPDATE incidents SET state = 'dismissed', resolved_at = '` + longAgo + `'`,
-		`UPDATE steps SET state = 'waiting', incident_id = '', attempts = 0, retry_at = '' WHERE state NOT IN ('done', 'out_of_date', 'not_asked')`,
+		`UPDATE steps SET state = 'stopped', incident_id = '', retry_at = '', ended_at = iif(ended_at = '', created_at, ended_at)
+			WHERE state NOT IN (` + settled + `)`,
 	}
 	for _, t := range []string{"courses", "materials", "sets", "questions", "finds", "readings", "turns"} {
 		marks = append(marks, `UPDATE `+t+` SET removed_at = '`+longAgo+`' WHERE removed_at != ''`)
@@ -112,9 +128,15 @@ func Strip(ctx context.Context, d *sql.DB) ([]string, error) {
 	defer cleanup.Rollback(tx)
 	// Kept by no thing, so the purge leaves them: time spent, and the log,
 	// which holds the words of what is gone.
-	for _, t := range []string{"study", "actions", "changes"} {
-		if _, err := tx.ExecContext(ctx, "DELETE FROM "+t); err != nil {
-			return nil, fmt.Errorf("empty %s: %w", t, err)
+	for _, q := range []string{
+		`DELETE FROM study`, `DELETE FROM actions`, `DELETE FROM changes`,
+		// Pictures added to a question that was never sent.
+		`DELETE FROM images WHERE turn_id IS NULL`,
+		// The search index keeps the words of deleted pages until it merges.
+		`INSERT INTO pages_fts (pages_fts) VALUES ('optimize')`,
+	} {
+		if _, err := tx.ExecContext(ctx, q); err != nil {
+			return nil, fmt.Errorf("%s: %w", q, err)
 		}
 	}
 	secrets, err := stripSecrets(ctx, tx)
@@ -295,7 +317,8 @@ func Check(ctx context.Context, d *sql.DB, dir, file string, secrets []string) e
 	}
 	for row, raw := range rows {
 		var v any
-		if json.Unmarshal([]byte(raw), &v) != nil {
+		if isSecret(row) || json.Unmarshal([]byte(raw), &v) != nil {
+			fail("settings %s is a secret by its name, or not JSON to look in", row)
 			continue
 		}
 		var left []string
@@ -325,8 +348,22 @@ func Check(ctx context.Context, d *sql.DB, dir, file string, secrets []string) e
 			return err
 		}
 	}
-	if err := none(`SELECT count(*) FROM steps WHERE state IN ('running', 'retrying', 'failed') OR incident_id != ''`, "steps are mid-way"); err != nil {
-		return err
+	for q, what := range map[string]string{
+		`SELECT count(*) FROM steps WHERE state NOT IN (` + settled + `) OR incident_id != ''`: "steps would run by themselves, or wait on something",
+		`SELECT count(*) FROM images WHERE turn_id IS NULL`:                                    "pictures were never sent",
+		`SELECT count(*) FROM turns WHERE remembered != '[]'`:                                  "answers hold memories",
+		`SELECT count(*) FROM documents WHERE rounds != '[]'`:                                  "documents hold a writing's notes",
+	} {
+		if err := none(q, what); err != nil {
+			return err
+		}
+	}
+	// A material someone removed stays only while a kept problem was found
+	// in it or an assignment read from it; nothing else removed is there.
+	for _, t := range []string{"courses", "sets", "questions", "finds", "readings", "turns"} {
+		if err := none("SELECT count(*) FROM "+t+" WHERE removed_at != ''", "removed %s are still there", t); err != nil {
+			return err
+		}
 	}
 	vrows, err := d.QueryContext(ctx, `SELECT id FROM versions`)
 	if err != nil {
