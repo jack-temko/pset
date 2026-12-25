@@ -249,6 +249,8 @@ sheets; then web pages as text materials.
   set ("HW 3 #4") is matched against set titles and positions; else the earlier
   sheets are searched. The evals run on a key Jack pastes in the environment's
   secure form, capped at $5.
+- **5c, part 1: documents** (branch `documents`): `internal/document`, its writer
+  and `GET /api/documents/{id}`; see `design/backend.md`, "Documents".
 - **5b, part 6: boxing by hand** (branch `box-by-hand`): `question.point_out` and
   `question.box`; see `design/backend.md`, "Boxing by hand". The boxes are kept on
   the question, so a find is only ever PSet's (this replaces the note under part 1).

@@ -1,0 +1,298 @@
+package document
+
+import (
+	"bufio"
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/jackt/pset/internal/change"
+	"github.com/jackt/pset/internal/cleanup"
+	"github.com/jackt/pset/internal/db"
+	"github.com/jackt/pset/internal/doc"
+	"github.com/jackt/pset/internal/errs"
+	"github.com/jackt/pset/internal/store"
+)
+
+type env struct {
+	t *testing.T
+	s *store.Store
+	*Service
+}
+
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	s, err := store.Open(context.Background(), filepath.Join(t.TempDir(), "store.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { cleanup.Close(s.DB) })
+	e := &env{t: t, s: s, Service: New(s)}
+	e.exec(`INSERT INTO courses (id, name, created_at) VALUES ('c1', 'ECE 210', ?)`, db.Now())
+	e.exec(`INSERT INTO sets (id, course_id, title, created_at) VALUES ('s1', 'c1', 'HW 1', ?)`, db.Now())
+	e.exec(`INSERT INTO questions (id, set_id, position, text, created_at) VALUES ('q1', 's1', 0, '2.4', ?)`, db.Now())
+	e.exec(`INSERT INTO turns (id, course_id, question, created_at) VALUES ('t1', 'c1', 'What is a pole?', ?)`, db.Now())
+	return e
+}
+
+func (e *env) write(fn func(*sql.Tx) error) {
+	e.t.Helper()
+	if err := e.s.Write(context.Background(), change.ActorPSet, "", fn); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) exec(q string, args ...any) {
+	e.t.Helper()
+	e.write(func(tx *sql.Tx) error { _, err := tx.Exec(q, args...); return err })
+}
+
+func (e *env) create(owner change.Resource, id string) string {
+	e.t.Helper()
+	var doc string
+	e.write(func(tx *sql.Tx) (err error) { doc, err = Create(context.Background(), tx, owner, id); return err })
+	return doc
+}
+
+func (e *env) get(id string) Document {
+	e.t.Helper()
+	d, err := e.Get(context.Background(), id)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return d
+}
+
+func types(bs []doc.Block) string {
+	var out []string
+	for _, b := range bs {
+		out = append(out, doc.TypeOf(b))
+	}
+	return strings.Join(out, " ")
+}
+
+func (e *env) is(id string, state State, blocks string) {
+	e.t.Helper()
+	if d := e.get(id); d.State != state || types(d.Blocks) != blocks {
+		e.t.Fatalf("document is %s with [%s], want %s with [%s]", d.State, types(d.Blocks), state, blocks)
+	}
+}
+
+// page follows the stream as a page does, and gives each event's type and
+// data as they come.
+func (e *env) page() func(want string) json.RawMessage {
+	srv := httptest.NewServer(http.HandlerFunc(e.s.Handler))
+	e.t.Cleanup(srv.Close)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	e.t.Cleanup(cancel)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, srv.URL, nil)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	e.t.Cleanup(func() { cleanup.Close(res.Body) })
+	sc := bufio.NewScanner(res.Body)
+	// next is the data of the next event of a type, those of other types
+	// passed over.
+	next := func(want string) json.RawMessage {
+		e.t.Helper()
+		for sc.Scan() {
+			raw, ok := strings.CutPrefix(sc.Text(), "data: ")
+			var ev store.Event
+			if !ok || json.Unmarshal([]byte(raw), &ev) != nil || ev.Type != want {
+				continue
+			}
+			return ev.Data
+		}
+		e.t.Fatalf("the stream ended before a %s: %v", want, sc.Err())
+		return nil
+	}
+	next(change.EventOpen)
+	return next
+}
+
+const (
+	hint   = `{"type":"hint","text":"Start from Ohm's law."}` + "\n"
+	para   = `{"type":"para","text":"The current is the same in both."}` + "\n"
+	answer = `{"type":"answer","label":"","text":"5 V"}` + "\n"
+)
+
+// A document fills in block by block: each is sent as it is written, with
+// its place, and is on the document as soon as it is whole.
+func TestADocumentFillsInAsItIsWritten(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(change.ResourceTurn, "t1")
+	e.is(id, StateWriting, "")
+	next := e.page()
+	w := e.Write(context.Background(), id, doc.Options{Mode: doc.Ask})
+	w.Feed(para[:len(para)/2])
+	var start change.BlockStart
+	if err := json.Unmarshal(next(change.EventBlockStart), &start); err != nil || start != (change.BlockStart{DocumentID: id, Index: 0, Type: "para"}) {
+		t.Fatalf("start %+v %v", start, err)
+	}
+	var text change.BlockText
+	if err := json.Unmarshal(next(change.EventBlockText), &text); err != nil || text.DocumentID != id || text.Index != 0 || len(text.Runs) == 0 {
+		t.Fatalf("text %+v %v", text, err)
+	}
+	e.is(id, StateWriting, "")
+	w.Feed(para[len(para)/2:] + answer)
+	for i, typ := range []string{"para", "answer"} {
+		var done change.BlockDone
+		if err := json.Unmarshal(next(change.EventBlock), &done); err != nil || done.DocumentID != id || done.Index != i || doc.TypeOf(done.Block) != typ {
+			t.Fatalf("block %d: %+v %v", i, done, err)
+		}
+	}
+	if w.Len() != 2 {
+		t.Fatalf("%d blocks written, want 2", w.Len())
+	}
+	e.is(id, StateWriting, "para answer")
+	w.Finish()
+	if err := w.Done(); err != nil {
+		t.Fatal(err)
+	}
+	e.is(id, StateDone, "para answer")
+}
+
+// A line that never becomes a block is sent and kept as its source.
+func TestABlockThatCantBeReadIsKeptAsItsSource(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(change.ResourceTurn, "t1")
+	next := e.page()
+	w := e.Write(context.Background(), id, doc.Options{Mode: doc.Ask})
+	w.Feed(`{"type":"para","te`)
+	w.Finish()
+	next(change.EventBlockFailed)
+	if err := w.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	e.is(id, StateStopped, "raw")
+	if w.Failed() != 1 {
+		t.Fatalf("%d failed, want 1", w.Failed())
+	}
+}
+
+// A guide written again keeps showing the old one until the new one's
+// first block, and keeps it when nothing comes.
+func TestAGuideWrittenAgainReplacesTheOldOnceThereIsSomething(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(change.ResourceQuestion, "q1")
+	w := e.Write(context.Background(), id, doc.Options{Mode: doc.Guide})
+	w.Feed(hint + para + answer)
+	if err := w.Done(); err != nil {
+		t.Fatal(err)
+	}
+	// Asked for again, it is the same document.
+	if again := e.create(change.ResourceQuestion, "q1"); again != id {
+		t.Fatalf("a second guide %s beside %s", again, id)
+	}
+	w = e.Write(context.Background(), id, doc.Options{Mode: doc.Guide})
+	if err := w.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	e.is(id, StateDone, "hint para answer")
+	w = e.Write(context.Background(), id, doc.Options{Mode: doc.Guide})
+	w.Feed(hint)
+	e.is(id, StateWriting, "hint")
+	// What a round said before it reached for a tool is not the guide.
+	w.Reset()
+	e.is(id, StateWriting, "")
+	w.Feed(hint + answer)
+	if err := w.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	e.is(id, StateStopped, "hint answer")
+}
+
+// A document that failed before a word of it is stopped, not being written
+// for good.
+func TestADocumentThatNeverStartedIsStopped(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(change.ResourceQuestion, "q1")
+	ctx, cancel := context.WithCancel(context.Background())
+	w := e.Write(ctx, id, doc.Options{Mode: doc.Guide})
+	cancel() // what ended it doesn't stop the save
+	if err := w.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	e.is(id, StateStopped, "")
+}
+
+// Finalize puts a missing hint first; none of what it adds is sent as if it
+// came last.
+func TestAMissingHintIsWrittenInItsPlace(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(change.ResourceQuestion, "q1")
+	w := e.Write(context.Background(), id, doc.Options{Mode: doc.Guide, Model: func(context.Context, string, string) (string, error) {
+		return strings.TrimSpace(hint), nil
+	}})
+	w.Feed(para + answer)
+	w.Finalize()
+	e.is(id, StateWriting, "para answer")
+	if err := w.Done(); err != nil {
+		t.Fatal(err)
+	}
+	e.is(id, StateDone, "hint para answer")
+}
+
+// The model's rounds are kept while the document is written, and forgotten
+// once it is done.
+func TestRoundsAreKeptUntilTheDocumentIsDone(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	id := e.create(change.ResourceQuestion, "q1")
+	if err := e.SaveRounds(ctx, id, []string{"searched"}); err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	if err := e.Rounds(ctx, id, &got); err != nil || !slices.Equal(got, []string{"searched"}) {
+		t.Fatalf("rounds %v %v", got, err)
+	}
+	if err := e.Set(ctx, id, StateDone, []doc.Block{doc.Block(strings.TrimSpace(hint))}, []int{2, 0}); err != nil {
+		t.Fatal(err)
+	}
+	if err := e.Rounds(ctx, id, &got); err != nil || len(got) != 0 {
+		t.Fatalf("rounds after it is done: %v %v", got, err)
+	}
+	if d := e.get(id); !slices.Equal(d.Corrected, []int{0, 2}) {
+		t.Fatalf("corrected %v, want [0 2]", d.Corrected)
+	}
+}
+
+// A document goes with its owner: hidden while the owner or what holds it
+// is removed, back with it.
+func TestADocumentIsGoneWhileItsOwnerIs(t *testing.T) {
+	e := newEnv(t)
+	guide, ans := e.create(change.ResourceQuestion, "q1"), e.create(change.ResourceTurn, "t1")
+	e.exec(`UPDATE sets SET removed_at = 'x' WHERE id = 's1'`)
+	if _, err := e.Get(context.Background(), guide); !errors.Is(err, errs.Gone) {
+		t.Fatalf("a removed set's guide: %v, want Gone", err)
+	}
+	e.is(ans, StateWriting, "")
+	e.exec(`UPDATE sets SET removed_at = '' WHERE id = 's1'`)
+	e.is(guide, StateWriting, "")
+	if d, ok, err := e.Of(context.Background(), change.ResourceQuestion, "q1"); err != nil || !ok || d.ID != guide {
+		t.Fatalf("the question's guide: %+v %v %v", d, ok, err)
+	}
+	if _, ok, err := e.Of(context.Background(), change.ResourceQuestion, "nope"); err != nil || ok {
+		t.Fatalf("a guide of nothing: %v %v", ok, err)
+	}
+	mux := http.NewServeMux()
+	e.Routes(mux)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/documents/"+guide, nil))
+	var d Document
+	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil || rec.Code != http.StatusOK || d.ID != guide || d.OwnerID != "q1" || d.Blocks == nil || d.Corrected == nil {
+		t.Fatalf("read %d %s", rec.Code, rec.Body)
+	}
+}
