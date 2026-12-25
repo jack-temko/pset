@@ -891,6 +891,98 @@ func TestAWaitingStepProbesTheProvider(t *testing.T) {
 	}
 }
 
+// A step that had paid for something when it failed runs once: whatever may
+// pass fails it, and without credit it waits, but is not probed, nor run when
+// credit is back, another step's working call or the student's word for it.
+func TestAStepThatHasSpentIsNotRunAgainUnasked(t *testing.T) {
+	busy := llm.ModelUnreachable.New()
+	broke := &llm.CallError{Status: 402}
+	for name, c := range map[string]struct {
+		err  error
+		want step.State
+		back func(e *env, r *Runner)
+	}{
+		"may pass":         {busy, step.StateFailed, nil},
+		"the disk is full": {syscall.ENOSPC, step.StateFailed, nil},
+		"credit, a call works": {broke, step.StateStopped, func(e *env, r *Runner) {
+			e.begin(r, "s2")
+			r.Wake()
+			e.wait("s2", stepA, step.StateDone)
+		}},
+		"credit, said to be back": {broke, step.StateStopped, func(e *env, r *Runner) { testx.Check(e.t, r.Holds(bg, "credit")) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, "s1", "s2")
+			e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Text: "ok"} })
+			var ran, marked atomic.Int32
+			r := e.runner(nil, Handler{Name: stepA, Run: func(ctx context.Context, run *Run) error {
+				if run.SubjectID == "s2" {
+					client, err := run.Client(ctx)
+					if err != nil {
+						return err
+					}
+					_, err = client.ChatOnce(ctx, run.Request(llm.ChatRequest{Model: "fake-chat", Messages: []llm.Message{llm.TextMessage("user", "hi")}}))
+					return err
+				}
+				if ran.Add(1) > 1 {
+					return nil
+				}
+				return Spent(c.err)
+			}, Stopped: func(context.Context, *sql.Tx, string) error { marked.Add(1); return nil }})
+			r.Probe = 5 * time.Millisecond
+			start(t, r)
+			e.begin(r, "s1")
+			if c.back != nil {
+				e.wait("s1", stepA, step.StateWaiting)
+				deadline := time.Now().Add(5 * time.Second)
+				for e.count(`SELECT count(*) FROM steps WHERE incident_id != '' AND spent = 1`) == 0 {
+					if time.Now().After(deadline) {
+						t.Fatal("it never waited on credit")
+					}
+					time.Sleep(time.Millisecond)
+				}
+				time.Sleep(50 * time.Millisecond)
+				c.back(e, r)
+			}
+			e.wait("s1", stepA, c.want)
+			time.Sleep(50 * time.Millisecond)
+			if n := ran.Load(); n != 1 {
+				t.Fatalf("it ran %d times", n)
+			}
+			if c.back != nil {
+				if n := e.count(`SELECT count(*) FROM incidents WHERE state = 'open'`); n != 0 || marked.Load() != 1 {
+					t.Fatalf("credit is back: %d incidents open, marked %d times", n, marked.Load())
+				}
+			}
+			e.write(func(tx *sql.Tx) error { return r.Ask(bg, tx, change.ResourceSet, "s1", stepA, PriorityOpened) })
+			r.Wake()
+			e.wait("s1", stepA, step.StateDone)
+		})
+	}
+}
+
+// Credit that came back while the spent run was still failing for want of it
+// stops it at once.
+func TestCreditBackWhileASpentStepFails(t *testing.T) {
+	e := newEnv(t)
+	var r *Runner
+	var ran atomic.Int32
+	r = e.runner(nil, Handler{Name: stepA, Run: func(ctx context.Context, _ *Run) error {
+		ran.Add(1)
+		if err := r.Holds(ctx, "credit"); err != nil {
+			return err
+		}
+		return Spent(&llm.CallError{Status: 402})
+	}})
+	start(t, r)
+	e.begin(r, "s1")
+	e.wait("s1", stepA, step.StateStopped)
+	time.Sleep(30 * time.Millisecond)
+	if n := ran.Load(); n != 1 || e.count(`SELECT count(*) FROM incidents`) != 0 {
+		t.Fatalf("it ran %d times, or left an incident", n)
+	}
+}
+
 // A step whose first call works and whose next never does heals the provider
 // each time it is let run: it is not run for good, paying each time.
 func TestAStepFailingForItsOwnSakeIsNotProbedForGood(t *testing.T) {

@@ -46,6 +46,8 @@ type Reply struct {
 	// Unfinished ends the stream after the reasoning on a whole event,
 	// with no finish_reason and no [DONE]: providers drop long streams so.
 	Unfinished bool
+	// CutText ends the stream after the text, halfway through a chunk.
+	CutText bool
 }
 
 // Request is what the server received, for assertions.
@@ -276,6 +278,10 @@ func (s *Server) chat(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		send(map[string]any{"content": chunk})
+	}
+	if reply.CutText {
+		httpx.Write(w, []byte(`data: {"choices":[{"delta":{"content":"Th`))
+		return
 	}
 	if len(reply.ToolCalls) > 0 {
 		calls := make([]map[string]any, len(reply.ToolCalls))

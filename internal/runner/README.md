@@ -32,6 +32,13 @@ step makes lives in its own table.
   Anything else fails the step with an incident on its subject. A cause the
   computer shows (a full disk, Poppler missing, the database unwritable) is named
   first by `condition.Cause`, whatever entry the step wrapped it in.
+- **Spent.** A handler that fails after paying for work a new run would pay for
+  again returns `Spent(err)`: whatever kind of failure it is, the step fails now, no
+  more tries, and `Ask` runs it. Out of credit or without a key it waits on that
+  condition as any step does, but is not probed, and once the condition holds it is
+  `stopped` rather than run (`steps.spent`). A run cut short by PSet closing still
+  runs again. A handler that uses it does no retrying of its own beneath the
+  runner's.
 - **Healing.** `Holds(condition)` heals its incidents and runs what waited on it.
   It is called by saving a key (key, credit), a passing health check in Settings,
   Try again on a waiting incident (`TryAgain`), and any model call that works

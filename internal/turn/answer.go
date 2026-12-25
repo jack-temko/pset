@@ -57,6 +57,18 @@ type answer struct {
 	// way) still stands: its blocks, its tools' lines and the book it cites
 	// go together, and are replaced together once this run has a block.
 	kept bool
+	// calls is how many the loop has made, and wrote that some of the
+	// answer's text came.
+	calls int
+	wrote bool
+}
+
+// paid says this run bought something a new one would buy again: a round of
+// the loop that was finished (it made another call after it), or some of the
+// answer. A last try cut off counts too: the provider was given its tries,
+// and each cut may have been paid for.
+func (a *answer) paid(err error) bool {
+	return a.wrote || a.calls > 1 || (errors.Is(err, llm.ErrStreamCut) && a.run.Attempt >= runner.Tries)
 }
 
 // answerStep is a turn's one step. It starts from the question every time:
@@ -92,6 +104,9 @@ func (s *Service) answerStep(ctx context.Context, run *runner.Run) error {
 	}
 	if runner.Stopped(ctx) {
 		return fmt.Errorf("stopped: %w", ctx.Err())
+	}
+	if a.paid(err) {
+		return runner.Spent(ask.Unanswered.Wrap(err))
 	}
 	return ask.Unanswered.Wrap(err)
 }
@@ -135,7 +150,12 @@ func (a *answer) write(ctx context.Context) error {
 		System:  ask.SystemPrompt(book.Title, name),
 		Memory:  s.c.Memories.Notebook(a.t.CourseID).ForTurn(a.t.ID, func(m remember.Memory, action string) { a.remembered(ctx, m, action) }),
 		Student: true,
-		Wrap:    a.run.Request,
+		// A cut is the runner's to try again (see paid).
+		LeaveCuts: true,
+		Wrap: func(req llm.ChatRequest) llm.ChatRequest {
+			a.calls++
+			return a.run.Request(req)
+		},
 		Calling: func(tool string) { a.tool = toolNames[tool] },
 		Step:    func(label string, running bool) { a.step(ctx, label, running) },
 	}
@@ -160,6 +180,7 @@ func (a *answer) write(ctx context.Context) error {
 	})
 	a.w.With(func(tx *sql.Tx) error { return a.writeTools(context.WithoutCancel(ctx), tx) })
 	loop.Delta = func(text string) {
+		a.wrote = true
 		a.w.Feed(text)
 		a.kept = a.kept && a.w.Holds()
 	}

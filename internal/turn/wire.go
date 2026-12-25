@@ -34,9 +34,12 @@ type Turn struct {
 	// Remembered is each preference Ask saved while answering, shown as a
 	// quiet row with Undo and Edit. Never null.
 	Remembered []Remembered `json:"remembered"`
-	// Steps is its one step, answer. Never null. Whether the answer is whole
-	// is its document's state, not the step's: Stop pressed as it finished
-	// leaves the step stopped and the document done, and nothing was cut.
+	// Steps is its one step, answer. Never null. A step on its way (waiting,
+	// running, retrying) comes first: between two tries its document says
+	// stopped, and the answer is still coming. Once the step has ended,
+	// whether the answer is whole is the document's state, not the step's:
+	// Stop pressed as it finished leaves the step stopped and the document
+	// done, and nothing was cut.
 	Steps []step.Step `json:"steps"`
 	// CreatedAt is when it was asked (RFC 3339), for the day dividers.
 	CreatedAt string `json:"createdAt"`
@@ -115,7 +118,8 @@ type (
 	Stop struct {
 		ID string `json:"id"`
 	}
-	// Retry answers a question again whose answer failed or was stopped.
+	// Retry answers a question again whose answer failed or was stopped, or
+	// waits for credit with some of it already paid for.
 	Retry struct {
 		ID string `json:"id"`
 	}

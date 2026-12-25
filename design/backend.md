@@ -339,7 +339,7 @@ GET  /api/courses/{id}/turns   the course's conversation with Ask, oldest first
 GET  /api/turns/{id}          one question: what it was about, its pictures, the tools
                               used, what was remembered, its step
 POST /api/images              multipart, field file -> {id, ratio}: a picture for a
-                              question not sent yet (kept a day unless it is)
+                              question not sent yet (kept a week unless it is)
 GET  /api/images/{id}         it, as a JPEG
 GET  /api/sets                every course's sets not turned in, for Home
 GET  /api/sets/{id}           a set's detail: its questions in order, their finds
@@ -470,6 +470,12 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   question: closing PSet part way writes it again. What an earlier run wrote (its
   blocks, its tools' lines, its book) stands until the new run's first block replaces
   it, so a try that fails at once loses nothing.
+  - Nothing paid for is bought again by itself. The loop does no retrying of a cut
+    stream (`Loop.LeaveCuts`): the runner's three tries are the only ones, for a call
+    that failed before anything came. Once a round is finished or some of the answer
+    came, a failure ends the step and waits for Answer again (`runner.Spent`), as
+    does a third cut. Out of credit after spending, it waits as usual, and is
+    `stopped`, not run, once credit is back.
   - The prompt has one textbook, cited as `[p. N]`: the one the problem asked about
     was found in, else the last question's, else the course's main one, kept on the
     turn as `versionId`, which its citations are pages of. When the course has other
@@ -485,7 +491,8 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   - Clear (`ask.clear`) removes the conversation's turns as one undoable action; the
     answer being written pauses, and Undo has it written again. Memories stay.
   - Pictures are kept in the store as upright JPEGs at most 2000 px a side
-    (`images`, unlogged, gone with their turn). The model sees a question's own; later
+    (`images`, unlogged, gone with their turn; one never sent after a week). One over
+    20 MB, 50 megapixels or 12,000 px a side is refused before it is decoded. The model sees a question's own; later
     questions are only told there was one.
 
 - **Editing a problem** (`question.edit`, track 5b): its text, whether it is

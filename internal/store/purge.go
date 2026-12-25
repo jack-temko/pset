@@ -60,8 +60,9 @@ func (s *Store) Purge(ctx context.Context, now time.Time) error {
 				return errs.Database.Wrap(err)
 			}
 		}
-		// Pictures added to a question that was never sent.
-		if _, err := tx.ExecContext(ctx, `DELETE FROM images WHERE turn_id IS NULL AND created_at < ?`, db.At(now.Add(-24*time.Hour))); err != nil {
+		// Pictures added to a question that was never sent: kept as long as
+		// anything removed is, so a draft left overnight still sends.
+		if _, err := tx.ExecContext(ctx, `DELETE FROM images WHERE turn_id IS NULL AND created_at < ?`, db.At(now.Add(-Keep))); err != nil {
 			return errs.Database.Wrap(err)
 		}
 		// Steps go with their subject, and their calls with them.

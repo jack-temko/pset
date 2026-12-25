@@ -32,7 +32,7 @@ var (
 	imageTooLarge = errs.Define(errs.Entry{
 		ID:    "turn.image_too_large",
 		Kind:  errs.KindYourInput,
-		What:  "That picture is too large: send one under 20 MB and 50 megapixels.",
+		What:  "That picture is too large: send one under 20 MB and 50 megapixels, and 12,000 pixels a side.",
 		Scope: errs.ScopeField,
 	})
 )

@@ -296,6 +296,7 @@ func TestWhatIsSentIsChecked(t *testing.T) {
 		"blank":                    {Send{CourseID: "c1", Question: "  "}, "ask.empty_question", "question"},
 		"long":                     {Send{CourseID: "c1", Question: strings.Repeat("x", 8001)}, "ask.question_too_long", "question"},
 		"long selection":           {Send{CourseID: "c1", Question: "x", About: &About{Text: strings.Repeat("x", 40001)}}, "ask.selection_too_long", "about"},
+		"long label":               {Send{CourseID: "c1", Question: "x", About: &About{Label: strings.Repeat("λ", maxLabel+1)}}, "ask.selection_too_long", "about"},
 		"many pictures":            {Send{CourseID: "c1", Images: make([]string, maxImages+1)}, "turn.too_many_images", "images"},
 		"no such course":           {Send{CourseID: "nope", Question: "x"}, "", ""},
 		"another course's problem": {Send{CourseID: "c2", Question: "x", About: &About{QuestionID: "q1"}}, "", ""},
@@ -445,19 +446,122 @@ func TestATryThatFailsKeepsTheEarlierAnswer(t *testing.T) {
 	}
 }
 
-// The runner's own tries keep it too: the provider dropping the answer after
-// a paragraph, then every try before a word, ends with the paragraph there.
+// The runner's own tries keep it too: the provider dropping every try of a
+// retry leaves what was there.
 func TestAutomaticTriesKeepWhatWasWritten(t *testing.T) {
 	e := newEnv(t)
 	e.model.Script(llmtest.Reply{Text: `{"type":"para","text":"First."}` + "\n", ToolCalls: []llm.ToolCall{call("c1", "compute", `{"expression":"1+1"}`)}})
 	e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Reasoning: "Hm.", Cut: true} })
 	id := e.ask("Hi")
-	e.until("its tries run out", func() bool {
-		s := e.turn(id).Steps[0]
-		return s.Attempts == runner.Tries && s.IncidentID != ""
-	})
-	if got, d := e.turn(id), e.answer(id); d.State != document.StateStopped || len(d.Blocks) != 1 || len(got.Tools) != 1 {
-		t.Fatalf("waiting: %s, %d blocks, tools %+v", d.State, len(d.Blocks), got.Tools)
+	e.settle(id, step.StateFailed)
+	e.must("ask.retry", Retry{ID: id})
+	e.until("its tries run out", func() bool { return e.count(`SELECT count(*) FROM incidents`) == 2 })
+	if got, d := e.settle(id, step.StateFailed); got.Steps[0].Attempts != runner.Tries || d.State != document.StateStopped || len(d.Blocks) != 1 || len(got.Tools) != 1 {
+		t.Fatalf("after %d tries: %s, %d blocks, tools %+v", got.Steps[0].Attempts, d.State, len(d.Blocks), got.Tools)
+	}
+}
+
+// What an answer has paid for is not bought again by itself: the runner's
+// tries are the only ones, and there are none once a round is finished or
+// some of the answer came. Each case is every call it makes, with the runner
+// looking every few milliseconds whether the provider is back.
+func TestNothingPaidForIsBoughtAgain(t *testing.T) {
+	cut := llmtest.Reply{Reasoning: "Hm.", Cut: true}
+	tool := llmtest.Reply{ToolCalls: []llm.ToolCall{call("c1", "compute", `{"expression":"1+1"}`)}}
+	block := llmtest.Reply{Text: `{"type":"para","text":"First."}` + "\n", CutText: true}
+	for name, c := range map[string]struct {
+		script []llmtest.Reply
+		then   llmtest.Reply
+		calls  int
+		blocks int
+	}{
+		"cut before anything":             {nil, cut, runner.Tries, 0},
+		"a tool round, then cut":          {[]llmtest.Reply{tool}, cut, 2, 0},
+		"two tool rounds, then cut":       {[]llmtest.Reply{tool, tool}, cut, 3, 0},
+		"cut after a block":               {nil, block, 1, 1},
+		"cut in its first block":          {nil, llmtest.Reply{Text: `{"type":"para","text":"Fir`, CutText: true}, 1, 0},
+		"a tool round, a block, then cut": {[]llmtest.Reply{tool}, block, 2, 1},
+		"only thought, then cut":          {[]llmtest.Reply{{Reasoning: "Hm."}}, cut, 2, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.halt()
+			e.r.Probe = 5 * time.Millisecond
+			e.start()
+			e.model.Script(c.script...)
+			e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return c.then })
+			id := e.ask("Hi")
+			got, d := e.settle(id, step.StateFailed)
+			time.Sleep(60 * time.Millisecond)
+			if n := len(e.model.Chats()); n != c.calls {
+				t.Errorf("%d calls, want %d", n, c.calls)
+			}
+			if readable(d) != c.blocks || d.State != document.StateStopped || got.Steps[0].IncidentID == "" {
+				t.Errorf("%s with %s, incident %q", d.State, d.Blocks, got.Steps[0].IncidentID)
+			}
+			// Asked again, it goes.
+			e.model.Script(llmtest.Reply{Text: answered})
+			e.must("ask.retry", Retry{ID: id})
+			e.settle(id, step.StateDone)
+		})
+	}
+}
+
+// readable is how many of a document's blocks are more than a kept fragment.
+func readable(d document.Document) int {
+	n := 0
+	for _, b := range d.Blocks {
+		if doc.TypeOf(b) == "para" {
+			n++
+		}
+	}
+	return n
+}
+
+// Out of credit after a tool round, it waits as any answer does; the credit
+// back, it is stopped rather than paid for again, until Answer again. Asked
+// while it waits, it goes at once.
+func TestCreditGoneAfterSpendingIsNotSpentAgain(t *testing.T) {
+	broke := []llmtest.Reply{
+		{ToolCalls: []llm.ToolCall{call("c1", "compute", `{"expression":"1+1"}`)}},
+		{Status: 402, Text: `{"error":{"message":"insufficient credits"}}`},
+	}
+	for name, back := range map[string]func(e *env, id string){
+		"credit is back": func(e *env, id string) {
+			testx.Check(e.t, e.r.Holds(bg, "credit"))
+			if _, d := e.settle(id, step.StateStopped); d.State != document.StateStopped {
+				e.t.Errorf("its answer is %s", d.State)
+			}
+			time.Sleep(30 * time.Millisecond)
+			if n := len(e.model.Chats()); n != 2 {
+				e.t.Errorf("%d calls once credit is back, want 2", n)
+			}
+		},
+		"asked while it waits": func(*env, string) {},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			e.halt()
+			e.r.Probe = 5 * time.Millisecond
+			e.start()
+			e.model.Script(broke...)
+			id := e.ask("Hi")
+			e.until("it waits on credit", func() bool {
+				s := e.turn(id).Steps[0]
+				return s.State == step.StateWaiting && s.IncidentID != ""
+			})
+			time.Sleep(60 * time.Millisecond)
+			if n := len(e.model.Chats()); n != 2 {
+				t.Fatalf("%d calls while it waits, want 2", n)
+			}
+			back(e, id)
+			e.model.Script(llmtest.Reply{Text: answered})
+			e.must("ask.retry", Retry{ID: id})
+			e.settle(id, step.StateDone)
+			if n := len(e.model.Chats()); n != 3 {
+				t.Errorf("%d calls, want 3", n)
+			}
+		})
 	}
 }
 

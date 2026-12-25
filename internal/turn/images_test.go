@@ -23,6 +23,7 @@ import (
 	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/llm/llmtest"
 	"github.com/jackt/pset/internal/step"
+	"github.com/jackt/pset/internal/store"
 	"github.com/jackt/pset/internal/testx"
 )
 
@@ -118,19 +119,53 @@ func TestAPictureIsChecked(t *testing.T) {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
-	// A PNG that says it is 60,000 by 60,000 is refused before it is read.
-	huge := picture(t, 2, 2)
-	binary.BigEndian.PutUint32(huge[16:], 60000)
-	binary.BigEndian.PutUint32(huge[20:], 60000)
-	binary.BigEndian.PutUint32(huge[29:], crc32.ChecksumIEEE(huge[12:29]))
-	for name, raw := range map[string][]byte{"huge": huge, "heavy": make([]byte, maxImageBytes+1)} {
+	// A header with no picture after it would be "not a picture" if it were
+	// decoded: these are refused before that.
+	for name, raw := range map[string][]byte{
+		"huge": header(t, 60_000, 60_000), "one pixel wide": header(t, 1, 50_000_000), "one pixel high": header(t, 50_000_000, 1),
+		"a side over": header(t, maxImageSide+1, 10), "too many pixels": header(t, 10_000, 5_001),
+		"heavy": make([]byte, maxImageBytes+1),
+	} {
 		if _, err := e.svc.AddImage(bg, bytes.NewReader(raw)); err == nil || errs.Resolve(err).ID != "turn.image_too_large" {
 			t.Errorf("%s: %v", name, err)
 		}
 	}
+	if _, err := e.svc.AddImage(bg, bytes.NewReader(header(t, 10_000, 5_000))); err == nil || errs.Resolve(err).ID != "turn.not_an_image" {
+		t.Errorf("at the limit: %v", err)
+	}
 }
 
-// A picture never sent goes after a day.
+// header is a PNG's header saying it is w by h, and nothing after it.
+func header(t *testing.T, w, h uint32) []byte {
+	raw := picture(t, 2, 2)[:33]
+	binary.BigEndian.PutUint32(raw[16:], w)
+	binary.BigEndian.PutUint32(raw[20:], h)
+	binary.BigEndian.PutUint32(raw[29:], crc32.ChecksumIEEE(raw[12:29]))
+	return raw
+}
+
+// The longest picture let through is kept, in its shape, without the room a
+// good scaler would take from its full height.
+func TestALongPictureIsKept(t *testing.T) {
+	e := newEnv(t)
+	img, err := e.svc.AddImage(bg, bytes.NewReader(picture(t, 100, maxImageSide)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, _, err := e.svc.Image(bg, img.ID)
+	testx.Check(t, err)
+	kept, err := jpeg.Decode(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, g, _, _ := kept.At(4, 1000).RGBA()
+	_, right, _, _ := kept.At(14, 1000).RGBA()
+	if b := kept.Bounds(); b.Dx() != 16 || b.Dy() != imageSide || r < 0xf000 || g > 0x2000 || right < 0xe000 {
+		t.Fatalf("kept %v, red %x/%x, white %x", b, r, g, right)
+	}
+}
+
+// A picture never sent waits a week for its question, then goes.
 func TestAPictureNeverSentIsPurged(t *testing.T) {
 	e := newEnv(t)
 	img, err := e.svc.AddImage(bg, bytes.NewReader(picture(t, 20, 20)))
@@ -138,13 +173,15 @@ func TestAPictureNeverSentIsPurged(t *testing.T) {
 		t.Fatal(err)
 	}
 	testx.Check(t, e.s.Purge(bg, time.Now()))
+	e.write(`UPDATE images SET created_at = ?`, db.At(time.Now().Add(time.Hour-store.Keep)))
+	testx.Check(t, e.s.Purge(bg, time.Now()))
 	if _, _, err := e.svc.Image(bg, img.ID); err != nil {
-		t.Fatalf("purged at once: %v", err)
+		t.Fatalf("purged before its week was up: %v", err)
 	}
-	e.write(`UPDATE images SET created_at = ?`, db.At(time.Now().Add(-25*time.Hour)))
+	e.write(`UPDATE images SET created_at = ?`, db.At(time.Now().Add(-time.Hour-store.Keep)))
 	testx.Check(t, e.s.Purge(bg, time.Now()))
 	if _, _, err := e.svc.Image(bg, img.ID); !errors.Is(err, errs.Gone) {
-		t.Fatalf("a day on: %v", err)
+		t.Fatalf("a week on: %v", err)
 	}
 }
 

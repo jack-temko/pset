@@ -30,15 +30,18 @@ import (
 
 // What a picture may be, and how it is kept: as a JPEG no longer than
 // imageSide on its long side, which is as much as the model sees.
+// A side is capped as well as the whole: what scaling needs goes by one side
+// of the picture sent and one of the picture kept.
 const (
 	maxImages      = 6
 	maxImageBytes  = 20 << 20
 	maxImagePixels = 50_000_000
+	maxImageSide   = 12_000
 	imageSide      = 2000
 )
 
 // AddImage keeps a picture for a question not yet sent: upright, on white,
-// as a JPEG. One never sent goes after a day (the store's purge).
+// as a JPEG. One never sent goes after a week (the store's purge).
 func (s *Service) AddImage(ctx context.Context, r io.Reader) (Image, error) {
 	raw, err := io.ReadAll(io.LimitReader(r, maxImageBytes+1))
 	if err != nil {
@@ -52,36 +55,62 @@ func (s *Service) AddImage(ctx context.Context, r io.Reader) (Image, error) {
 		return Image{}, notAnImage.Wrap(err).OnField("file")
 	}
 	// Looked at before it is decoded: a small file can hold a huge picture.
-	if cfg.Width*cfg.Height > maxImagePixels {
+	if max(cfg.Width, cfg.Height) > maxImageSide || cfg.Width*cfg.Height > maxImagePixels {
 		return Image{}, imageTooLarge.New().OnField("file")
 	}
-	img, _, err := image.Decode(bytes.NewReader(raw))
+	select {
+	case s.decoding <- struct{}{}:
+	case <-ctx.Done():
+		return Image{}, httpx.UploadCut.Wrap(ctx.Err()).OnField("file")
+	}
+	data, ratio, err := keep(raw)
+	<-s.decoding
 	if err != nil {
-		return Image{}, notAnImage.Wrap(err).OnField("file")
+		return Image{}, err
 	}
-	img = upright(fit(img), orientation(raw))
-	var out bytes.Buffer
-	if err := jpeg.Encode(&out, img, &jpeg.Options{Quality: 88}); err != nil {
-		return Image{}, notAnImage.Wrap(err).OnField("file")
-	}
-	b := img.Bounds()
-	kept := Image{ID: uuid.NewString(), Ratio: float64(b.Dy()) / float64(b.Dx())}
+	kept := Image{ID: uuid.NewString(), Ratio: ratio}
 	err = s.c.Store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `INSERT INTO images (id, type, ratio, data, created_at) VALUES (?, 'image/jpeg', ?, ?, ?)`,
-			kept.ID, kept.Ratio, out.Bytes(), db.Now())
+			kept.ID, kept.Ratio, data, db.Now())
 		return errs.Database.Of(err)
 	})
 	return kept, err
 }
 
-// fit is img on white, no longer than imageSide on its long side.
-func fit(img image.Image) *image.RGBA {
-	b := img.Bounds()
-	w, h := b.Dx(), b.Dy()
-	if long := max(w, h); long > imageSide {
-		w, h = max(1, w*imageSide/long), max(1, h*imageSide/long)
+// keep is a picture as it is kept, and its height over its width. A big one
+// takes up to about 700 MB while it is made, so AddImage makes one at a time.
+func keep(raw []byte) (data []byte, ratio float64, err error) {
+	img, _, err := image.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return nil, 0, notAnImage.Wrap(err).OnField("file")
 	}
-	out := image.NewRGBA(image.Rect(0, 0, w, h))
+	up := upright(fit(img), orientation(raw))
+	var out bytes.Buffer
+	if err := jpeg.Encode(&out, up, &jpeg.Options{Quality: 88}); err != nil {
+		return nil, 0, notAnImage.Wrap(err).OnField("file")
+	}
+	return out.Bytes(), float64(up.Rect.Dy()) / float64(up.Rect.Dx()), nil
+}
+
+// within is size scaled down to no longer than side on its long side.
+func within(size image.Point, side int) image.Rectangle {
+	if long := max(size.X, size.Y); long > side {
+		size = image.Pt(max(1, size.X*side/long), max(1, size.Y*side/long))
+	}
+	return image.Rectangle{Max: size}
+}
+
+// fit is img on white, no longer than imageSide on its long side. One over
+// twice that is brought down to it first by a scaler that needs no room:
+// CatmullRom's own goes by the height it starts from.
+func fit(img image.Image) *image.RGBA {
+	if b := img.Bounds(); max(b.Dx(), b.Dy()) > 2*imageSide {
+		half := image.NewRGBA(within(b.Size(), 2*imageSide))
+		xdraw.ApproxBiLinear.Scale(half, half.Bounds(), img, b, draw.Src, nil)
+		img = half
+	}
+	b := img.Bounds()
+	out := image.NewRGBA(within(b.Size(), imageSide))
 	draw.Draw(out, out.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
 	xdraw.CatmullRom.Scale(out, out.Bounds(), img, b, draw.Over, nil)
 	return out
@@ -202,7 +231,7 @@ func dataURL(data []byte, typ string) string {
 
 func (s *Service) imageRoutes(mux *http.ServeMux) {
 	// Multipart, one file: a picture pasted or dropped into the composer,
-	// kept a day until its question is sent.
+	// kept a week until its question is sent.
 	mux.HandleFunc("POST /api/images", httpx.H(func(w http.ResponseWriter, r *http.Request) error {
 		mr, err := r.MultipartReader()
 		if err != nil {

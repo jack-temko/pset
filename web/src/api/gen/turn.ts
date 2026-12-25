@@ -60,9 +60,12 @@ export interface Turn {
    */
   remembered: Remembered[];
   /**
-   * Steps is its one step, answer. Never null. Whether the answer is whole
-   * is its document's state, not the step's: Stop pressed as it finished
-   * leaves the step stopped and the document done, and nothing was cut.
+   * Steps is its one step, answer. Never null. A step on its way (waiting,
+   * running, retrying) comes first: between two tries its document says
+   * stopped, and the answer is still coming. Once the step has ended,
+   * whether the answer is whole is the document's state, not the step's:
+   * Stop pressed as it finished leaves the step stopped and the document
+   * done, and nothing was cut.
    */
   steps: Step[];
   /**
@@ -183,7 +186,8 @@ export interface Stop {
   id: string;
 }
 /**
- * Retry answers a question again whose answer failed or was stopped.
+ * Retry answers a question again whose answer failed or was stopped, or
+ * waits for credit with some of it already paid for.
  */
 export interface Retry {
   id: string;

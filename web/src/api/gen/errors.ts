@@ -1279,7 +1279,7 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     owner: "study",
   },
   "turn.image_too_large": {
-    what: "That picture is too large: send one under 20 MB and 50 megapixels.",
+    what: "That picture is too large: send one under 20 MB and 50 megapixels, and 12,000 pixels a side.",
     scope: "field",
     status: 422,
     owner: "turn",

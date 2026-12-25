@@ -92,6 +92,10 @@ type Loop struct {
 	// Wrap, when set, is given every request first: the step runner keys
 	// its calls so.
 	Wrap func(llm.ChatRequest) llm.ChatRequest
+	// LeaveCuts ends the run when a round is cut off, instead of asking it
+	// again: the caller (the step runner) tries the whole run again itself,
+	// and the two must not multiply.
+	LeaveCuts bool
 	// Calling is told the name of each tool as its call starts, and "" when
 	// it is done: a step between the two is that tool's.
 	Calling func(tool string)
@@ -140,6 +144,9 @@ func (l *Loop) Run(ctx context.Context, msgs []llm.Message) error {
 	}
 	flattened := false
 	retries := cutRetries
+	if l.LeaveCuts {
+		retries = 0
+	}
 	nudges := emptyNudges
 	for round := done; ; round++ {
 		sent := msgs

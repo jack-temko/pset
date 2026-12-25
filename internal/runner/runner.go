@@ -307,8 +307,9 @@ const (
 // the commit.
 func (r *Runner) Ask(ctx context.Context, tx *sql.Tx, kind change.Resource, id string, name step.Name, priority int) error {
 	var stepID, state, incident, ended string
-	err := tx.QueryRowContext(ctx, `SELECT id, state, incident_id, ended_at FROM steps WHERE subject_kind = ? AND subject_id = ? AND name = ?`,
-		kind, id, name).Scan(&stepID, &state, &incident, &ended)
+	var paid bool
+	err := tx.QueryRowContext(ctx, `SELECT id, state, incident_id, ended_at, spent FROM steps WHERE subject_kind = ? AND subject_id = ? AND name = ?`,
+		kind, id, name).Scan(&stepID, &state, &incident, &ended, &paid)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
@@ -328,11 +329,15 @@ func (r *Runner) Ask(ctx context.Context, tx *sql.Tx, kind change.Resource, id s
 			// ending would be taken for the new one's.
 			return nil
 		}
+	case step.StateWaiting:
+		if !paid {
+			return nil // on its way, or runs once what it waits on is back
+		}
 	default:
 		return nil
 	}
 	// Asked again is a new run: its tries start over.
-	if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', incident_id = '', retry_at = '', attempts = 0, probes = 0 WHERE id = ?`, stepID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', incident_id = '', retry_at = '', attempts = 0, probes = 0, spent = 0 WHERE id = ?`, stepID); err != nil {
 		return errs.Database.Wrap(err)
 	}
 	if incident != "" {
@@ -377,8 +382,13 @@ func (r *Runner) markStopped(ctx context.Context, tx *sql.Tx, kind change.Resour
 // closeStopped ends the stopped runs a crash left: PSet went away before
 // they had ended.
 func (r *Runner) closeStopped(ctx context.Context, tx *sql.Tx) error {
-	rows, err := tx.QueryContext(ctx, `UPDATE steps SET ended_at = ? WHERE state = 'stopped' AND ended_at = ''
-		RETURNING subject_kind, subject_id, name`, db.At(r.Now()))
+	return r.stopped(ctx, tx, `UPDATE steps SET ended_at = ? WHERE state = 'stopped' AND ended_at = ''`, db.At(r.Now()))
+}
+
+// stopped runs an update that stops steps, or ends stopped ones, and has
+// each one's handler mark what it was making.
+func (r *Runner) stopped(ctx context.Context, tx *sql.Tx, update string, args ...any) error {
+	rows, err := tx.QueryContext(ctx, update+` RETURNING subject_kind, subject_id, name`, args...)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
@@ -613,7 +623,7 @@ func (r *Runner) probe(ctx context.Context) error {
 		for _, c := range []string{"credit", "provider"} {
 			if _, err := tx.ExecContext(ctx, `UPDATE steps SET incident_id = '', probes = probes + 1 WHERE id = (SELECT s.id FROM steps s
 				JOIN incidents i ON i.id = s.incident_id AND i.state = 'open' AND i.clears = ?
-				WHERE s.state = 'waiting' AND s.ended_at <= json_extract(?, '$[' || s.probes || ']') AND `+visible+`
+				WHERE s.state = 'waiting' AND s.spent = 0 AND s.ended_at <= json_extract(?, '$[' || s.probes || ']') AND `+visible+`
 				ORDER BY s.created_at, s.position LIMIT 1)`, c, string(raw)); err != nil {
 				return errs.Database.Wrap(err)
 			}
@@ -884,6 +894,18 @@ func (l later) Error() string { return "not ready: " + l.reason }
 // use it only for work that is under way.
 func Later(wait time.Duration, reason string) error { return later{wait: wait, reason: reason} }
 
+// spent is a failure after something was paid for (Spent).
+type spent struct{ error }
+
+func (s spent) Unwrap() error { return s.error }
+
+// Spent marks a step's failure as one that came after it had paid for work
+// that trying again would pay for again: the step ends, whatever kind of
+// failure it is, and runs again only when asked. Out of credit or without a
+// key it waits on that as any step does, and is stopped, not run, once it is
+// back.
+func Spent(err error) error { return spent{err} }
+
 // IsLater says whether err is a step's Later.
 func IsLater(err error) bool { return isLater(err) }
 
@@ -1000,12 +1022,14 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 // A cause the computer shows (a full disk, Poppler missing) is named first,
 // whatever entry the step wrapped it in.
 func (r *Runner) fail(ctx context.Context, run *Run, err error) error {
+	var s spent
+	paid := errors.As(err, &s)
 	if c := condition.Cause(err, r.dataDir); c != nil {
 		err = c
 	}
 	kind, clears := errs.KindOf(err)
 	now := db.At(r.Now())
-	if kind == errs.KindPassing && run.Attempt < Tries {
+	if kind == errs.KindPassing && run.Attempt < Tries && !paid {
 		wait := r.Backoff[min(run.Attempt-1, len(r.Backoff)-1)]
 		return r.end(ctx, run, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'retrying', ended_at = ?, retry_at = ? WHERE id = ?`,
@@ -1014,6 +1038,10 @@ func (r *Runner) fail(ctx context.Context, run *Run, err error) error {
 		})
 	}
 	switch {
+	case paid && kind == errs.KindWaitingOnYou && (clears == "key" || clears == "credit"):
+	case paid && kind != errs.KindOurs:
+		// Whether to pay again is the student's to say.
+		kind = errs.KindCant
 	case kind == errs.KindPassing && clears != "":
 		// Still failing after every try: what it needs is gone for now.
 		kind = errs.KindWaitingOnYou
@@ -1044,11 +1072,19 @@ func (r *Runner) fail(ctx context.Context, run *Run, err error) error {
 			}
 			r.mu.Lock()
 			brought := r.brought[clears] != run.brought[clears]
-			healed := r.healed[clears] != run.healed[clears] && probes < maxProbes
-			if !brought && !healed {
+			back := r.healed[clears] != run.healed[clears]
+			healed := back && probes < maxProbes
+			ends := paid && back // it is back, and it won't pay again unasked
+			if !brought && !healed && !ends {
 				r.broken[clears] = true
 			}
 			r.mu.Unlock()
+			if ends {
+				if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'stopped', ended_at = ? WHERE id = ?`, now, run.StepID); err != nil {
+					return errs.Database.Wrap(err)
+				}
+				return r.markStopped(ctx, tx, run.Kind, run.SubjectID, run.Name)
+			}
 			if brought {
 				_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', ended_at = ?, attempts = 0, probes = 0 WHERE id = ?`, now, run.StepID)
 				return errs.Database.Of(err)
@@ -1069,8 +1105,8 @@ func (r *Runner) fail(ctx context.Context, run *Run, err error) error {
 			if err := setCondition(ctx, tx, clears, false, view, ""); err != nil {
 				return err
 			}
-			_, err = tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', ended_at = ?, incident_id = ? WHERE id = ?`,
-				now, id, run.StepID)
+			_, err = tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', ended_at = ?, incident_id = ?, spent = ? WHERE id = ?`,
+				now, id, paid, run.StepID)
 			return errs.Database.Of(err)
 		})
 	}
@@ -1229,9 +1265,13 @@ func (r *Runner) holds(ctx context.Context, condition string, anew bool) error {
 	return nil
 }
 
-// release lets the steps waiting on condition run again (see holds).
+// release lets the steps waiting on condition run again (see holds), but for
+// those that had paid for something by then: they are stopped (Spent).
 func (r *Runner) release(ctx context.Context, tx *sql.Tx, condition string, anew bool) error {
 	const waits = `incident_id IN (SELECT id FROM incidents WHERE state = 'open' AND clears = ?)`
+	if err := r.stopped(ctx, tx, `UPDATE steps SET state = 'stopped', incident_id = '', spent = 0 WHERE spent = 1 AND `+waits, condition); err != nil {
+		return err
+	}
 	if anew {
 		_, err := tx.ExecContext(ctx, `UPDATE steps SET incident_id = '', attempts = 0, probes = 0 WHERE `+waits, condition)
 		return errs.Database.Of(err)

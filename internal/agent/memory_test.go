@@ -142,6 +142,19 @@ func TestNoMemoryNoTool(t *testing.T) {
 	}
 }
 
+// Left to the caller, a cut ends the run on its first call.
+func TestACutLeftToTheCallerEndsTheRun(t *testing.T) {
+	fake := llmtest.New(t)
+	fake.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Reasoning: "Hm.", Cut: true} })
+	l := &Loop{Client: llm.Open(fake.Config()), Model: "fake-chat", Library: book{}, Book: Book{ID: "b1"}, LeaveCuts: true}
+	if err := l.Run(context.Background(), []llm.Message{llm.TextMessage("user", "hi")}); !errors.Is(err, llm.ErrStreamCut) {
+		t.Fatalf("err = %v, want the cut", err)
+	}
+	if n := len(fake.Chats()); n != 1 {
+		t.Fatalf("%d calls, want 1", n)
+	}
+}
+
 func TestACutRoundIsAskedAgain(t *testing.T) {
 	fake := llmtest.New(t)
 	fake.Script(

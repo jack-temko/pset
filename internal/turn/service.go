@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -58,7 +59,13 @@ type Service struct {
 	mu sync.Mutex
 	// answering is the turn each course is being answered in now.
 	answering map[string]string
+	// decoding holds one picture at a time: a big one takes hundreds of
+	// MB while it is made (keep).
+	decoding chan struct{}
 }
+
+// maxLabel is how long a chip's label may be, in characters.
+const maxLabel = 200
 
 // lane is the answers' own limit on the runner: a student waiting at Ask
 // never waits behind the guides, which ask the same model.
@@ -67,7 +74,7 @@ const lane = "ask"
 // New is Ask, with its actions declared in c.Actions and its step on
 // c.Runner.
 func New(c Config) *Service {
-	s := &Service{c: c, answering: map[string]string{}}
+	s := &Service{c: c, answering: map[string]string{}, decoding: make(chan struct{}, 1)}
 	a := c.Actions
 	key := []condition.ID{condition.IDKey}
 	action.Add(a, action.Def[Send]{
@@ -138,7 +145,7 @@ func (s *Service) send(ctx context.Context, do *action.Do, in Send) error {
 	about := "null"
 	if a := in.About; a != nil {
 		a.Label, a.Text = strings.TrimSpace(a.Label), strings.TrimSpace(a.Text)
-		if len(a.Text) > ask.MaxAbout {
+		if len(a.Text) > ask.MaxAbout || utf8.RuneCountInString(a.Label) > maxLabel {
 			return ask.SelectionTooLong.New().OnField("about")
 		}
 		raw, err := json.Marshal(a)
@@ -237,10 +244,12 @@ func (s *Service) retry(ctx context.Context, do *action.Do, in Retry) error {
 			return err
 		}
 		// One the runner will only try again later, to see whether what it
-		// needs is back, can be asked to go now.
+		// needs is back, can be asked to go now. So can one that waits for
+		// credit and won't go by itself (runner.Spent).
 		var courseID, ended string
 		var again bool
 		err := tx.QueryRowContext(ctx, `SELECT t.course_id, s.ended_at, s.state IN ('failed', 'stopped') OR (s.state = 'retrying' AND s.probes > 0)
+				OR (s.state = 'waiting' AND s.spent = 1)
 			FROM turns t JOIN steps s ON s.subject_kind = 'turn' AND s.subject_id = t.id WHERE t.id = ?`, in.ID).Scan(&courseID, &ended, &again)
 		if err != nil {
 			return errs.Database.Wrap(err)

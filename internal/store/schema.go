@@ -233,7 +233,7 @@ CREATE TABLE turns (
 CREATE INDEX turns_course ON turns (course_id, created_at);
 
 -- A picture sent with a question. It is stored before its question is asked
--- (turn_id NULL), and then goes with it; one never sent goes after a day. Not
+-- (turn_id NULL), and then goes with it; one never sent goes after a week. Not
 -- logged: it never changes, and the turn that carries it is.
 CREATE TABLE images (
 	id         TEXT PRIMARY KEY,
@@ -299,7 +299,9 @@ CREATE TABLE conditions (
 -- alone, and what it makes lives in its own table (finds, readings,
 -- documents). input_hash is what its inputs were when it last finished: a
 -- done step whose inputs still hash the same is never run again. probes is
--- how often it was let run to find out whether what it waits on is back.
+-- how often it was let run to find out whether what it waits on is back;
+-- spent is that it paid for something before it began waiting, so it does not
+-- run again by itself (runner.Spent).
 CREATE TABLE steps (
 	id           TEXT PRIMARY KEY,
 	subject_kind TEXT NOT NULL,
@@ -311,6 +313,7 @@ CREATE TABLE steps (
 	input_hash   TEXT NOT NULL DEFAULT '',
 	attempts     INTEGER NOT NULL DEFAULT 0,
 	probes       INTEGER NOT NULL DEFAULT 0,
+	spent        INTEGER NOT NULL DEFAULT 0,
 	retry_at     TEXT NOT NULL DEFAULT '',
 	incident_id  TEXT NOT NULL DEFAULT '',
 	started_at   TEXT NOT NULL DEFAULT '',
@@ -636,9 +639,9 @@ var (
 				" WHEN 'read' THEN (SELECT course_id FROM reads WHERE id = {r}.subject_id) END",
 			PSet: []string{"subject_kind", "subject_id", "name", "position", "state", "attempts", "retry_at",
 				"incident_id", "started_at", "ended_at"},
-			// Which goes first, what its inputs were and how often it was
-			// probed are the runner's own.
-			Meta: []string{"priority", "input_hash", "probes", "created_at", "seq"},
+			// Which goes first, what its inputs were, how often it was probed
+			// and whether it paid before it waited are the runner's own.
+			Meta: []string{"priority", "input_hash", "probes", "spent", "created_at", "seq"},
 		},
 		{
 			Name: "conditions", Kind: change.ResourceCondition,
