@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/jackt/pset/internal/agent"
+	"github.com/jackt/pset/internal/db"
 	"github.com/jackt/pset/internal/errs"
 )
 
@@ -17,7 +18,7 @@ import (
 type Notebook struct {
 	s                *Service
 	courseID, turnID string
-	saved            func(m Memory, action string)
+	did              func(m Memory, action string)
 }
 
 var _ agent.Memory = (*Notebook)(nil)
@@ -29,9 +30,10 @@ func (s *Service) Notebook(courseID string) *Notebook {
 }
 
 // ForTurn is the notebook for one of Ask's answers: what it saves names the
-// turn, and saved is told each save with the action that Undo takes back.
-func (n *Notebook) ForTurn(turnID string, saved func(m Memory, action string)) *Notebook {
-	return &Notebook{s: n.s, courseID: n.courseID, turnID: turnID, saved: saved}
+// turn, and did is told each memory it saved, corrected or forgot (RemovedAt
+// is set) with the action that Undo takes back.
+func (n *Notebook) ForTurn(turnID string, did func(m Memory, action string)) *Notebook {
+	return &Notebook{s: n.s, courseID: n.courseID, turnID: turnID, did: did}
 }
 
 func note(m Memory) agent.Note {
@@ -120,8 +122,8 @@ func (n *Notebook) Remember(ctx context.Context, _ string, in agent.NewNote) (ag
 	if err != nil {
 		return agent.Note{}, "", err
 	}
-	if n.saved != nil {
-		n.saved(m, act)
+	if n.did != nil {
+		n.did(m, act)
 	}
 	return note(m), outcome, nil
 }
@@ -136,6 +138,13 @@ func (n *Notebook) Forget(ctx context.Context, _, ref string) (agent.Note, error
 	if err != nil {
 		return agent.Note{}, err
 	}
-	_, _, err = n.run(ctx, "memory.remove", Remove{ID: m.ID})
-	return note(m), err
+	_, act, err := n.run(ctx, "memory.remove", Remove{ID: m.ID})
+	if err != nil {
+		return note(m), err
+	}
+	if n.did != nil {
+		m.RemovedAt = db.Now()
+		n.did(m, act)
+	}
+	return note(m), nil
 }

@@ -507,6 +507,26 @@ func TestAskRemembersAndUndoTakesItBack(t *testing.T) {
 	}
 }
 
+// What Ask forgot is a row too, whose Undo brings it back.
+func TestAskForgetsAndUndoBringsItBack(t *testing.T) {
+	e := newEnv(t)
+	m := e.must("memory.add", remember.Add{CourseID: "c1", Text: "Show units"})
+	e.model.Script(
+		llmtest.Reply{ToolCalls: []llm.ToolCall{call("c1", "forget", `{"id":"`+m.ID[:6]+`"}`)}},
+		llmtest.Reply{Text: answered},
+	)
+	got, _ := e.settle(e.ask("Forget the units thing"), step.StateDone)
+	if len(got.Remembered) != 1 || !got.Remembered[0].Forgotten || got.Remembered[0].Text != "Show units" || got.Remembered[0].MemoryID != m.ID {
+		t.Fatalf("rows %+v", got.Remembered)
+	}
+	if _, err := e.c.Undo(bg, got.Remembered[0].Action, false); err != nil {
+		t.Fatal(err)
+	}
+	if ps, err := e.mem.Preferences(bg, "c1"); err != nil || !reflect.DeepEqual(ps, []string{"Show units"}) {
+		t.Fatalf("after Undo: %q, %v", ps, err)
+	}
+}
+
 // With more than one material, the question's own textbook is the book, a
 // follow-up stays on it, and the others are reached by two tools more.
 func TestACourseOfSeveralMaterials(t *testing.T) {
