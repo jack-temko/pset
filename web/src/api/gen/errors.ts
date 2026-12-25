@@ -117,6 +117,9 @@ export type ErrorId =
   | "model.unknown"
   | "model.unreachable"
   | "place.bad"
+  | "remember.duplicate"
+  | "remember.empty"
+  | "remember.too_long"
   | "request.foreign_origin"
   | "request.gone"
   | "request.invalid_json"
@@ -1030,6 +1033,24 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     scope: "inline",
     status: 400,
     owner: "place",
+  },
+  "remember.duplicate": {
+    what: "PSet already remembers that.",
+    scope: "field",
+    status: 422,
+    owner: "remember",
+  },
+  "remember.empty": {
+    what: "Write what to remember.",
+    scope: "field",
+    status: 422,
+    owner: "remember",
+  },
+  "remember.too_long": {
+    what: "Keep it to a sentence or two ({max} characters at most).",
+    scope: "field",
+    status: 422,
+    owner: "remember",
   },
   "request.foreign_origin": {
     what: "PSet refused that change.",

@@ -66,6 +66,8 @@ type Seed struct {
 	SetID, QuestionID string
 	// ReadID is an assignment read, read and waiting for review.
 	ReadID string
+	// MemoryID is a memory Ask saved in the course, not kept yet.
+	MemoryID string
 }
 
 // def is a declared action, its input no longer typed.
@@ -433,6 +435,7 @@ var names = map[change.Resource]string{
 	change.ResourceSet:      `SELECT title FROM sets WHERE id = ?`,
 	change.ResourceMaterial: `SELECT ` + store.MaterialTitle + ` FROM materials m JOIN versions v ON v.id = m.version_id WHERE m.id = ?`,
 	change.ResourceQuestion: `SELECT CASE label WHEN '' THEN text ELSE label END FROM questions WHERE id = ?`,
+	change.ResourceMemory:   `SELECT CASE WHEN length(text) > 60 THEN substr(replace(text, char(10), ' '), 1, 59) || '…' ELSE replace(text, char(10), ' ') END FROM memories WHERE id = ?`,
 }
 
 // Undo takes action back, or with newest the student's newest action not
