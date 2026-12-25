@@ -203,7 +203,9 @@ CREATE TABLE readings (
 );
 
 -- A document's owner is a question or a turn, so it has no foreign key: the
--- purge removes documents whose owner is gone.
+-- purge removes documents whose owner is gone. Each owner has one. rounds is
+-- the model's work so far on one being written, for carrying it on after a
+-- restart; the page never sees it.
 CREATE TABLE documents (
 	id         TEXT PRIMARY KEY,
 	owner_kind TEXT NOT NULL CHECK (owner_kind IN ('question', 'turn')),
@@ -214,7 +216,7 @@ CREATE TABLE documents (
 	rounds     TEXT NOT NULL DEFAULT '[]',
 	seq        INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX documents_owner ON documents (owner_kind, owner_id);
+CREATE UNIQUE INDEX documents_owner ON documents (owner_kind, owner_id);
 
 CREATE TABLE turns (
 	id         TEXT PRIMARY KEY,
