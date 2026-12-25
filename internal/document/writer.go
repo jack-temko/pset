@@ -180,6 +180,10 @@ func (w *Writer) save(state State, blocks []doc.Block) error {
 	return err
 }
 
+// Holds says whether what was there before still stands, for a caller that
+// keeps something beside the document to replace with it (a turn's tools).
+func (w *Writer) Holds() bool { return w.holds() }
+
 // holds says whether what was there stays for now: there are older blocks,
 // and none of this writer's could be read yet.
 func (w *Writer) holds() bool {
