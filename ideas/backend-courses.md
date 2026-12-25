@@ -256,6 +256,8 @@ sheets; then web pages as text materials.
   set ("HW 3 #4") is matched against set titles and positions; else the earlier
   sheets are searched. The evals run on a key Jack pastes in the environment's
   secure form, capped at $5.
+- **5b, part 5: editing a problem** (branch `edit-question`): `question.edit`;
+  see `design/backend.md`, "Editing a problem".
 - **5b, part 4: the worksheet** (branch `worksheet`): `GET /api/sets/{id}/worksheet`;
   see `design/backend.md`, "Worksheet".
 - **5b, part 3: ranking** (branch `rank`): the set's rank step, and
