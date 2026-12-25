@@ -1,7 +1,7 @@
 // Command findertest measures the finder against Jack's books: for each
-// book in cases.json it makes a homework set, adds the references, waits
-// for each to be found, compares the page with the known answer, and
-// removes the set, so no guide is written. It drives a running PSet over
+// book in cases.json it makes an assignment in the course that has it, adds
+// the references, waits for each find to end, compares the page with the
+// known answer, says what it cost, and removes the assignment. It drives a running PSet over
 // HTTP, so it tests the real thing, model calls included (each find costs
 // one to three). Spec: ideas/finder-tests.md.
 package main
@@ -22,32 +22,52 @@ import (
 
 type cases struct {
 	Books []struct {
-		Title  string `json:"title"`
-		SHA256 string `json:"sha256"`
-		Cases  []struct {
+		Title string `json:"title"`
+		Cases []struct {
 			Text string         `json:"text"`
 			Want map[string]int `json:"want"`
 		} `json:"cases"`
 	} `json:"books"`
 }
 
-type book struct {
+type material struct {
 	ID       string `json:"id"`
-	SHA256   string `json:"sha256"`
 	Title    string `json:"title"`
 	PageRuns []struct {
 		From   int `json:"from"`
 		Offset int `json:"offset"`
 	} `json:"pageRuns"`
+	courseID string
 }
 
 type question struct {
-	ID     string `json:"id"`
-	Label  string `json:"label"`
-	Text   string `json:"text"`
-	Page   *int   `json:"page"`
-	State  string `json:"state"`
-	Reason string `json:"reason"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Text  string `json:"text"`
+	Steps []struct {
+		Name       string `json:"name"`
+		State      string `json:"state"`
+		IncidentID string `json:"incidentId"`
+	} `json:"steps"`
+	// page is where its find is, nil for none.
+	page *int
+}
+
+// find is its find step's state, and the incident it failed or waits on.
+func (q question) find() (state, incident string) {
+	for _, s := range q.Steps {
+		if s.Name == "find" {
+			return s.State, s.IncidentID
+		}
+	}
+	return "missing", ""
+}
+
+// ended says whether its find is over, or waits on the student (no key),
+// which waiting longer won't change.
+func (q question) ended() bool {
+	state, incident := q.find()
+	return state == "done" || state == "failed" || (state == "waiting" && incident != "")
 }
 
 func main() {
@@ -65,36 +85,33 @@ func main() {
 	if err != nil {
 		fatal("cases: %v", err)
 	}
-	var books struct{ Books []book }
-	if err := call(*addr, "GET", "/api/books", nil, &books); err != nil {
-		fatal("books: %v", err)
+	books, err := materials(*addr)
+	if err != nil {
+		fatal("materials: %v", err)
 	}
 
-	misses, total := 0, 0
+	misses, total, cost := 0, 0, 0.0
 	for _, want := range cs.Books {
 		if *only != "" && !strings.Contains(want.Title, *only) {
 			continue
 		}
-		var b *book
-		for i := range books.Books {
-			if books.Books[i].Title == want.Title {
-				b = &books.Books[i]
+		var b *material
+		for i := range books {
+			if books[i].Title == want.Title {
+				b = &books[i]
 			}
 		}
 		if b == nil {
-			fmt.Printf("%s: not in the library, skipped\n", want.Title)
+			fmt.Printf("%s: in no course, skipped\n", want.Title)
 			continue
 		}
-		if !strings.HasPrefix(b.SHA256, want.SHA256) {
-			fmt.Printf("%s: a different scan than the cases were written for (%s); pages may not match\n", want.Title, b.SHA256[:16])
-		}
 		var set struct{ ID string }
-		if err := call(*addr, "POST", "/api/books/"+b.ID+"/homework", map[string]string{"title": "Finder test " + time.Now().Format("15:04")}, &set); err != nil {
+		if err := act(*addr, "set.add", map[string]string{"courseId": b.courseID, "title": "Finder test " + time.Now().Format("15:04")}, &set); err != nil {
 			fatal("new set: %v", err)
 		}
 		type draft struct {
-			Text   string `json:"text"`
-			InBook bool   `json:"inBook"`
+			Text string `json:"text"`
+			Find bool   `json:"find"`
 		}
 		var drafts []draft
 		expect := map[string]int{}
@@ -104,33 +121,41 @@ func main() {
 				expect[l] = p
 			}
 		}
-		var added struct{ Questions []question }
-		if err := call(*addr, "POST", "/api/homework/"+set.ID+"/questions", map[string]any{"drafts": drafts}, &added); err != nil {
+		began := time.Now()
+		if err := act(*addr, "question.add", map[string]any{"setId": set.ID, "drafts": drafts}, nil); err != nil {
 			fatal("add: %v", err)
 		}
-		fmt.Printf("%s: %d references, %d questions\n", want.Title, len(drafts), len(added.Questions))
 
-		deadline := time.Now().Add(*wait)
+		deadline := began.Add(*wait)
 		var qs []question
 		for {
-			var detail struct{ Questions []question }
-			if err := call(*addr, "GET", "/api/homework/"+set.ID, nil, &detail); err != nil {
+			if qs, err = questions(*addr, set.ID); err != nil {
 				fatal("poll: %v", err)
 			}
-			qs = detail.Questions
-			done := 0
+			ended := 0
 			for _, q := range qs {
-				if q.Page != nil || q.State == "failed" {
-					done++
+				if q.ended() {
+					ended++
 				}
 			}
-			if done == len(qs) || time.Now().After(deadline) {
+			if ended == len(qs) || time.Now().After(deadline) {
 				break
 			}
 			time.Sleep(3 * time.Second)
 		}
-		// Found is all this measures: the guides stop with the set.
-		cleanup.Log("delete the set", call(*addr, "DELETE", "/api/homework/"+set.ID, nil, nil))
+		fmt.Printf("%s: %d references, %d questions, in %s\n", want.Title, len(drafts), len(qs), time.Since(began).Round(time.Second))
+		// Read before the set goes: its calls are purged with it.
+		var spend struct {
+			Total struct {
+				Calls int     `json:"calls"`
+				Cost  float64 `json:"cost"`
+			} `json:"total"`
+		}
+		cleanup.Log("read the spend", call(*addr, "GET", "/api/sets/"+set.ID+"/spend", nil, &spend))
+		cost += spend.Total.Cost
+		fmt.Printf("  %d calls, $%.4f\n", spend.Total.Calls, spend.Total.Cost)
+		// Found is all this measures: hidden, the set's other steps pause.
+		cleanup.Log("remove the set", act(*addr, "set.remove", map[string]string{"id": set.ID}, nil))
 
 		printed := func(pdf int) int {
 			off := 0
@@ -151,14 +176,14 @@ func main() {
 			case !known:
 				misses++
 				fmt.Printf("  ?     %-10s read as a label the cases don't have (%q)\n", q.Label, q.Text)
-			case q.Page == nil:
+			case q.page == nil:
 				misses++
-				fmt.Printf("  MISS  %-10s want PDF %d (p. %d): %s\n", q.Label, exp, printed(exp), firstLine(q.Reason, q.State))
-			case *q.Page != exp:
+				fmt.Printf("  MISS  %-10s want PDF %d (p. %d): %s\n", q.Label, exp, printed(exp), why(*addr, q))
+			case *q.page != exp:
 				misses++
-				fmt.Printf("  WRONG %-10s got PDF %d (p. %d), want PDF %d (p. %d)\n", q.Label, *q.Page, printed(*q.Page), exp, printed(exp))
+				fmt.Printf("  WRONG %-10s got PDF %d (p. %d), want PDF %d (p. %d)\n", q.Label, *q.page, printed(*q.page), exp, printed(exp))
 			default:
-				fmt.Printf("  ok    %-10s PDF %d (p. %d)\n", q.Label, *q.Page, printed(*q.Page))
+				fmt.Printf("  ok    %-10s PDF %d (p. %d)\n", q.Label, *q.page, printed(*q.page))
 			}
 		}
 		for l := range expect {
@@ -169,17 +194,80 @@ func main() {
 			}
 		}
 	}
-	fmt.Printf("\n%d of %d found where they should be\n", total-misses, total)
+	if total == 0 {
+		fatal("nothing was measured: none of the cases' books is in a course")
+	}
+	fmt.Printf("\n%d of %d found where they should be, $%.4f\n", total-misses, total, cost)
 	if misses > 0 {
 		os.Exit(1)
 	}
 }
 
-func firstLine(s, state string) string {
-	if s == "" {
+// materials is every course's materials.
+func materials(addr string) ([]material, error) {
+	var courses struct {
+		Courses []struct{ ID string }
+	}
+	if err := call(addr, "GET", "/api/courses", nil, &courses); err != nil {
+		return nil, err
+	}
+	var out []material
+	for _, c := range courses.Courses {
+		var got struct{ Materials []material }
+		if err := call(addr, "GET", "/api/courses/"+c.ID+"/materials", nil, &got); err != nil {
+			return nil, err
+		}
+		for _, m := range got.Materials {
+			m.courseID = c.ID
+			out = append(out, m)
+		}
+	}
+	return out, nil
+}
+
+// questions is a set's questions, each with the page of its find.
+func questions(addr, setID string) ([]question, error) {
+	var detail struct {
+		Questions []question
+		Finds     []struct {
+			QuestionID string `json:"questionId"`
+			Page       *int   `json:"page"`
+		}
+	}
+	if err := call(addr, "GET", "/api/sets/"+setID, nil, &detail); err != nil {
+		return nil, err
+	}
+	for i := range detail.Questions {
+		for _, f := range detail.Finds {
+			if f.QuestionID == detail.Questions[i].ID {
+				detail.Questions[i].page = f.Page
+			}
+		}
+	}
+	return detail.Questions, nil
+}
+
+// why is why a question has no page: its incident's words, else its step's
+// state.
+func why(addr string, q question) string {
+	state, incident := q.find()
+	if incident == "" {
 		return "still " + state
 	}
-	return strings.SplitN(s, "\n", 2)[0]
+	var got struct {
+		Incident struct {
+			Error struct{ What, Why string } `json:"error"`
+		} `json:"incident"`
+	}
+	if err := call(addr, "GET", "/api/incidents/"+incident, nil, &got); err != nil {
+		return state + ", incident " + incident
+	}
+	return got.Incident.Error.What + " " + got.Incident.Error.Why
+}
+
+// act runs a student action.
+func act(addr, id string, in, out any) error {
+	return call(addr, "POST", "/api/actions/"+id, in, out)
 }
 
 func call(addr, method, path string, body, out any) error {
@@ -200,9 +288,9 @@ func call(addr, method, path string, body, out any) error {
 	}
 	defer cleanup.Close(resp.Body)
 	if resp.StatusCode >= 300 {
-		var e struct{ Message string }
+		var e struct{ What, Why string }
 		cleanup.Log("read the error", json.NewDecoder(resp.Body).Decode(&e))
-		return fmt.Errorf("%s %s: %d %s", method, path, resp.StatusCode, e.Message)
+		return fmt.Errorf("%s %s: %d %s", method, path, resp.StatusCode, strings.TrimSpace(e.What+" "+e.Why))
 	}
 	if out != nil {
 		return json.NewDecoder(resp.Body).Decode(out)
