@@ -1,13 +1,16 @@
-// Command fixturelib builds the public fixture library the jump guard
-// (make jumps-check, and CI) audits: three books from testdata/ (one a scan
-// with no contents, homework or Ask turns), homework sets that are in progress,
-// finished and turned in, written and unwritten guides, answered Ask turns and
-// the usage calls they cost, with no model call, no key and none of Jack's books.
+// Command fixturelib builds a sample library on the new backend's store, to
+// look at every screen with no model call, no key and none of Jack's books:
+// two courses with materials from testdata/ (one a scan with no contents),
+// assignments in progress, finished and turned in, one with a problem in
+// each state, answered questions in Ask, memories, study time and what the
+// calls cost.
 //
-//	go run ./tools/fixturelib DATA_DIR
+//	go run ./tools/fixturelib DATA_DIR     (make sample: .dev/data)
 //
-// It refuses a directory that already holds a pset.db, and Jack's library and
-// the test library however the path is spelled. Run it from the repo root.
+// What the student does goes through the real actions and the PDFs through
+// the real import; only what a model would make is written here. It refuses
+// a directory that already holds a store.db, and Jack's library and the
+// test library however the path is spelled. Run it from the repo root.
 package main
 
 import (
@@ -16,23 +19,26 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/jackt/pset/internal/activity"
-	"github.com/jackt/pset/internal/ask"
+	"github.com/google/uuid"
+
+	"github.com/jackt/pset/internal/backend"
+	"github.com/jackt/pset/internal/change"
+	"github.com/jackt/pset/internal/cleanup"
 	"github.com/jackt/pset/internal/db"
 	"github.com/jackt/pset/internal/doc"
+	"github.com/jackt/pset/internal/document"
 	"github.com/jackt/pset/internal/errs"
-	"github.com/jackt/pset/internal/homework"
-	"github.com/jackt/pset/internal/library"
-	"github.com/jackt/pset/internal/memory"
-	"github.com/jackt/pset/internal/pdf"
-	"github.com/jackt/pset/internal/settings"
-	"github.com/jackt/pset/internal/usage"
+	"github.com/jackt/pset/internal/llm"
+	"github.com/jackt/pset/internal/pagenum"
+	"github.com/jackt/pset/internal/probnum"
+	"github.com/jackt/pset/internal/runner"
+	"github.com/jackt/pset/internal/step"
+	"github.com/jackt/pset/internal/store"
 )
 
 func main() {
@@ -44,24 +50,10 @@ func main() {
 		fmt.Fprintln(os.Stderr, "fixturelib:", err)
 		os.Exit(1)
 	}
-	fmt.Println("fixture library in", os.Args[1])
+	fmt.Println("sample library in", os.Args[1])
 }
 
-// A book of the fixture: its sample PDF and the sections taken from the
-// manifest.
-type book struct {
-	id, file, title, author, kind string
-	pages                         int
-	sections                      []section
-}
-
-type section struct {
-	title      string
-	level      int
-	start, end int
-}
-
-// manifest is the part of testdata/manifest.json the fixture reads.
+// manifest is the part of testdata/manifest.json the sample reads.
 type manifest struct {
 	Digital entry `json:"digital"`
 	Flat    entry `json:"flat"`
@@ -70,10 +62,8 @@ type manifest struct {
 
 type entry struct {
 	File    string `json:"file"`
-	SHA     string `json:"sha256"`
 	Pages   int    `json:"pages"`
 	Title   string `json:"title"`
-	Author  string `json:"author"`
 	Outline []head `json:"outline"`
 	Heads   []head `json:"headings"`
 }
@@ -119,8 +109,8 @@ func inside(p, dir string) bool {
 // refuse says why dir may not be built into, or returns nil.
 func refuse(dir string) error {
 	dst := resolve(dir)
-	if _, err := os.Stat(filepath.Join(dst, "pset.db")); err == nil {
-		return fmt.Errorf("%s already has a pset.db: not building over it", dst)
+	if _, err := os.Stat(filepath.Join(dst, "store.db")); err == nil {
+		return fmt.Errorf("%s already has a store.db: not building over it", dst)
 	}
 	protected := []string{resolve(share("pset")), resolve(share("pset-test-library"))}
 	if v := os.Getenv("PSET_DATA"); v != "" {
@@ -137,75 +127,495 @@ func refuse(dir string) error {
 	return nil
 }
 
+// sample is the library being built.
+type sample struct {
+	ctx   context.Context
+	store *store.Store
+	steps *runner.Runner
+	back  *backend.Backend
+	now   time.Time
+}
+
 func build(ctx context.Context, dir string, now time.Time) error {
-	if err := refuse(dir); err != nil {
+	b, err := open(ctx, dir, now)
+	if err != nil {
 		return err
 	}
+	defer cleanup.Close(b.store.DB)
+	return b.fill()
+}
+
+// open is an empty library in dir, with the features on it.
+func open(ctx context.Context, dir string, now time.Time) (*sample, error) {
+	if err := refuse(dir); err != nil {
+		return nil, err
+	}
+	if _, err := os.Stat("testdata"); err != nil {
+		// Before anything is made that the next run would refuse.
+		return nil, fmt.Errorf("run it from the repo root: %w", err)
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	st, err := store.Open(ctx, filepath.Join(dir, "store.db"))
+	if err != nil {
+		return nil, err
+	}
+	// No room for a model, the scan reader or the embedder: an import only
+	// looks at its file and reads a digital one's pages.
+	limits := map[string]int{"embedder": 0, "reader": 0}
+	for _, j := range llm.Jobs {
+		limits[j.Model] = 0
+	}
+	b := &sample{ctx: ctx, store: st, now: now, steps: runner.New(st, runner.Options{DataDir: dir, Limits: limits})}
+	b.back = backend.New(st, backend.Options{Runner: b.steps, DataDir: dir, ChatModel: llm.Writer.Model, EmbedModel: llm.EmbedModel})
+	return b, nil
+}
+
+func (b *sample) fill() error {
 	raw, err := os.ReadFile(filepath.Join("testdata", "manifest.json"))
 	if err != nil {
-		return fmt.Errorf("run it from the repo root: %w", err)
+		return err
 	}
 	var m manifest
 	if err := json.Unmarshal(raw, &m); err != nil {
 		return err
 	}
-	if err := os.MkdirAll(filepath.Join(dir, "books"), 0o700); err != nil {
-		return err
-	}
-	d, err := db.Open(filepath.Join(dir, "pset.db"))
+	thunder, err := b.act("course.add", in{"name": "ECE 210"}, "")
 	if err != nil {
 		return err
 	}
-	defer func() { _ = d.Close() }()
-	var migs []db.Migration
-	for _, ms := range [][]db.Migration{settings.Migrations(), usage.Migrations(), library.Migrations(),
-		memory.Migrations(), homework.Migrations(), ask.Migrations(), activity.Migrations()} {
-		migs = append(migs, ms...)
-	}
-	if err := db.Migrate(ctx, d, migs); err != nil {
+	weather, err := b.act("course.add", in{"name": "ATMS 201"}, "")
+	if err != nil {
 		return err
 	}
-	books := []book{
-		{id: "fx-digital", file: m.Digital.File, title: m.Digital.Title, author: m.Digital.Author, kind: "digital", pages: m.Digital.Pages, sections: sections(m.Digital.Outline, m.Digital.Pages)},
-		{id: "fx-flat", file: m.Flat.File, title: m.Flat.Title, author: m.Flat.Author, kind: "digital", pages: m.Flat.Pages, sections: sections(m.Flat.Heads, m.Flat.Pages)},
-		// A scan with no contents, no homework and no Ask turns: the empty
-		// variants of a book's views.
-		{id: "fx-scanned", file: m.Scanned.File, title: "Scanned Notes", author: "", kind: "scanned", pages: m.Scanned.Pages},
+	// Staggered, so the shelves have an order.
+	digital, err := b.addMaterial(thunder, m.Digital, m.Digital.Outline, true, 96*time.Hour)
+	if err != nil {
+		return err
 	}
-	shas := map[string]string{"fx-digital": m.Digital.SHA, "fx-flat": m.Flat.SHA, "fx-scanned": m.Scanned.SHA}
-	for i, b := range books {
-		// Staggered, so the shelf has an order.
-		at := now.Add(-time.Duration(48+i*24) * time.Hour)
-		if err := addBook(ctx, d, dir, b, shas[b.id], at); err != nil {
-			return fmt.Errorf("%s: %w", b.id, err)
+	scanned, err := b.addMaterial(thunder, m.Scanned, nil, false, 72*time.Hour)
+	if err != nil {
+		return err
+	}
+	flat, err := b.addMaterial(weather, m.Flat, m.Flat.Heads, true, 48*time.Hour)
+	if err != nil {
+		return err
+	}
+	if err := b.importAll(digital, flat, scanned); err != nil {
+		return err
+	}
+	if err := errors.Join(b.addSets(thunder, digital, true), b.addSets(weather, flat, false),
+		b.addTurns(thunder, digital), b.addMemories(thunder), b.addStudy(thunder, weather)); err != nil {
+		return err
+	}
+	// Nothing to take back: Ctrl+Z on a sample must not undo its making.
+	return b.sql(`DELETE FROM actions`)
+}
+
+// in is an action's input.
+type in map[string]any
+
+// act runs a student action, and returns the id of what it made or changed.
+// at, when given, is when what it made was made, in table.column form.
+func (b *sample) act(id string, input in, madeAt string, ago ...time.Duration) (string, error) {
+	raw, err := json.Marshal(input)
+	if err != nil {
+		return "", err
+	}
+	done, err := b.back.Actions.Run(b.ctx, id, raw)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", id, err)
+	}
+	if madeAt != "" {
+		table, col, _ := strings.Cut(madeAt, ".")
+		err = b.sql(`UPDATE `+table+` SET `+col+` = ? WHERE id = ?`, db.At(b.now.Add(-ago[0])), done.ID)
+	}
+	return done.ID, err
+}
+
+// sql writes as PSet: what a model or time itself would have made.
+func (b *sample) sql(q string, args ...any) error {
+	return b.store.Write(b.ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(b.ctx, q, args...)
+		return err
+	})
+}
+
+// shelved is a material and the version it is.
+type shelved struct {
+	id, version string
+	entry       entry
+	heads       []head
+	textbook    bool
+	at          time.Time
+}
+
+func (b *sample) addMaterial(course string, e entry, heads []head, textbook bool, ago time.Duration) (shelved, error) {
+	f, err := os.Open(filepath.Join("testdata", e.File))
+	if err != nil {
+		return shelved{}, err
+	}
+	defer cleanup.Close(f)
+	up, err := b.back.Materials.Stage(f, e.File)
+	if err != nil {
+		return shelved{}, err
+	}
+	id, err := b.act("material.add", in{"courseId": course, "uploadId": up.ID}, "materials.added_at", ago)
+	if err != nil {
+		return shelved{}, err
+	}
+	m := shelved{id: id, entry: e, heads: heads, textbook: textbook, at: b.now.Add(-ago)}
+	return m, b.store.DB.QueryRowContext(b.ctx, `SELECT version_id FROM materials WHERE id = ?`, id).Scan(&m.version)
+}
+
+// importAll has the runner look at each file, then writes what the rest of
+// an import would have read off it.
+func (b *sample) importAll(ms ...shelved) error {
+	ctx, stop := context.WithTimeout(b.ctx, time.Minute)
+	defer stop()
+	ran := make(chan error, 1)
+	go func() { ran <- b.steps.Run(ctx) }()
+	for done := 0; done < len(ms); {
+		var bad string
+		if err := b.store.DB.QueryRowContext(b.ctx, `SELECT count(*) FILTER (WHERE state = 'done'),
+			coalesce((SELECT detail FROM incidents LIMIT 1), '') FROM steps WHERE name = ?`, step.NameExamine).Scan(&done, &bad); err != nil {
+			return err
 		}
-		if b.kind == "scanned" {
+		if bad != "" || ctx.Err() != nil {
+			stop()
+			return errors.Join(fmt.Errorf("a file could not be looked at (is poppler installed?): %s", bad), <-ran)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	stop()
+	if err := <-ran; err != nil {
+		return err
+	}
+	for _, m := range ms {
+		if err := b.imported(m); err != nil {
+			return fmt.Errorf("%s: %w", m.entry.File, err)
+		}
+	}
+	return nil
+}
+
+func (b *sample) imported(m shelved) error {
+	title := m.entry.Title
+	if title == "" {
+		title = "Station primer (scan)"
+		for n := 1; n <= m.entry.Pages; n++ {
+			if err := b.sql(`INSERT INTO pages (version_id, number, text, status) VALUES (?, ?, 'A page of the scanned primer.', 'text')`, m.version, n); err != nil {
+				return err
+			}
+		}
+	}
+	for i, h := range m.heads {
+		end := m.entry.Pages
+		if i+1 < len(m.heads) {
+			end = max(h.Page, m.heads[i+1].Page-1)
+		}
+		if err := b.sql(`INSERT INTO sections (id, version_id, title, page, end_page, level, position) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+			uuid.NewString(), m.version, h.Title, h.Page, end, h.Level, i); err != nil {
+			return err
+		}
+	}
+	runs, err := json.Marshal([]pagenum.Run{{From: 1, Offset: 0}})
+	if err != nil {
+		return err
+	}
+	problems := []byte("null")
+	if m.textbook {
+		problems, err = json.Marshal(probnum.Style{
+			Form: probnum.FormChapter, Where: probnum.WhereChapter, Heading: "Problems", Sure: true,
+			Example: &probnum.Example{Label: "2.1", Page: min(4, m.entry.Pages)},
+		})
+		if err != nil {
+			return err
+		}
+	}
+	if err := b.sql(`UPDATE versions SET title = ?, textbook = ?, page_runs = ?, problems = ?, pages_read = page_count WHERE id = ?`,
+		title, m.textbook, string(runs), string(problems), m.version); err != nil {
+		return err
+	}
+	if err := b.done(change.ResourceVersion, m.version, m.at); err != nil {
+		return err
+	}
+	return b.addCalls(change.ResourceVersion, m.version, step.NameContents, m.at, importCalls)
+}
+
+// done marks every step of a thing done, on its inputs as they are.
+func (b *sample) done(kind change.Resource, id string, at time.Time) error {
+	rows, err := b.store.DB.QueryContext(b.ctx, `SELECT name FROM steps WHERE subject_kind = ? AND subject_id = ?`, kind, id)
+	if err != nil {
+		return err
+	}
+	var names []step.Name
+	for rows.Next() {
+		var n step.Name
+		if err := rows.Scan(&n); err != nil {
+			cleanup.Close(rows)
+			return err
+		}
+		names = append(names, n)
+	}
+	cleanup.Close(rows)
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	for i, n := range names {
+		hash, err := b.steps.InputHash(b.ctx, kind, id, n)
+		if err != nil {
+			return err
+		}
+		from := at.Add(time.Duration(i) * 20 * time.Second)
+		if err := b.sql(`UPDATE steps SET state = 'done', attempts = 1, input_hash = ?, started_at = ?, ended_at = ? WHERE subject_kind = ? AND subject_id = ? AND name = ?`,
+			hash, db.At(from), db.At(from.Add(20*time.Second)), kind, id, n); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// problem is one problem of a sample assignment and how it stands.
+type problem struct {
+	text   string
+	state  string // found (the default), typed, missing or waiting
+	figure bool
+	done   bool
+}
+
+const (
+	typed   = "typed"
+	missing = "missing"
+	waiting = "waiting"
+)
+
+// addSets adds a course's assignments. every gives it each kind: one in
+// progress, one all done, one turned in and one with a problem in each
+// state; else it has one in progress and one with no problems.
+func (b *sample) addSets(course string, m shelved, every bool) error {
+	day := func(d int) string { return b.now.AddDate(0, 0, d).Format("2006-01-02") }
+	progress := []problem{{text: "Problem 2.1", figure: true, done: true}, {text: "Problem 2.2", figure: true}, {text: "Problem 2.3"}, {text: "Problem 3.4"}}
+	allDone := []problem{{text: "Problem 1.1", done: true}, {text: "Problem 1.2", figure: true, done: true}, {text: "Problem 1.5", done: true}}
+	type set struct {
+		title    string
+		due      int
+		turnedIn bool
+		problems []problem
+	}
+	sets := []set{{"Problem set 2", 2, false, progress}, {"Problem set 3", 9, false, nil}}
+	if every {
+		sets = []set{
+			{"Problem set 0", -8, true, allDone},
+			{"Problem set 1", 1, false, allDone},
+			{"Problem set 2", 3, false, progress},
+			{"Problem set 3 (every state)", 10, false, []problem{
+				{text: "Problem 4.1", figure: true},
+				{text: "Explain in your own words why a kettle's collar must be re-silvered.", state: typed},
+				{text: "Problem 9.99", state: missing},
+				{text: "Problem 4.2", state: waiting},
+			}},
+		}
+	}
+	for i, s := range sets {
+		ago := time.Duration(len(sets)-i) * 6 * time.Hour
+		id, err := b.act("set.add", in{"courseId": course, "title": s.title, "due": day(s.due)}, "sets.created_at", ago)
+		if err != nil {
+			return err
+		}
+		if err := b.addProblems(id, m, s.problems, b.now.Add(-ago)); err != nil {
+			return fmt.Errorf("%s: %w", s.title, err)
+		}
+		if s.turnedIn {
+			if _, err := b.act("set.turn_in", in{"id": id, "turnedIn": true}, ""); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func (b *sample) addProblems(setID string, m shelved, ps []problem, at time.Time) error {
+	if len(ps) == 0 {
+		return b.done(change.ResourceSet, setID, at)
+	}
+	drafts := []in{}
+	for _, p := range ps {
+		drafts = append(drafts, in{"text": p.text, "find": p.state != typed})
+	}
+	if _, err := b.act("question.add", in{"setId": setID, "drafts": drafts}, ""); err != nil {
+		return err
+	}
+	rows, err := b.store.DB.QueryContext(b.ctx, `SELECT id FROM questions WHERE set_id = ? ORDER BY position`, setID)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			cleanup.Close(rows)
+			return err
+		}
+		ids = append(ids, id)
+	}
+	cleanup.Close(rows)
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if len(ids) != len(ps) {
+		return fmt.Errorf("%d problems became %d", len(ps), len(ids))
+	}
+	left := false
+	for i, p := range ps {
+		if err := b.sql(`UPDATE questions SET difficulty = ? WHERE id = ?`, 1+(i*2)%5, ids[i]); err != nil {
+			return err
+		}
+		switch p.state {
+		case waiting:
+			// Its steps are left to run: with no key saved, on the key.
+			left = true
 			continue
+		case missing:
+			if err := b.notFound(ids[i], p, at); err != nil {
+				return err
+			}
+			continue
+		case typed:
+		default:
+			if err := b.found(ids[i], m, p, i); err != nil {
+				return err
+			}
 		}
-		if err := addHomework(ctx, d, b, now, at); err != nil {
-			return fmt.Errorf("%s: %w", b.id, err)
-		}
-	}
-	// Two answered turns on the first book. They carry what real answers do,
-	// so what real data makes jump can jump here: inline math, a fraction, a
-	// matrix and an equation on its own line, a derivation, a callout, and
-	// paragraphs long enough to wrap.
-	for i, t := range turnAnswers {
-		id := fmt.Sprintf("fx-turn-%d", i+1)
-		at := now.Add(-time.Duration(5-i) * time.Hour)
-		if _, err := d.ExecContext(ctx, `INSERT INTO turns (id, book_id, question, answer, state, created_at, updated_at) VALUES (?, 'fx-digital', ?, ?, 'done', ?, ?)`,
-			id, t.question, blocks(t.answer), at.Format(time.RFC3339), at.Format(time.RFC3339)); err != nil {
+		if err := b.done(change.ResourceQuestion, ids[i], at); err != nil {
 			return err
 		}
-		if err := addCalls(ctx, d, "turn", id, at, turnCalls); err != nil {
-			return err
+		if p.state != typed {
+			if err := errors.Join(b.addCalls(change.ResourceQuestion, ids[i], step.NameFind, at, findCalls),
+				b.addCalls(change.ResourceQuestion, ids[i], step.NameFigures, at, figureCalls)); err != nil {
+				return err
+			}
+		}
+		if p.done {
+			if _, err := b.act("question.done", in{"id": ids[i], "done": true}, ""); err != nil {
+				return err
+			}
 		}
 	}
-	if err := addStudy(ctx, d, now); err != nil {
+	if left {
+		// The ranking waits for every find.
+		return nil
+	}
+	if err := b.done(change.ResourceSet, setID, at); err != nil {
 		return err
 	}
-	// No key: the settings table is left without one, which is how a fresh
-	// install looks.
+	return b.addCalls(change.ResourceSet, setID, step.NameRank, at, rankCalls)
+}
+
+// found writes the find a problem has, on a page of the material with its
+// words boxed, and its figure and how it reads.
+func (b *sample) found(id string, m shelved, p problem, i int) error {
+	page := min(3+i%3, m.entry.Pages)
+	label := strings.TrimPrefix(p.text, "Problem ")
+	figures := []in{}
+	boxes := []in{{"page": page, "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.12, "kind": "text"}}
+	said := "Use the chapter to explain the result, and say which reading you relied on."
+	if p.figure {
+		figures = []in{{"label": "Figure " + label, "rect": in{"x": 0.1, "y": 0.24, "w": 0.8, "h": 0.2}}}
+		boxes = append(boxes, in{"page": page, "x": 0.1, "y": 0.24, "w": 0.8, "h": 0.2, "kind": "figure"})
+		said = "For the arrangement in Figure " + label + ", find the collar's reading and say when it must next be re-silvered."
+	}
+	vals := make([]string, 0, 3)
+	for _, v := range []any{boxes, figures, []doc.Run{{T: said}}} {
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		vals = append(vals, string(raw))
+	}
+	if err := b.sql(`INSERT INTO finds (id, question_id, version_id, page, label, boxes, figures, statement) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		uuid.NewString(), id, m.version, page, label, vals[0], vals[1], vals[2]); err != nil || !p.figure {
+		return err
+	}
+	lines, err := json.Marshal([][]doc.Run{{{T: "The collar meter reads 0.37 karsts."}}, {{T: "The kettle is moored at 40 fathoms."}}})
+	if err != nil {
+		return err
+	}
+	doubts, err := json.Marshal([][]doc.Run{{{T: "Whether the striker is above or below the collar."}}})
+	if err != nil {
+		return err
+	}
+	return b.sql(`INSERT INTO readings (id, question_id, lines, doubts) VALUES (?, ?, ?, ?)`, uuid.NewString(), id, string(lines), string(doubts))
+}
+
+// notFound fails a problem's find as the finder would.
+func (b *sample) notFound(id string, p problem, at time.Time) error {
+	entry, ok := errs.Lookup("work.not_found")
+	if !ok {
+		return errors.New("no work.not_found in the error catalog")
+	}
+	view := errs.Resolve(entry.New("name", "problem "+strings.TrimPrefix(p.text, "Problem ")))
+	view.Incident = errs.NewIncident()
+	raw, err := json.Marshal(view)
+	if err != nil {
+		return err
+	}
+	hash, err := b.steps.InputHash(b.ctx, change.ResourceQuestion, id, step.NameFind)
+	if err != nil {
+		return err
+	}
+	if err := b.sql(`INSERT INTO incidents (id, error, kind, subject_kind, subject_id, course_id, set_id, step_id, born, first_at, last_at)
+		SELECT ?, ?, 'cant', 'question', q.id, t.course_id, t.id, s.id, 'step', ?, ? FROM questions q JOIN sets t ON t.id = q.set_id
+		JOIN steps s ON s.subject_kind = 'question' AND s.subject_id = q.id AND s.name = ? WHERE q.id = ?`,
+		view.Incident, string(raw), db.At(at), db.At(at), step.NameFind, id); err != nil {
+		return err
+	}
+	return b.sql(`UPDATE steps SET state = 'failed', attempts = 1, input_hash = ?, incident_id = ?, started_at = ?, ended_at = ?
+		WHERE subject_kind = 'question' AND subject_id = ? AND name = ?`, hash, view.Incident, db.At(at), db.At(at), id, step.NameFind)
+}
+
+// addTurns adds two answered questions to a course's Ask. They carry what
+// real answers do, so every block has somewhere to be looked at: inline
+// math, a fraction, a matrix and an equation on its own line, a derivation,
+// a callout, and paragraphs long enough to wrap.
+func (b *sample) addTurns(course string, m shelved) error {
+	tools := `[{"tool":"search","label":"Searched 'Voss Register'","after":0},{"tool":"read_pages","label":"Read page 3","after":0}]`
+	for i, t := range turnAnswers {
+		at := b.now.Add(-time.Duration(5-i) * time.Hour)
+		id, answer := uuid.NewString(), ""
+		if err := b.store.Write(b.ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+			if _, err := tx.ExecContext(b.ctx, `INSERT INTO turns (id, course_id, question, version_id, tools, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+				id, course, t.question, m.version, tools, db.At(at)); err != nil {
+				return err
+			}
+			var err error
+			if answer, err = document.Create(b.ctx, tx, change.ResourceTurn, id); err != nil {
+				return err
+			}
+			if _, err := tx.ExecContext(b.ctx, `UPDATE turns SET answer_id = ? WHERE id = ?`, answer, id); err != nil {
+				return err
+			}
+			return b.steps.Start(b.ctx, tx, change.ResourceTurn, id)
+		}); err != nil {
+			return err
+		}
+		w := b.back.Documents.Write(b.ctx, answer, doc.Options{Mode: doc.Ask, PageCount: m.entry.Pages})
+		w.Feed(t.answer + "\n")
+		w.Finish()
+		if err := errors.Join(w.Done(), b.done(change.ResourceTurn, id, at), b.addCalls(change.ResourceTurn, id, step.NameAnswer, at, turnCalls)); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (b *sample) addMemories(course string) error {
+	for _, text := range []string{"Write complex numbers in polar form.", "Our professor calls the collar reading \"the karst\"."} {
+		if _, err := b.act("memory.add", in{"courseId": course, "text": text}, ""); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -229,241 +639,38 @@ var turnAnswers = []struct{ question, answer string }{
 	},
 }
 
-func sections(hs []head, pages int) []section {
-	out := make([]section, len(hs))
-	for i, h := range hs {
-		end := pages
-		if i+1 < len(hs) {
-			end = hs[i+1].Page - 1
-		}
-		if end < h.Page {
-			end = h.Page
-		}
-		out[i] = section{h.Title, h.Level, h.Page, end}
-	}
-	return out
-}
-
-func addBook(ctx context.Context, d *sql.DB, dir string, b book, sha string, at time.Time) error {
-	ts := at.Format(time.RFC3339)
-	src := filepath.Join("testdata", b.file)
-	dst := filepath.Join(dir, "books", b.id+".pdf")
-	if err := copyFile(src, dst); err != nil {
-		return err
-	}
-	if _, err := d.ExecContext(ctx, `INSERT INTO books (id, sha256, title, author, page_count, page_width, page_height, kind, state, created_at, updated_at)
-		VALUES (?, ?, ?, ?, ?, 612, 792, ?, 'ready', ?, ?)`, b.id, sha, b.title, b.author, b.pages, b.kind, ts, ts); err != nil {
-		return err
-	}
-	text, err := pdf.Text(ctx, src)
-	if err != nil {
-		return fmt.Errorf("pdftotext: %w", err)
-	}
-	pages := strings.Split(text, "\f")
-	for n := 1; n <= b.pages; n++ {
-		t, status := "", "blank"
-		if n <= len(pages) {
-			if t = strings.TrimSpace(pages[n-1]); t != "" {
-				status = "text"
-			}
-		}
-		if _, err := d.ExecContext(ctx, `INSERT INTO pages (book_id, number, text, status) VALUES (?, ?, ?, ?)`, b.id, n, t, status); err != nil {
-			return err
-		}
-	}
-	for i, s := range b.sections {
-		if _, err := d.ExecContext(ctx, `INSERT INTO sections (book_id, ord, level, title, start_page, end_page) VALUES (?, ?, ?, ?, ?, ?)`,
-			b.id, i+1, s.level, s.title, s.start, s.end); err != nil {
-			return err
-		}
-	}
-	return addCalls(ctx, d, "book", b.id, at, importCalls)
-}
-
-// addHomework adds a set that is due and one turned in, each with four
-// questions: three with a written guide and one unwritten (the finished and turned-in sets have all four written and done).
-// A homework set of the fixture and what it holds.
-type set struct {
-	id, title, due, turnedIn string
-	finished                 bool // every question marked done
-	// states gives each question its own state (one set shows every state a
-	// question can be in); empty means ready, and the third unwritten unless
-	// finished.
-	states []string
-}
-
-// addHomework adds the sets each book is given (see main): the digital book
-// has every variant of a set and of the homework list, the flat one has no
-// turned-in set (an "active" list) and an empty set.
-func addHomework(ctx context.Context, d *sql.DB, b book, now, at time.Time) error {
-	suffix := strings.TrimPrefix(b.id, "fx-")
-	day := func(h int) string { return now.Add(time.Duration(h) * time.Hour).Format("2006-01-02") }
-	due := set{id: "fx-hw-" + suffix + "-due", title: "Problem set 2", due: day(36)}
-	finished := set{id: "fx-hw-" + suffix + "-finished", title: "Problem set 1", due: day(12), finished: true}
-	turnedIn := set{id: "fx-hw-" + suffix + "-done", title: "Problem set 0", due: day(-72), turnedIn: now.Add(-70 * time.Hour).Format(time.RFC3339), finished: true}
-	// One question in each state the engine can leave it in. Nothing is
-	// running: a queued or working one just stays so.
-	everyState := set{id: "fx-hw-" + suffix + "-states", title: "Problem set 3 (every state)", due: day(60),
-		states: []string{"ready", "unwritten", "pending", "writing", "failed"}}
-	empty := set{id: "fx-hw-" + suffix + "-empty", title: "Problem set 4 (empty)", due: day(84), states: []string{}}
-	sets := []set{due, finished, turnedIn, everyState}
-	if b.id == "fx-flat" {
-		sets = []set{due, finished, empty}
-	}
-	guide := blocks(`{"type":"para","text":"Start from the definition on the page the problem points to."}
-{"type":"derivation","steps":[{"tex":"a + b = c","why":"The two parts make the whole."}]}
-{"type":"answer","text":"c"}`)
-	hint := blocks(`{"type":"hint","text":"Look for the definition the problem leans on."}`)
-	ts := at.Format(time.RFC3339)
-	for si, s := range sets {
-		if _, err := d.ExecContext(ctx, `INSERT INTO homework (id, book_id, title, due_date, turned_in_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-			s.id, b.id, s.title, s.due, s.turnedIn, ts, ts); err != nil {
-			return err
-		}
-		states := s.states
-		if states == nil {
-			states = []string{"ready", "ready", "unwritten", "ready"}
-			if s.finished {
-				states[2] = "ready"
-			}
-		}
-		for i, state := range states {
-			n := i + 1
-			qid := fmt.Sprintf("%s-q%d", s.id, n)
-			label := fmt.Sprintf("%d.%d", si+1, n)
-			text := fmt.Sprintf("Problem %s: use the book to explain the result.", label)
-			hnt, walk := hint, guide
-			if state != "ready" {
-				hnt, walk = "[]", "[]"
-			}
-			// The first two questions of a set show a figure cropped from the
-			// problem's page, with a caption, as a book's problems do.
-			figs := "[]"
-			if n <= 2 {
-				figs = fmt.Sprintf(`[{"label":"Figure %s: the arrangement the problem describes","rect":{"x":0.1,"y":0.15,"w":0.8,"h":0.3}}]`, label)
-			}
-			// The current question of an unfinished set has its hint open: a
-			// figure and an open help panel, the tallest a question gets.
-			revealed := "[]"
-			if n == 1 && !s.finished {
-				revealed = `["hint"]`
-			}
-			doneAt, failed, activity := "", "", ""
-			if s.finished {
-				doneAt = ts
-			}
-			switch state {
-			case "failed":
-				failed = errs.Stored{
-					Chain:  []string{"homework.question_failed"},
-					Params: map[string]string{"step": "write the guide for", "name": label},
-				}.Marshal()
-			case "writing":
-				activity = "Getting started…"
-			}
-			if _, err := d.ExecContext(ctx, `INSERT INTO questions (id, homework_id, position, text, in_book, label, statement, page, figures, revealed, hint, walkthrough, state, error, activity, difficulty, done_at, created_at, updated_at)
-				VALUES (?, ?, ?, ?, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-				qid, s.id, n, text, label, statement(text), 1+n%b.pages, figs, revealed, hnt, walk, state, failed, activity, 1+n%5, doneAt, ts, ts); err != nil {
-				return err
-			}
-			if state == "ready" {
-				if err := addCalls(ctx, d, "question", qid, at, questionCalls); err != nil {
-					return err
-				}
-			}
-		}
-		if err := addCalls(ctx, d, "set", s.id, at, setCalls); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func copyFile(src, dst string) error {
-	in, err := os.Open(src)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = in.Close() }()
-	out, err := os.Create(dst)
-	if err != nil {
-		return err
-	}
-	_, err = io.Copy(out, in)
-	return errors.Join(err, out.Close())
-}
-
-// blocks parses model-format lines into the JSON array a guide or an answer
-// is stored as.
-func blocks(text string) string {
-	out := []json.RawMessage{}
-	p := doc.NewParser(context.Background(), doc.Options{Mode: doc.Ask}, doc.Handler{
-		Block: func(b doc.Block, _ bool) { out = append(out, json.RawMessage(b)) },
-	})
-	p.Feed(text + "\n")
-	p.Finish()
-	b, _ := json.Marshal(out)
-	return string(b)
-}
-
-func statement(text string) string {
-	b, _ := json.Marshal([]doc.Run{{T: text}})
-	return string(b)
-}
-
-// A call the fixture records: real-shaped, never made.
+// A call the sample records: real-shaped, never made.
 type call struct {
-	stage, run string
-	after      time.Duration
-	ms         int64
-	in, out    int
-	reasoning  int
-	cached     int
-	cost       float64
-	tools      string
+	after     time.Duration
+	ms        int64
+	in, out   int
+	reasoning int
+	cached    int
+	cost      float64
 }
-
-const model = "anthropic/claude-haiku-5.5"
 
 var (
-	questionCalls = []call{
-		{"Find", "r1", 0, 2100, 8200, 1212, 0, 0, 0.0004, ""},
-		{"Guide", "r1", time.Minute, 7000, 7000, 1800, 1400, 5000, 0.0018, "search_pages,read_page"},
-		{"Guide", "r1", 2 * time.Minute, 6200, 9100, 2100, 1700, 6500, 0.0021, ""},
+	findCalls   = []call{{0, 2100, 8200, 212, 0, 0, 0.0004}, {3 * time.Second, 1900, 5100, 160, 0, 2000, 0.0003}}
+	figureCalls = []call{{0, 1700, 2400, 140, 0, 0, 0.0002}, {0, 1800, 2400, 151, 0, 0, 0.0002}, {0, 1600, 2400, 133, 0, 0, 0.0002}}
+	rankCalls   = []call{{0, 1300, 1400, 88, 0, 0, 0.0003}}
+	turnCalls   = []call{
+		{0, 3100, 3000, 240, 180, 0, 0.0007},
+		{4 * time.Second, 3600, 4800, 310, 220, 2600, 0.0006},
+		{8 * time.Second, 6800, 6100, 920, 400, 4400, 0.0012},
 	}
-	setCalls  = []call{{"Rank", "rk", 0, 1300, 1400, 88, 0, 0, 0.0003, ""}}
-	turnCalls = []call{
-		{"Round 1", "t1", 0, 3100, 3000, 240, 180, 0, 0.0007, "search_pages"},
-		{"Round 2", "t1", time.Minute, 3600, 4800, 310, 220, 2600, 0.0006, "read_page"},
-		{"Round 3", "t1", 2 * time.Minute, 6800, 6100, 920, 400, 4400, 0.0012, ""},
-	}
-	importCalls = []call{
-		{"Naming", "im", 0, 2700, 4600, 300, 0, 0, 0.0006, ""},
-		{"Contents", "im", time.Minute, 13000, 23000, 3600, 2000, 0, 0.0032, ""},
-	}
+	importCalls = []call{{0, 2700, 4600, 300, 0, 0, 0.0006}, {time.Minute, 13000, 23000, 3600, 2000, 0, 0.0032}}
 )
 
-func nullZero(n int) any {
-	if n == 0 {
-		return nil
+// addCalls records what a step's work cost.
+func (b *sample) addCalls(kind change.Resource, id string, name step.Name, at time.Time, cs []call) error {
+	model := llm.Reader.Model
+	if name == step.NameAnswer || name == step.NameContents {
+		model = llm.Writer.Model
 	}
-	return n
-}
-
-func nullIf(s string) any {
-	if s == "" {
-		return nil
-	}
-	return s
-}
-
-func addCalls(ctx context.Context, d *sql.DB, subject, id string, at time.Time, cs []call) error {
 	for _, c := range cs {
-		_, err := d.ExecContext(ctx, `INSERT INTO calls (at, subject_type, subject_id, model, answered, ms, prompt_tokens, completion_tokens, cost, host, session, error,
-				stage, run, tools, reasoning_tokens, cached_tokens) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, ?, ?, ?, ?, ?)`,
-			at.Add(c.after).Format(time.RFC3339), subject, id, model, model, c.ms, c.in, c.out, c.cost,
-			c.stage, c.run, nullIf(c.tools), nullZero(c.reasoning), nullZero(c.cached))
-		if err != nil {
+		if err := b.sql(`INSERT INTO calls (step_id, attempt, at, model, answered, ms, prompt_tokens, completion_tokens, reasoning_tokens, cached_tokens, cost, counted)
+			SELECT id, 1, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1 FROM steps WHERE subject_kind = ? AND subject_id = ? AND name = ?`,
+			db.At(at.Add(c.after)), model, model, c.ms, c.in, c.out, c.reasoning, c.cached, c.cost, kind, id, name); err != nil {
 			return err
 		}
 	}
@@ -478,32 +685,30 @@ func weekStart(now time.Time) time.Time {
 	return d.AddDate(0, 0, -((int(d.Weekday()) + 6) % 7))
 }
 
-// addStudy adds this week's study time on two books, so Home draws its week
-// (the stat tiles and the bar split by book). The real test library has no
-// activity by design. The stretches sit between the week's start and now,
-// squeezed together when little of the week has passed, so they are always
-// inside the week the app asks for.
-func addStudy(ctx context.Context, d *sql.DB, now time.Time) error {
+// addStudy adds this week's study time in two courses, so Home draws its
+// week. The stretches sit between the week's start and now, squeezed
+// together when little of the week has passed, so they are always inside
+// the week the app asks for.
+func (b *sample) addStudy(first, second string) error {
 	stretches := []struct {
-		book, kind string
-		ago, mins  float64 // minutes before now it started, and its length
+		course, kind string
+		ago, mins    float64 // minutes before now it started, and its length
 	}{
-		{"fx-digital", "homework", 150, 40},
-		{"fx-digital", "reading", 100, 25},
-		{"fx-digital", "asking", 60, 10},
-		{"fx-flat", "reading", 45, 30},
+		{first, "homework", 150, 40},
+		{first, "reading", 100, 25},
+		{first, "asking", 60, 10},
+		{second, "reading", 45, 30},
 	}
 	const need = 200 // minutes the layout above spans, with room to spare
 	scale := 1.0
-	if span := now.Sub(weekStart(now)).Minutes(); span < need {
+	if span := b.now.Sub(weekStart(b.now)).Minutes(); span < need {
 		scale = span / need
 	}
 	mins := func(m float64) time.Duration { return time.Duration(m * scale * float64(time.Minute)) }
-	for i, st := range stretches {
-		started := now.Add(-mins(st.ago))
-		ended := started.Add(mins(st.mins))
-		if _, err := d.ExecContext(ctx, `INSERT INTO study (id, book_id, kind, started, ended) VALUES (?, ?, ?, ?, ?)`,
-			fmt.Sprintf("fx-study-%d", i+1), st.book, st.kind, started.UTC().Format(time.RFC3339Nano), ended.UTC().Format(time.RFC3339Nano)); err != nil {
+	for _, st := range stretches {
+		from := b.now.Add(-mins(st.ago))
+		if err := b.sql(`INSERT INTO study (id, course_id, kind, started, ended) VALUES (?, ?, ?, ?, ?)`,
+			uuid.NewString(), st.course, st.kind, db.At(from), db.At(from.Add(mins(st.mins)))); err != nil {
 			return err
 		}
 	}

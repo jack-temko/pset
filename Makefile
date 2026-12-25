@@ -2,7 +2,7 @@
 # Vite with /api proxied. Go lives in /usr/local/go/bin, nvm's node first.
 export PATH := $(HOME)/.nvm/versions/node/v24.18.0/bin:$(PATH):/usr/local/go/bin
 
-.PHONY: dev test-library seed gen check-gen katex-check fmt fmt-check lint test check build release jumps jumps-check
+.PHONY: dev test-library seed sample gen check-gen katex-check fmt fmt-check lint test check build release jumps jumps-check
 
 dev:
 	go run ./tools/dev
@@ -21,6 +21,11 @@ test-library:
 
 seed:
 	go run ./tools/testlib seed .dev/data
+
+# A sample library on the new backend, no key and no model call: every state
+# of every screen to look at (tools/fixturelib).
+sample:
+	go run ./tools/fixturelib .dev/data
 
 # Fails when a wire.go changed and the generated TS wasn't committed.
 check-gen: gen

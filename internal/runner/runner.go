@@ -400,6 +400,17 @@ func (r *Runner) closeStopped(ctx context.Context, tx *sql.Tx) error {
 // subject removed), the step runs again.
 func Stopped(ctx context.Context) bool { return errors.Is(context.Cause(ctx), errStopped) }
 
+// InputHash is what a step's inputs hash to now, "" for a step with none. A
+// tool that writes a step's results itself (tools/fixturelib) keeps it on
+// the step, or the first change to its subject would run it again.
+func (r *Runner) InputHash(ctx context.Context, kind change.Resource, id string, name step.Name) (string, error) {
+	h, _, ok := r.handler(kind, name)
+	if !ok || h.Input == nil {
+		return "", nil
+	}
+	return h.Input(ctx, r.store.DB, id)
+}
+
 // Changed is called after a subject's inputs changed and committed (a note
 // edited, a reading corrected): every done step whose inputs no longer hash
 // the same goes out of date, or runs again if it is eager. So does a failed
