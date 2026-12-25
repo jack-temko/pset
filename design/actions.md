@@ -6,9 +6,14 @@ Everything a student can do, as the catalog declares it. Each runs through `POST
 
 35 actions.
 31 actions.
+39 actions.
 
 | Id | Name | Key | Needs | Undoable | Costs |
 |---|---|---|---|---|---|
+| `ask.clear` | Clear conversation |  |  | yes |  |
+| `ask.retry` | Answer again |  | `key` |  | yes |
+| `ask.send` | Ask |  | `key` |  | yes |
+| `ask.stop` | Stop answering |  |  |  |  |
 | `course.add` | Add course |  |  | yes |  |
 | `course.remove` | Remove course |  |  | yes |  |
 | `course.rename` | Rename course |  |  | yes |  |

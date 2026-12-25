@@ -335,6 +335,12 @@ GET  /api/versions/{id}/pages/{n}/image?w=   a page of a version (current or not
                               JPEG, cached for good: a version never changes
 GET  /api/courses/{id}/sets   a course's sets, due soonest first, undated last
 GET  /api/courses/{id}/memories   how the student wants answers in it, newest first
+GET  /api/courses/{id}/turns   the course's conversation with Ask, oldest first
+GET  /api/turns/{id}          one question: what it was about, its pictures, the tools
+                              used, what was remembered, its step
+POST /api/images              multipart, field file -> {id, ratio}: a picture for a
+                              question not sent yet (kept a day unless it is)
+GET  /api/images/{id}         it, as a JPEG
 GET  /api/sets                every course's sets not turned in, for Home
 GET  /api/sets/{id}           a set's detail: its questions in order, their finds
                               and their figures' readings
@@ -447,6 +453,32 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   new document has a whole block that could be read (not one kept as its source),
   and a round given up, or an end before that, leaves or puts back what was there.
   Its model rounds are saved with it until it is done, never sent to the page.
+
+- **Ask** (`internal/turn`, track 6; the name `ask` is the old package's until the
+  cut-over): one conversation per course. A question (`ask.send`) makes a turn, its
+  answer's document and its one step, `answer`, in one write; while one is being
+  answered another is refused (`turn.still_answering`), nothing queues. The step is
+  the old tutor's loop, prompt and model unchanged (`internal/agent`, exported from
+  `internal/ask/craft.go`), its reply going through `document.Writer`; it has its own
+  limit on the runner, so it never waits behind guides. It always starts from the
+  question: closing PSet part way writes it again.
+  - The prompt has one textbook, cited as `[p. N]`: the one the problem asked about
+    was found in, else the last question's, else the course's main one, kept on the
+    turn as `versionId`, which its citations are pages of. When the course has other
+    materials the prompt also lists them, with two tools more
+    (`search_materials`, `read_material`: text only, named in words, never cited). A
+    course with one textbook sends exactly the old prompt and tools.
+  - `tools` keeps each tool's line and how many blocks were written before it
+    (`after`); the one running is the step's activity. `remembered` keeps what Ask
+    saved and the action that did, for its Undo.
+  - Stop (`ask.stop`) keeps what was written: the step and the document are both
+    `stopped`, with no incident. A failure keeps it too, with one. Try again
+    (`ask.retry`) writes either over from the start.
+  - Clear (`ask.clear`) removes the conversation's turns as one undoable action; the
+    answer being written pauses, and Undo has it written again. Memories stay.
+  - Pictures are kept in the store as upright JPEGs at most 2000 px a side
+    (`images`, unlogged, gone with their turn). The model sees a question's own; later
+    questions are only told there was one.
 
 - **Editing a problem** (`question.edit`, track 5b): its text, whether it is
   looked up or written out, and the page the student pins it to. The find's input

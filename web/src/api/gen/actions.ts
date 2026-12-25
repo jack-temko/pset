@@ -4,9 +4,14 @@ import type * as course from './course';
 import type * as incident from './incident';
 import type * as material from './material';
 import type * as remember from './remember';
+import type * as turn from './turn';
 import type * as work from './work';
 
 export type ActionId =
+  | "ask.clear"
+  | "ask.retry"
+  | "ask.send"
+  | "ask.stop"
   | "course.add"
   | "course.remove"
   | "course.rename"
@@ -44,6 +49,34 @@ export type ActionId =
 ;
 
 export const ACTIONS: Record<ActionId, Entry> = {
+  "ask.clear": {
+    id: "ask.clear",
+    name: "Clear conversation",
+    needs: [],
+    undoable: true,
+    costs: false,
+  },
+  "ask.retry": {
+    id: "ask.retry",
+    name: "Answer again",
+    needs: ["key"],
+    undoable: false,
+    costs: true,
+  },
+  "ask.send": {
+    id: "ask.send",
+    name: "Ask",
+    needs: ["key"],
+    undoable: false,
+    costs: true,
+  },
+  "ask.stop": {
+    id: "ask.stop",
+    name: "Stop answering",
+    needs: [],
+    undoable: false,
+    costs: false,
+  },
   "course.add": {
     id: "course.add",
     name: "Add course",
@@ -286,6 +319,10 @@ export const ACTIONS: Record<ActionId, Entry> = {
 
 // What each action takes: the body of POST /api/actions/{action}.
 export interface ActionInputs {
+  "ask.clear": turn.Clear;
+  "ask.retry": turn.Retry;
+  "ask.send": turn.Send;
+  "ask.stop": turn.Stop;
   "course.add": course.Add;
   "course.remove": course.Remove;
   "course.rename": course.Rename;

@@ -148,6 +148,10 @@ export type ErrorId =
   | "study.bad_times"
   | "study.not_homework"
   | "study.unknown_kind"
+  | "turn.image_too_large"
+  | "turn.not_an_image"
+  | "turn.still_answering"
+  | "turn.too_many_images"
   | "update.already_installing"
   | "update.check_unreachable"
   | "update.download_failed"
@@ -1252,6 +1256,34 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     scope: "field",
     status: 422,
     owner: "study",
+  },
+  "turn.image_too_large": {
+    what: "That picture is too large.",
+    fix: "Send one under 20 MB and 50 megapixels.",
+    scope: "field",
+    status: 422,
+    owner: "turn",
+  },
+  "turn.not_an_image": {
+    what: "That isn't a picture PSet can read.",
+    fix: "Send a PNG, JPEG, GIF or WebP.",
+    scope: "field",
+    status: 422,
+    owner: "turn",
+  },
+  "turn.still_answering": {
+    what: "Ask is still answering.",
+    why: "It answers one question at a time in a course.",
+    fix: "Stop it, or wait until it is done.",
+    scope: "inline",
+    status: 409,
+    owner: "turn",
+  },
+  "turn.too_many_images": {
+    what: "Send {max} pictures at most with a question.",
+    scope: "field",
+    status: 422,
+    owner: "turn",
   },
   "update.already_installing": {
     what: "An update is already being installed.",

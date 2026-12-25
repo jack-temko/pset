@@ -8,18 +8,18 @@ In progress. The decisions are in [backend-courses-grill.md](backend-courses-gri
 the order of work and the tracker. Branch
 `backend`, cut from `dev` on 2026-11-17 after track 0.
 
-| Track | What                                | Status                                      | Branch             |
-| ----- | ----------------------------------- | ------------------------------------------- | ------------------ |
-| 0     | Groundwork on `dev`                 | Done: the bar is measured, the test fix #95 | `flaky-go-test`    |
-| 1     | The contract                        | Done: #96                                   | `backend-contract` |
-| 2     | Schema, change log, events          | Done: #97                                   | `changelog`        |
-| 3     | The step runner                     | Done: #98                                   | `step-runner`      |
-| 4     | Courses and materials               | Built (#100); Jack measures (below)         | `material-import`  |
-| 5     | Work: sets, finds, readings, guides | Not started                                 |                    |
-| 6     | Ask                                 | Not started                                 |                    |
-| 7     | Undo, and the rest of the app       | 7a #99, 7b #101, 7c #102, 7d #103; 7d2      | `study-usage`      |
-| 8     | The web data layer and the screens  | Not started                                 |                    |
-| 9     | Cut over                            | Not started                                 |                    |
+| Track | What                                | Status                                      | Branch                         |
+| ----- | ----------------------------------- | ------------------------------------------- | ------------------------------ |
+| 0     | Groundwork on `dev`                 | Done: the bar is measured, the test fix #95 | `flaky-go-test`                |
+| 1     | The contract                        | Done: #96                                   | `backend-contract`             |
+| 2     | Schema, change log, events          | Done: #97                                   | `changelog`                    |
+| 3     | The step runner                     | Done: #98                                   | `step-runner`                  |
+| 4     | Courses and materials               | Built (#100); Jack measures (below)         | `material-import`              |
+| 5     | Work: sets, finds, readings, guides | Not started                                 |                                |
+| 6     | Ask                                 | Built: memory, then turns                   | `memory-on-store`, `ask-turns` |
+| 7     | Undo, and the rest of the app       | 7a #99, 7b #101, 7c #102, 7d #103; 7d2      | `study-usage`                  |
+| 8     | The web data layer and the screens  | Not started                                 |                                |
+| 9     | Cut over                            | Not started                                 |                                |
 
 ## Information
 
@@ -124,7 +124,9 @@ tool that reports its own cost, fix this in track 5).
   check in Settings, Try again on a waiting incident, and any model call that works.
   No background probe, so out of credit waits for Try again.
 - No Stop: a running step whose subject is removed pauses, and resumes if the
-  removal is undone. Ask's "stopped by you" is designed in track 6.
+  removal is undone. Track 6 added one for Ask (`Runner.Stop`): a step the student
+  stops is `stopped`, not failed: no incident, not run again by itself, a changed
+  input included; only being asked again runs it.
 - All eight conditions clear: a passing failure still failing after three tries
   waits on the provider; the readers, the data folder, the database and disk space
   are named from the raw cause (`condition.Cause`).
@@ -276,6 +278,10 @@ sheets; then web pages as text materials.
 - **Memory** (branch `memory-on-store`): built, `internal/remember`; see
   `design/backend.md`, "Memory". At the cut-over the old `internal/memory` goes and
   this package can take its name.
+- **Ask** (branch `ask-turns`): built, `internal/turn`; see `design/backend.md`,
+  "Ask". Left for later: Ask running the catalog's actions (only undoable and free
+  ones, C4), citing and looking at pages of materials other than the textbook, the "Not from your course" tag (K19), and an eval of answers on a real library. At the cut-over the old `internal/ask` service
+  goes; its prompt and limits (`prompt.go`, `craft.go`) move here.
 
 **7. Undo, and the rest.** Built ahead of 4 to 6, in four pull requests: 7a the
 action catalog, its route, Undo and the course actions; 7b places; 7c errors (the
