@@ -22,7 +22,9 @@ step makes lives in its own table.
   its state is `stopped` at once, its run is cancelled, what it made stays, and
   there is no incident. A handler asks `Stopped(ctx)` to tell it from PSet closing
   or a removed subject, after which the step runs again. A run that ends as Stop
-  lands stays stopped. `Ask` starts it over.
+  lands stays stopped. The handler's `Stopped` marks what the step was making, in
+  the same write as its state, again when the run ends, and at the next start if
+  PSet went away first. `Ask` starts it over, once that run has ended.
 - **Failure, by its catalog kind.** `passing`: tried again after 8 s, 30 s, 2 min,
   three tries in all; still failing, it waits on the condition its entry clears
   (the provider), or fails. `waiting_on_you`: the step waits on one incident per
