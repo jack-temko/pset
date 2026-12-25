@@ -748,9 +748,10 @@ question's context with the turn.
 
 ## Settings and data
 
-Settings live **in SQLite**, with everything else. Reset stops the
-queue, closes the database, empties the data directory, and reopens a
-fresh one: a fresh install. The API key is stored as plain text, as the
+Settings live **in SQLite**, with everything else. Reset stops
+every step (`runner.Halted`), empties the store in place to what a first launch
+makes (`store.Wipe`: the change log's numbers go on, so a page open in another
+tab reads everything again) and clears the data directory: a fresh install. The API key is stored as plain text, as the
 Settings screen already shows it.
 
 **Page scans render on demand**, per width bucket, cached under the data

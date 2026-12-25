@@ -3,6 +3,7 @@ package settings
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackt/pset/internal/change"
 	"github.com/jackt/pset/internal/cleanup"
 	"github.com/jackt/pset/internal/condition"
 	"github.com/jackt/pset/internal/db"
@@ -59,8 +61,9 @@ func newServer(t *testing.T) *server {
 	t.Cleanup(func() { cleanup.Close(st.DB) })
 	dial := &fakeDialer{}
 	svc := New(Config{
-		DB: d, Saved: st.DB, DataDir: dir, DBPath: path, Version: "1.2.3", Migrations: migs,
-		Dialer: dial, Library: fakeLibrary{}, Keep: []string{storePath},
+		DB: d, Store: st, StorePath: storePath, DataDir: dir, DBPath: path, Version: "1.2.3", Migrations: migs,
+		Dialer: dial, Library: fakeLibrary{},
+		Halted: func(_ context.Context, wipe func() error) error { return wipe() },
 	})
 	mux := http.NewServeMux()
 	svc.Routes(mux)
@@ -179,12 +182,17 @@ func TestErrors(t *testing.T) {
 func TestResetIsAFreshInstall(t *testing.T) {
 	s := newServer(t)
 	s.do(t, "PUT", "/api/settings", goodKey, nil)
+	bg := context.Background()
+	testx.Check(t, s.svc.c.Store.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
+		_, err := tx.Exec(`INSERT INTO courses (id, name, created_at, removed_at) VALUES ('c1', 'ECE 210', '1', ''), ('c2', 'Old', '1', '2')`)
+		return err
+	}))
 	testx.Check(t, os.MkdirAll(filepath.Join(s.dir, "cache", "pages"), 0o700))
 	testx.Check(t, os.WriteFile(filepath.Join(s.dir, "cache", "pages", "1.jpg"), []byte("x"), 0o600))
 
 	var counts ResetCounts
 	s.do(t, "GET", "/api/reset", nil, &counts)
-	if counts != (ResetCounts{3, 900}) {
+	if counts != (ResetCounts{Courses: 1, Books: 3, Pages: 900}) {
 		t.Fatalf("counts %+v", counts)
 	}
 	if code := s.do(t, "POST", "/api/reset", nil, nil); code != 204 {
@@ -201,20 +209,9 @@ func TestResetIsAFreshInstall(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(s.dir, "pset.db")); err != nil {
 		t.Fatal("reset removed the open database")
 	}
-}
-
-// The new backend's store, open beside the old database, is not Reset's.
-func TestResetLeavesTheDatabasesItIsToldToKeep(t *testing.T) {
-	s := newServer(t)
-	s.svc.c.Keep = []string{filepath.Join(s.dir, "store.db")}
-	for _, n := range []string{"store.db", "store.db-wal", "other.db"} {
-		testx.Check(t, os.WriteFile(filepath.Join(s.dir, n), []byte("x"), 0o600))
-	}
-	testx.Check(t, s.svc.Reset(context.Background()))
-	for n, want := range map[string]bool{"store.db": true, "store.db-wal": true, "other.db": false} {
-		if _, err := os.Stat(filepath.Join(s.dir, n)); (err == nil) != want {
-			t.Errorf("%s kept %v, want %v", n, err == nil, want)
-		}
+	s.do(t, "GET", "/api/reset", nil, &counts)
+	if counts.Courses != 0 {
+		t.Fatalf("%d courses survived reset", counts.Courses)
 	}
 }
 

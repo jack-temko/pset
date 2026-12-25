@@ -1213,3 +1213,43 @@ func TestARunnerStoppedWhileStartingReturnsNil(t *testing.T) {
 		t.Fatalf("a runner stopped while starting: %v", err)
 	}
 }
+
+// Halted has every step ended, and starts none, while it runs; then the
+// one it cut short runs again, no try spent.
+func TestHaltedRunsWithNoStepRunning(t *testing.T) {
+	e := newEnv(t, "s1", "s2")
+	var ran atomic.Int32
+	var going atomic.Int32
+	h := Handler{Name: stepA, Run: func(ctx context.Context, _ *Run) error {
+		going.Add(1)
+		defer going.Add(-1)
+		if ran.Add(1) == 1 {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}}
+	r := e.runner(map[string]int{"": 1}, h)
+	start(t, r)
+	e.begin(r, "s1")
+	e.wait("s1", stepA, step.StateRunning)
+	if err := r.Halted(bg, func() error {
+		e.begin(r, "s2")
+		r.Wake()
+		time.Sleep(50 * time.Millisecond)
+		if n := going.Load(); n != 0 {
+			t.Errorf("%d steps running while stopped", n)
+		}
+		if n := ran.Load(); n != 1 {
+			t.Errorf("a step started while stopped (%d runs)", n)
+		}
+		if got := e.step("s1", stepA); got.state != step.StateWaiting {
+			t.Errorf("the step cut short is %s", got.state)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.wait("s1", stepA, step.StateDone)
+	e.wait("s2", stepA, step.StateDone)
+}

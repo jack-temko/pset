@@ -109,6 +109,9 @@ type Runner struct {
 
 	dataDir string
 	wake    chan struct{}
+	// gate is held while steps are being started, and by Halted, so none
+	// starts while everything is stopped.
+	gate sync.Mutex
 
 	mu      sync.Mutex
 	running map[string]*running // by step id
@@ -544,6 +547,8 @@ type candidate struct {
 // steps it waits for done. Highest priority first, then oldest (D8: finds,
 // then readings, then guides, by the pipeline's order of creation).
 func (r *Runner) schedule(ctx context.Context) error {
+	r.gate.Lock()
+	defer r.gate.Unlock()
 	if err := r.pauseHidden(ctx); err != nil {
 		return err
 	}
@@ -693,6 +698,7 @@ func (r *Runner) start(ctx context.Context, c candidate, h *Handler) error {
 var (
 	errShutdown = fmt.Errorf("runner: shutting down")
 	errPaused   = fmt.Errorf("runner: its subject was removed")
+	errHalted   = fmt.Errorf("runner: every step stopped")
 )
 
 // pauseHidden stops the running steps whose subject was removed since they
@@ -722,6 +728,33 @@ func (r *Runner) pauseHidden(ctx context.Context) error {
 		r.mu.Unlock()
 	}
 	return errs.Database.Of(rows.Err())
+}
+
+// Halted runs fn with no step running and none starting: the running ones
+// are cancelled and have written how they ended. For Reset, which takes
+// the database from under them. What the runner remembers of it is read
+// again after, whether or not fn worked.
+func (r *Runner) Halted(ctx context.Context, fn func() error) error {
+	r.gate.Lock()
+	defer r.Wake()
+	defer r.gate.Unlock()
+	r.mu.Lock()
+	for _, run := range r.running {
+		run.cancel(errHalted)
+	}
+	r.mu.Unlock()
+	ended := make(chan struct{})
+	go func() { r.wg.Wait(); close(ended) }()
+	select {
+	case <-ended:
+	case <-ctx.Done():
+		return errs.Unexpected.Wrap(fmt.Errorf("runner: stop every step: %w", ctx.Err()))
+	}
+	err := fn()
+	r.mu.Lock()
+	clear(r.broken)
+	r.mu.Unlock()
+	return errors.Join(err, r.loadBroken(context.WithoutCancel(ctx)))
 }
 
 // later is a step's "not ready yet" (Later).
@@ -809,7 +842,7 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 				now, db.At(r.Now().Add(laterOf(err))), run.StepID)
 			return errs.Database.Of(err)
 		})
-	case cause == errShutdown || cause == errPaused: //nolint:errorlint // the runner's own sentinels, never wrapped
+	case cause == errShutdown || cause == errPaused || cause == errHalted: //nolint:errorlint // the runner's own sentinels, never wrapped
 		werr = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', ended_at = ?, attempts = max(attempts - 1, 0) WHERE id = ?`,
 				now, run.StepID)
