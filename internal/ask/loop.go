@@ -176,14 +176,7 @@ const historyAbout = 600
 // a problem and exactly what they selected, which says what it is
 // itself). `limit` cuts that text, if above zero.
 func questionText(t row, limit int) string {
-	if t.AboutText == "" {
-		return t.Question
-	}
-	about := t.AboutText
-	if r := []rune(about); limit > 0 && len(r) > limit {
-		about = string(r[:limit]) + "…"
-	}
-	return fmt.Sprintf("%s\n\n(What the student had open when asking, \"%s\":\n%s)", t.Question, t.About, about)
+	return QuestionText(t.Question, t.About, t.AboutText, limit)
 }
 
 // flatten turns a stored answer back into what the model wrote: the

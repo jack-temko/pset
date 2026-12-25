@@ -596,11 +596,20 @@ func (c *Client) ChatOnce(ctx context.Context, req ChatRequest) (string, error) 
 // repairs are made with: small, mechanical work that needs no long
 // thought. Its type is the document's Model, which llm does not import.
 func (c *Client) Mechanical(model string) func(ctx context.Context, system, user string) (string, error) {
+	return c.MechanicalWrapped(model, nil)
+}
+
+// MechanicalWrapped is Mechanical with wrap given every request first: the
+// step runner keys its calls so.
+func (c *Client) MechanicalWrapped(model string, wrap func(ChatRequest) ChatRequest) func(ctx context.Context, system, user string) (string, error) {
+	if wrap == nil {
+		wrap = func(r ChatRequest) ChatRequest { return r }
+	}
 	return func(ctx context.Context, system, user string) (string, error) {
-		return c.ChatOnce(ctx, ChatRequest{Model: model, ReasoningEffort: "low", Messages: []Message{
+		return c.ChatOnce(ctx, wrap(ChatRequest{Model: model, ReasoningEffort: "low", Messages: []Message{
 			TextMessage("system", system),
 			TextMessage("user", user),
-		}})
+		}}))
 	}
 }
 

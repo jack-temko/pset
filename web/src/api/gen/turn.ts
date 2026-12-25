@@ -38,6 +38,12 @@ export interface Turn {
    */
   images: Image[];
   /**
+   * VersionID is the version the answer's page citations are pages of (GET
+   * /api/versions/{id}/pages/{n}/image): the course's textbook, as Ask read
+   * it. Absent until it starts, and in a course with nothing to read.
+   */
+  versionId?: string;
+  /**
    * AnswerID is the answer's document.
    */
   answerId: string;
@@ -130,6 +136,11 @@ export interface Remembered {
    * voltages").
    */
   text: string;
+  /**
+   * Action is the action that saved it: POST /api/undo with it takes back
+   * exactly that, the words a correction replaced included.
+   */
+  action: string;
 }
 /**
  * Turns is a course's whole conversation, oldest first. Never null.
@@ -139,4 +150,40 @@ export interface Turns {
    * Turns is every turn not cleared.
    */
   turns: Turn[];
+}
+/**
+ * Send asks a question. A course answers one at a time.
+ */
+export interface Send {
+  courseId: string;
+  /**
+   * Question may be blank when a picture is sent.
+   */
+  question: string;
+  about?: About;
+  /**
+   * Images are the pictures' ids, as POST /api/images gave them, in
+   * order.
+   */
+  images?: string[];
+}
+/**
+ * Stop ends an answer being written, or waiting to be. What was written
+ * stays.
+ */
+export interface Stop {
+  id: string;
+}
+/**
+ * Retry answers a question again whose answer failed or was stopped.
+ */
+export interface Retry {
+  id: string;
+}
+/**
+ * Clear starts the course's conversation over: every question in it is
+ * hidden, and back with Undo for a week. Memories stay.
+ */
+export interface Clear {
+  courseId: string;
 }

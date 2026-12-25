@@ -227,3 +227,14 @@ func plural(n int, w string) string {
 	}
 	return fmt.Sprintf("%d %ss", n, w)
 }
+
+// PageName, Snippet and Clip are how the tools name a page, quote where a
+// query's words are on it, and cut a long text, for a caller's own tools
+// (Loop.Extra) to answer as these do.
+func PageName(pdf int, m pagenum.Map) string { return pageName(pdf, m) }
+
+// Snippet is a window of a page around the query's words.
+func Snippet(text, query string) string { return snippet(text, query) }
+
+// Clip cuts s to n characters, marked where it was cut.
+func Clip(s string, n int) string { return clip(s, n) }

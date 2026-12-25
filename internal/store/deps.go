@@ -61,6 +61,7 @@ var Links = []Link{
 	{Child: change.ResourceFind, Parent: change.ResourceQuestion, Table: "finds", Column: "earlier_id", Kind: Refers},
 	{Child: change.ResourceSet, Parent: change.ResourceMaterial, Table: "sets", Column: "sheet_id", Kind: Refers},
 	{Child: change.ResourceTurn, Parent: change.ResourceDocument, Table: "turns", Column: "answer_id", Kind: Refers},
+	{Child: change.ResourceTurn, Parent: change.ResourceVersion, Table: "turns", Column: "version_id", Kind: Refers},
 	{Child: change.ResourceRead, Parent: change.ResourceMaterial, Table: "reads", Column: "sheet_id", Kind: Refers},
 	{Child: change.ResourceRead, Parent: change.ResourceSet, Table: "reads", Column: "set_id", Kind: Refers},
 }
