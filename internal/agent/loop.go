@@ -89,6 +89,16 @@ type Loop struct {
 	// far, for a caller that saves it to carry on after a restart: Run
 	// takes those messages back and goes on from the next round.
 	Round func(msgs []llm.Message)
+	// Wrap, when set, is given every request first: the step runner keys
+	// its calls so.
+	Wrap func(llm.ChatRequest) llm.ChatRequest
+	// LeaveCuts ends the run when a round is cut off, instead of asking it
+	// again: the caller (the step runner) tries the whole run again itself,
+	// and the two must not multiply.
+	LeaveCuts bool
+	// Calling is told the name of each tool as its call starts, and "" when
+	// it is done: a step between the two is that tool's.
+	Calling func(tool string)
 	// Extra is tools the caller adds beside the book's: the guide's
 	// check_reading.
 	Extra []Tool
@@ -134,6 +144,9 @@ func (l *Loop) Run(ctx context.Context, msgs []llm.Message) error {
 	}
 	flattened := false
 	retries := cutRetries
+	if l.LeaveCuts {
+		retries = 0
+	}
 	nudges := emptyNudges
 	for round := done; ; round++ {
 		sent := msgs
@@ -167,6 +180,9 @@ func (l *Loop) Run(ctx context.Context, msgs []llm.Message) error {
 				thinkingSince = time.Now()
 				l.step("Thinking…", true)
 			}
+		}
+		if l.Wrap != nil {
+			req = l.Wrap(req)
 		}
 		reply, err := l.Client.ChatStreamFull(callCtx, req, func(delta string) error {
 			if !wrote {
@@ -224,7 +240,9 @@ func (l *Loop) Run(ctx context.Context, msgs []llm.Message) error {
 		msgs = append(msgs, llm.AssistantToolMessage(reply))
 		var images []llm.Part
 		for _, call := range reply.ToolCalls {
+			l.calling(call.Function.Name)
 			result, img := l.tool(ctx, call)
+			l.calling("")
 			if ctx.Err() != nil {
 				return fmt.Errorf("stopped: %w", ctx.Err())
 			}
@@ -295,6 +313,12 @@ const cutRetries = 2
 // emptyNudges is how many times one run asks again after a round that
 // ended with neither an answer nor a tool call.
 const emptyNudges = 1
+
+func (l *Loop) calling(tool string) {
+	if l.Calling != nil {
+		l.Calling(tool)
+	}
+}
 
 func (l *Loop) step(label string, running bool) {
 	if l.Step != nil {

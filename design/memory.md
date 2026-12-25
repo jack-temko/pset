@@ -34,7 +34,7 @@ or remove one, and nothing in the find saves anything.
 
 **Upkeep.** Memories reach the model with short ids. `remember` can take
 `replaces` to correct one. The server treats a sentence that matches an
-existing one (case, spacing and punctuation aside) as already remembered.
+existing one (case, spacing and end punctuation aside) as already remembered.
 
 ## How it's used
 

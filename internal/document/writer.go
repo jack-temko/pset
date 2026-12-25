@@ -31,6 +31,7 @@ type Writer struct {
 	quiet  bool // Finalize: blocks land out of order, so none is sent
 	saved  bool // the row holds this writer's blocks
 	before kept // what the row held before them
+	with   func(tx *sql.Tx) error
 }
 
 // kept is a document's row as a Writer found it, for putting back.
@@ -171,6 +172,11 @@ func (w *Writer) save(state State, blocks []doc.Block) error {
 				rounds = CASE ? WHEN 'done' THEN '[]' ELSE rounds END WHERE id = ?`, string(state), w.id)
 			return errs.Database.Of(err)
 		}
+		if !saved && w.with != nil {
+			if err := w.with(tx); err != nil {
+				return err
+			}
+		}
 		saved = true
 		return Save(context.WithoutCancel(w.ctx), tx, w.id, state, blocks, nil)
 	})
@@ -179,6 +185,17 @@ func (w *Writer) save(state State, blocks []doc.Block) error {
 	}
 	return err
 }
+
+// With has fn run in the same write as the first of this writer's blocks to
+// be saved, for a caller that keeps something beside the document that must
+// change with it (a turn's tools and book). An error undoes both, and the next
+// save tries again.
+func (w *Writer) With(fn func(tx *sql.Tx) error) { w.with = fn }
+
+// Holds says whether what was there before still stands (see With): until
+// the save that replaces it has worked, not only until there is a block to
+// replace it with.
+func (w *Writer) Holds() bool { return !w.saved && w.before.any() }
 
 // holds says whether what was there stays for now: there are older blocks,
 // and none of this writer's could be read yet.

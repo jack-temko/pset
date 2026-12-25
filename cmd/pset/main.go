@@ -219,6 +219,7 @@ func serve(addr, dir string, open bool, log *slog.Logger) error {
 	features := backend.New(work, backend.Options{
 		Runner: steps, DataDir: dir, ChatModel: llm.Writer.Model,
 		Embed: ollama.Embed, EmbedModel: llm.EmbedModel, Ollama: health.LiveOllama{},
+		Name: cfg.Name,
 	})
 	features.Routes(mux)
 	// Failed requests are incidents, listed in Settings with the rest.

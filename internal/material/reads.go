@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 
 	"github.com/jackt/pset/internal/cleanup"
 	"github.com/jackt/pset/internal/errs"
@@ -88,61 +89,114 @@ func (s *Service) PageText(ctx context.Context, versionID string, page int) (str
 	return t, errs.Database.Of(err)
 }
 
+// pageSpan is more pages than any version has.
+const pageSpan = 1_000_000
+
+// Hit is a page a search over several versions found.
+type Hit struct {
+	VersionID string
+	Page      int
+}
+
 // Search is a version's pages ranked for a query, best first, k at most:
 // full-text and vector rankings merged, as the old library searched. When
 // the embedder can't answer, the words alone rank. New finds search a
 // material's current version (its VersionID).
 func (s *Service) Search(ctx context.Context, versionID, query string, k int) ([]int, error) {
-	fts, err := s.searchWords(ctx, versionID, query, library.SearchDepth)
+	hits, err := s.SearchAll(ctx, []string{versionID}, query, k)
 	if err != nil {
 		return nil, err
 	}
+	out := make([]int, len(hits))
+	for i, h := range hits {
+		out[i] = h.Page
+	}
+	return out, nil
+}
+
+// SearchAll is Search over several versions at once, ranked together: Ask's
+// look through the rest of a course.
+func (s *Service) SearchAll(ctx context.Context, versionIDs []string, query string, k int) ([]Hit, error) {
+	// The rankings merge by page number: a page's here is its own past the
+	// versions before it, so one version's rank just as they did alone, ties
+	// included.
+	at := make(map[string]int, len(versionIDs))
+	for i, id := range versionIDs {
+		at[id] = i
+	}
+	num := func(h Hit) int { return at[h.VersionID]*pageSpan + h.Page }
+	words, err := s.searchWords(ctx, versionIDs, query, library.SearchDepth)
+	if err != nil {
+		return nil, err
+	}
+	fts := make([]int, len(words))
+	for i, h := range words {
+		fts[i] = num(h)
+	}
 	var vec []int
-	if s.c.Embed != nil {
+	if s.c.Embed != nil && len(versionIDs) > 0 {
 		q, err := s.c.Embed(ctx, []string{query})
 		switch {
 		case ctx.Err() != nil:
 			return nil, fmt.Errorf("stopped: %w", ctx.Err())
 		case err != nil || len(q) != 1:
-			slog.Warn("search: embedding the query failed; ranking by text alone", "version", versionID, "err", err)
+			slog.Warn("search: embedding the query failed; ranking by text alone", "versions", versionIDs, "err", err)
 		default:
-			rows, err := s.vectors(ctx, versionID)
-			if err != nil {
-				return nil, err
+			var rows []library.VectorRow
+			for _, id := range versionIDs {
+				of, err := s.vectors(ctx, id)
+				if err != nil {
+					return nil, err
+				}
+				for _, r := range of {
+					r.Number = num(Hit{id, r.Number})
+					rows = append(rows, r)
+				}
 			}
 			vec = library.RankByVector(q[0], rows, library.SearchDepth)
 		}
 	}
-	return library.RRFMerge(fts, vec, k), nil
+	merged := library.RRFMerge(fts, vec, k)
+	out := make([]Hit, len(merged))
+	for i, n := range merged {
+		out[i] = Hit{versionIDs[n/pageSpan], n % pageSpan}
+	}
+	return out, nil
 }
 
 // searchWords ranks pages by full-text match, best first, running the match
-// expressions from most to least exact, each confined to the version.
-func (s *Service) searchWords(ctx context.Context, versionID, query string, limit int) ([]int, error) {
-	out := []int{}
-	mat := library.FTSWords(versionID)
-	if mat == "" {
+// expressions from most to least exact, each confined to the versions.
+func (s *Service) searchWords(ctx context.Context, versionIDs []string, query string, limit int) ([]Hit, error) {
+	out := []Hit{}
+	var of []string
+	for _, id := range versionIDs {
+		if w := library.FTSWords(id); w != "" {
+			of = append(of, w)
+		}
+	}
+	if len(of) == 0 {
 		return out, nil
 	}
-	seen := map[int]bool{}
+	mat := "(" + strings.Join(of, " OR ") + ")"
+	seen := map[Hit]bool{}
 	for _, m := range library.FTSMatches(query) {
 		if len(out) >= limit {
 			break
 		}
-		rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT number FROM pages_fts WHERE pages_fts MATCH ? ORDER BY bm25(pages_fts, 0.0, 0.0, 1.0) LIMIT ?`,
+		rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT version_id, number FROM pages_fts WHERE pages_fts MATCH ? ORDER BY bm25(pages_fts, 0.0, 0.0, 1.0) LIMIT ?`,
 			`version_id : `+mat+` AND text : (`+m+`)`, limit)
 		if err != nil {
 			return nil, errs.Database.Wrap(err)
 		}
 		for rows.Next() {
-			var n int
-			if err := rows.Scan(&n); err != nil {
+			var h Hit
+			if err := rows.Scan(&h.VersionID, &h.Page); err != nil {
 				cleanup.Close(rows)
 				return nil, errs.Database.Wrap(err)
 			}
-			if !seen[n] {
-				seen[n] = true
-				out = append(out, n)
+			if !seen[h] {
+				seen[h] = true
+				out = append(out, h)
 			}
 		}
 		err = rows.Err()

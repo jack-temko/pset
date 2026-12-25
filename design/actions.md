@@ -4,10 +4,14 @@
 
 Everything a student can do, as the catalog declares it. Each runs through `POST /api/actions/{action}`; the undoable ones are taken back by `POST /api/undo`. A key is corrected in the action's declaration, and this table follows.
 
-34 actions.
+38 actions.
 
 | Id | Name | Key | Needs | Undoable | Costs |
 |---|---|---|---|---|---|
+| `ask.clear` | Clear conversation |  |  | yes |  |
+| `ask.retry` | Answer again |  | `key` |  | yes |
+| `ask.send` | Ask |  | `key` |  | yes |
+| `ask.stop` | Stop answering |  |  |  |  |
 | `course.add` | Add course |  |  | yes |  |
 | `course.remove` | Remove course |  |  | yes |  |
 | `course.rename` | Rename course |  |  | yes |  |

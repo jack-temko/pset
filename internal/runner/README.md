@@ -18,6 +18,13 @@ step makes lives in its own table.
 - **Tries.** A run that is shut down, paused or cut short by a crash is not a try.
   Asking a step again (`Ask`, Try again, out of date, a healed condition) starts
   its tries over.
+- **Stopped.** `Stop` is the student's Stop on a step on its way (an Ask answer):
+  its state is `stopped` at once, its run is cancelled, what it made stays, and
+  there is no incident. A handler asks `Stopped(ctx)` to tell it from PSet closing
+  or a removed subject, after which the step runs again. A run that ends as Stop
+  lands stays stopped. The handler's `Stopped` marks what the step was making, in
+  the same write as its state, again when the run ends, and at the next start if
+  PSet went away first. `Ask` starts it over, once that run has ended.
 - **Failure, by its catalog kind.** `passing`: tried again after 8 s, 30 s, 2 min,
   three tries in all; still failing, it waits on the condition its entry clears
   (the provider), or fails. `waiting_on_you`: the step waits on one incident per
@@ -25,6 +32,13 @@ step makes lives in its own table.
   Anything else fails the step with an incident on its subject. A cause the
   computer shows (a full disk, Poppler missing, the database unwritable) is named
   first by `condition.Cause`, whatever entry the step wrapped it in.
+- **Spent.** A handler that fails after paying for work a new run would pay for
+  again returns `Spent(err)`: whatever kind of failure it is, the step fails now, no
+  more tries, and `Ask` runs it. Out of credit or without a key it waits on that
+  condition as any step does, but is not probed, and once the condition holds it is
+  `stopped` rather than run (`steps.spent`). A run cut short by PSet closing still
+  runs again. A handler that uses it does no retrying of its own beneath the
+  runner's.
 - **Healing.** `Holds(condition)` heals its incidents and runs what waited on it.
   It is called by saving a key (key, credit), a passing health check in Settings,
   Try again on a waiting incident (`TryAgain`), and any model call that works

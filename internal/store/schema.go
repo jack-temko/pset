@@ -10,8 +10,6 @@ import (
 // baseline is the schema for courses, materials and work. Nothing has
 // shipped on it yet, so it is edited in place until the cut-over (track 9 of
 // ideas/backend-courses.md); from then on every change is a new migration.
-// Images and assignment reads come with the work (track 5), places with
-// track 7.
 //
 // Conventions: ids are TEXT; stamps are db.Stamp text; "" is "none" for a
 // stamp or a reference, so `IS NOT` comparisons and markers stay simple;
@@ -223,6 +221,8 @@ CREATE TABLE turns (
 	course_id  TEXT NOT NULL REFERENCES courses (id) ON DELETE CASCADE,
 	question   TEXT NOT NULL,
 	about      TEXT NOT NULL DEFAULT 'null',
+	-- The version its answer cites: the course's textbook as Ask read it.
+	version_id TEXT NOT NULL DEFAULT '',
 	answer_id  TEXT NOT NULL DEFAULT '',
 	tools      TEXT NOT NULL DEFAULT '[]',
 	remembered TEXT NOT NULL DEFAULT '[]',
@@ -231,6 +231,20 @@ CREATE TABLE turns (
 	seq        INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX turns_course ON turns (course_id, created_at);
+
+-- A picture sent with a question. It is stored before its question is asked
+-- (turn_id NULL), and then goes with it; one never sent goes after a week. Not
+-- logged: it never changes, and the turn that carries it is.
+CREATE TABLE images (
+	id         TEXT PRIMARY KEY,
+	turn_id    TEXT REFERENCES turns (id) ON DELETE CASCADE,
+	position   INTEGER NOT NULL DEFAULT 0,
+	type       TEXT NOT NULL,
+	ratio      REAL NOT NULL,
+	data       BLOB NOT NULL,
+	created_at TEXT NOT NULL
+);
+CREATE INDEX images_turn ON images (turn_id, position);
 
 -- kept is 0 while Ask saved it and the student has not kept or edited it yet;
 -- turn_id is the question it was saved in, for the way back to that chat.
@@ -285,18 +299,21 @@ CREATE TABLE conditions (
 -- alone, and what it makes lives in its own table (finds, readings,
 -- documents). input_hash is what its inputs were when it last finished: a
 -- done step whose inputs still hash the same is never run again. probes is
--- how often it was let run to find out whether what it waits on is back.
+-- how often it was let run to find out whether what it waits on is back;
+-- spent is that it paid for something before it began waiting, so it does not
+-- run again by itself (runner.Spent).
 CREATE TABLE steps (
 	id           TEXT PRIMARY KEY,
 	subject_kind TEXT NOT NULL,
 	subject_id   TEXT NOT NULL,
 	name         TEXT NOT NULL,
 	position     INTEGER NOT NULL,
-	state        TEXT NOT NULL CHECK (state IN ('waiting', 'running', 'retrying', 'done', 'failed', 'out_of_date', 'not_asked')),
+	state        TEXT NOT NULL CHECK (state IN ('waiting', 'running', 'retrying', 'done', 'failed', 'out_of_date', 'not_asked', 'stopped')),
 	priority     INTEGER NOT NULL DEFAULT 0,
 	input_hash   TEXT NOT NULL DEFAULT '',
 	attempts     INTEGER NOT NULL DEFAULT 0,
 	probes       INTEGER NOT NULL DEFAULT 0,
+	spent        INTEGER NOT NULL DEFAULT 0,
 	retry_at     TEXT NOT NULL DEFAULT '',
 	incident_id  TEXT NOT NULL DEFAULT '',
 	started_at   TEXT NOT NULL DEFAULT '',
@@ -570,7 +587,7 @@ var (
 			Name: "turns", Kind: change.ResourceTurn,
 			CourseID: "{r}.course_id",
 			Student:  []string{"question", "about", "removed_at"},
-			PSet:     []string{"course_id", "answer_id", "tools", "remembered"},
+			PSet:     []string{"course_id", "version_id", "answer_id", "tools", "remembered"},
 			Meta:     []string{"created_at", "seq"},
 			Removed:  "removed_at",
 			JSON:     []string{"about"},
@@ -622,9 +639,9 @@ var (
 				" WHEN 'read' THEN (SELECT course_id FROM reads WHERE id = {r}.subject_id) END",
 			PSet: []string{"subject_kind", "subject_id", "name", "position", "state", "attempts", "retry_at",
 				"incident_id", "started_at", "ended_at"},
-			// Which goes first, what its inputs were and how often it was
-			// probed are the runner's own.
-			Meta: []string{"priority", "input_hash", "probes", "created_at", "seq"},
+			// Which goes first, what its inputs were, how often it was probed
+			// and whether it paid before it waited are the runner's own.
+			Meta: []string{"priority", "input_hash", "probes", "spent", "created_at", "seq"},
 		},
 		{
 			Name: "conditions", Kind: change.ResourceCondition,

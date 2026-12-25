@@ -61,6 +61,13 @@ func world(t *testing.T) (*store.Store, *action.Catalog, action.Seed) {
 			seed.MemoryID, seed.CourseID, db.Now()); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(`INSERT INTO turns (id, course_id, question, version_id, answer_id, created_at) VALUES ('t1', ?, 'What is a phasor?', 'v1', 'd1', ?)`,
+			seed.CourseID, db.Now()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO documents (id, owner_kind, owner_id, state) VALUES ('d1', 'turn', 't1', 'done')`); err != nil {
+			return err
+		}
 		_, err := tx.Exec(`INSERT INTO incidents (id, error, kind, born, first_at, last_at) VALUES (?, '{"id":"internal.unexpected"}', 'ours', 'step', ?, ?)`,
 			seed.IncidentID, db.Now(), db.Now())
 		return err
@@ -300,7 +307,7 @@ func TestARemovalCountsAndUndoSaysWhatStillHides(t *testing.T) {
 		return done
 	}
 	removedCourse := run("course.remove", map[string]string{"id": seed.CourseID})
-	if want := []action.Took{{Kind: change.ResourceMaterial, N: 1}, {Kind: change.ResourceSet, N: 1}, {Kind: change.ResourceMemory, N: 1}}; !reflect.DeepEqual(removedCourse.Took, want) {
+	if want := []action.Took{{Kind: change.ResourceMaterial, N: 1}, {Kind: change.ResourceSet, N: 1}, {Kind: change.ResourceTurn, N: 1}, {Kind: change.ResourceMemory, N: 1}}; !reflect.DeepEqual(removedCourse.Took, want) {
 		t.Fatalf("removing the course took %+v, want %+v", removedCourse.Took, want)
 	}
 	if _, err := c.Undo(ctx, removedCourse.Action, false); err != nil {
@@ -312,8 +319,8 @@ func TestARemovalCountsAndUndoSaysWhatStillHides(t *testing.T) {
 	if len(removedMaterial.Took) != 0 {
 		t.Fatalf("a material took %+v", removedMaterial.Took)
 	}
-	if again := run("course.remove", map[string]string{"id": seed.CourseID}); !reflect.DeepEqual(again.Took, []action.Took{{Kind: change.ResourceSet, N: 1}, {Kind: change.ResourceMemory, N: 1}}) {
-		t.Fatalf("a course whose material is removed on its own took %+v, want its set and memory alone", again.Took)
+	if again := run("course.remove", map[string]string{"id": seed.CourseID}); !reflect.DeepEqual(again.Took, []action.Took{{Kind: change.ResourceSet, N: 1}, {Kind: change.ResourceTurn, N: 1}, {Kind: change.ResourceMemory, N: 1}}) {
+		t.Fatalf("a course whose material is removed on its own took %+v, want its set, question and memory alone", again.Took)
 	}
 	u, err := c.Undo(ctx, removedMaterial.Action, false)
 	if err != nil {

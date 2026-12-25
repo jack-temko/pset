@@ -36,6 +36,7 @@ import (
 	_ "github.com/jackt/pset/internal/spend"
 	_ "github.com/jackt/pset/internal/store"
 	_ "github.com/jackt/pset/internal/study"
+	_ "github.com/jackt/pset/internal/turn"
 	_ "github.com/jackt/pset/internal/update"
 	_ "github.com/jackt/pset/internal/work"
 )

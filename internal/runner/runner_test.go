@@ -891,6 +891,98 @@ func TestAWaitingStepProbesTheProvider(t *testing.T) {
 	}
 }
 
+// A step that had paid for something when it failed runs once: whatever may
+// pass fails it, and without credit it waits, but is not probed, nor run when
+// credit is back, another step's working call or the student's word for it.
+func TestAStepThatHasSpentIsNotRunAgainUnasked(t *testing.T) {
+	busy := llm.ModelUnreachable.New()
+	broke := &llm.CallError{Status: 402}
+	for name, c := range map[string]struct {
+		err  error
+		want step.State
+		back func(e *env, r *Runner)
+	}{
+		"may pass":         {busy, step.StateFailed, nil},
+		"the disk is full": {syscall.ENOSPC, step.StateFailed, nil},
+		"credit, a call works": {broke, step.StateStopped, func(e *env, r *Runner) {
+			e.begin(r, "s2")
+			r.Wake()
+			e.wait("s2", stepA, step.StateDone)
+		}},
+		"credit, said to be back": {broke, step.StateStopped, func(e *env, r *Runner) { testx.Check(e.t, r.Holds(bg, "credit")) }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t, "s1", "s2")
+			e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Text: "ok"} })
+			var ran, marked atomic.Int32
+			r := e.runner(nil, Handler{Name: stepA, Run: func(ctx context.Context, run *Run) error {
+				if run.SubjectID == "s2" {
+					client, err := run.Client(ctx)
+					if err != nil {
+						return err
+					}
+					_, err = client.ChatOnce(ctx, run.Request(llm.ChatRequest{Model: "fake-chat", Messages: []llm.Message{llm.TextMessage("user", "hi")}}))
+					return err
+				}
+				if ran.Add(1) > 1 {
+					return nil
+				}
+				return Spent(c.err)
+			}, Stopped: func(context.Context, *sql.Tx, string) error { marked.Add(1); return nil }})
+			r.Probe = 5 * time.Millisecond
+			start(t, r)
+			e.begin(r, "s1")
+			if c.back != nil {
+				e.wait("s1", stepA, step.StateWaiting)
+				deadline := time.Now().Add(5 * time.Second)
+				for e.count(`SELECT count(*) FROM steps WHERE incident_id != '' AND spent = 1`) == 0 {
+					if time.Now().After(deadline) {
+						t.Fatal("it never waited on credit")
+					}
+					time.Sleep(time.Millisecond)
+				}
+				time.Sleep(50 * time.Millisecond)
+				c.back(e, r)
+			}
+			e.wait("s1", stepA, c.want)
+			time.Sleep(50 * time.Millisecond)
+			if n := ran.Load(); n != 1 {
+				t.Fatalf("it ran %d times", n)
+			}
+			if c.back != nil {
+				if n := e.count(`SELECT count(*) FROM incidents WHERE state = 'open'`); n != 0 || marked.Load() != 1 {
+					t.Fatalf("credit is back: %d incidents open, marked %d times", n, marked.Load())
+				}
+			}
+			e.write(func(tx *sql.Tx) error { return r.Ask(bg, tx, change.ResourceSet, "s1", stepA, PriorityOpened) })
+			r.Wake()
+			e.wait("s1", stepA, step.StateDone)
+		})
+	}
+}
+
+// Credit that came back while the spent run was still failing for want of it
+// stops it at once.
+func TestCreditBackWhileASpentStepFails(t *testing.T) {
+	e := newEnv(t)
+	var r *Runner
+	var ran atomic.Int32
+	r = e.runner(nil, Handler{Name: stepA, Run: func(ctx context.Context, _ *Run) error {
+		ran.Add(1)
+		if err := r.Holds(ctx, "credit"); err != nil {
+			return err
+		}
+		return Spent(&llm.CallError{Status: 402})
+	}})
+	start(t, r)
+	e.begin(r, "s1")
+	e.wait("s1", stepA, step.StateStopped)
+	time.Sleep(30 * time.Millisecond)
+	if n := ran.Load(); n != 1 || e.count(`SELECT count(*) FROM incidents`) != 0 {
+		t.Fatalf("it ran %d times, or left an incident", n)
+	}
+}
+
 // A step whose first call works and whose next never does heals the provider
 // each time it is let run: it is not run for good, paying each time.
 func TestAStepFailingForItsOwnSakeIsNotProbedForGood(t *testing.T) {
@@ -1302,5 +1394,133 @@ func TestHaltedGivenUpLeavesTheRunnerRunning(t *testing.T) {
 	}
 	if err := r.Halted(bg, func() error { return nil }); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Stop ends a run where it is, with what it made kept: no failure, no
+// incident, and it runs again only when asked.
+func TestAStoppedStepStaysStoppedUntilAsked(t *testing.T) {
+	e := newEnv(t)
+	began := make(chan struct{}, 4)
+	var told atomic.Bool
+	var finish atomic.Bool
+	r := e.runner(nil, Handler{Name: stepA, Run: func(ctx context.Context, _ *Run) error {
+		began <- struct{}{}
+		if finish.Load() {
+			return nil
+		}
+		<-ctx.Done()
+		told.Store(Stopped(ctx))
+		return ctx.Err()
+	}})
+	halt := start(t, r)
+	stop := func() bool {
+		t.Helper()
+		var did bool
+		e.write(func(tx *sql.Tx) (err error) {
+			did, err = r.Stop(bg, tx, change.ResourceSet, "s1", stepA)
+			return err
+		})
+		r.Wake()
+		return did
+	}
+	ended := func() {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); e.count(`SELECT count(*) FROM steps WHERE state = 'stopped' AND ended_at != ''`) == 0; {
+			if time.Now().After(deadline) {
+				t.Fatal("the stopped run never ended")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	e.begin(r, "s1")
+	<-began
+	if !stop() {
+		t.Fatal("nothing to stop while it ran")
+	}
+	ended()
+	if !told.Load() {
+		t.Error("the handler was not told the student stopped it")
+	}
+	if n := e.count(`SELECT count(*) FROM incidents`); n != 0 {
+		t.Errorf("stopping opened %d incidents", n)
+	}
+	if stop() {
+		t.Error("stopped twice")
+	}
+	halt()
+	// A restart leaves it stopped.
+	r2 := e.runner(nil, r.pipes[change.ResourceSet].Steps...)
+	start(t, r2)
+	time.Sleep(50 * time.Millisecond)
+	if got := e.step("s1", stepA); got.state != step.StateStopped {
+		t.Fatalf("after a restart it is %s", got.state)
+	}
+	finish.Store(true)
+	e.write(func(tx *sql.Tx) error { return r2.Ask(bg, tx, change.ResourceSet, "s1", stepA, PriorityOpened) })
+	r2.Wake()
+	e.wait("s1", stepA, step.StateDone)
+}
+
+// A step stopped before it ever ran never runs.
+// One waiting for a condition, or spaced out until it is seen whether that is
+// back, is stopped as well: the condition holding again doesn't run it, and
+// its handler marks what it was making. Asked, its probes start over.
+func TestAStepWaitingOnAConditionIsStopped(t *testing.T) {
+	for _, state := range []string{"waiting", "retrying"} {
+		t.Run(state, func(t *testing.T) {
+			e := newEnv(t)
+			var ran, marked atomic.Int32
+			r := e.runner(nil, Handler{
+				Name:    stepA,
+				Run:     func(context.Context, *Run) error { ran.Add(1); return nil },
+				Stopped: func(context.Context, *sql.Tx, string) error { marked.Add(1); return nil },
+			})
+			e.begin(r, "s1")
+			e.write(func(tx *sql.Tx) error {
+				if _, err := tx.Exec(`INSERT INTO incidents (id, error, kind, clears, born, first_at, last_at) VALUES ('i1', '{}', 'waiting_on_you', 'credit', 'step', '1', '1')`); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`UPDATE steps SET state = ?1, incident_id = CASE ?1 WHEN 'waiting' THEN 'i1' ELSE '' END, probes = 3, ended_at = '1',
+					retry_at = CASE ?1 WHEN 'retrying' THEN ?2 ELSE '' END`, state, db.At(time.Now().Add(20*time.Millisecond)))
+				return err
+			})
+			e.write(func(tx *sql.Tx) error {
+				_, err := r.Stop(bg, tx, change.ResourceSet, "s1", stepA)
+				return err
+			})
+			start(t, r)
+			if err := r.Holds(bg, "credit"); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(60 * time.Millisecond)
+			r.Wake()
+			time.Sleep(30 * time.Millisecond)
+			if got := e.step("s1", stepA); got.state != step.StateStopped || ran.Load() != 0 || marked.Load() != 1 {
+				t.Fatalf("it is %s, ran %d, marked %d", got.state, ran.Load(), marked.Load())
+			}
+			e.write(func(tx *sql.Tx) error { return r.Ask(bg, tx, change.ResourceSet, "s1", stepA, PriorityOpened) })
+			if n := e.count(`SELECT probes FROM steps`); n != 0 {
+				t.Errorf("asked again with %d probes used", n)
+			}
+			r.Wake()
+			e.wait("s1", stepA, step.StateDone)
+		})
+	}
+}
+
+func TestAWaitingStepIsStoppedBeforeItRuns(t *testing.T) {
+	e := newEnv(t)
+	var ran atomic.Bool
+	r := e.runner(nil, Handler{Name: stepA, Run: func(context.Context, *Run) error { ran.Store(true); return nil }})
+	e.begin(r, "s1")
+	e.write(func(tx *sql.Tx) error {
+		_, err := r.Stop(bg, tx, change.ResourceSet, "s1", stepA)
+		return err
+	})
+	start(t, r)
+	time.Sleep(50 * time.Millisecond)
+	if got := e.step("s1", stepA); got.state != step.StateStopped || ran.Load() {
+		t.Fatalf("it is %s, ran %v", got.state, ran.Load())
 	}
 }

@@ -122,13 +122,20 @@ func TestAMemorysTextIsChecked(t *testing.T) {
 	for text, want := range map[string]string{
 		" \n ":                               "remember.empty",
 		strings.Repeat("x", maxText+1):       "remember.too_long",
-		"use v_0  v_1 for NODAL\n voltages ": "remember.duplicate",
+		"use v_0, v_1 for NODAL\n voltages ": "remember.duplicate",
 	} {
 		_, err := e.do("memory.add", Add{CourseID: "c1", Text: text})
 		if v := errs.Resolve(err); err == nil || v.ID != want || v.Field != "text" {
 			t.Errorf("%.40q: %v, want %s under the text field", text, err, want)
 		}
 	}
+	// Symbols tell two apart.
+	e.must("memory.add", Add{CourseID: "c1", Text: "Use C"})
+	e.must("memory.add", Add{CourseID: "c1", Text: "Use C++"})
+	e.must("memory.add", Add{CourseID: "c1", Text: "Write n"})
+	e.must("memory.add", Add{CourseID: "c1", Text: "Write n!"})
+	e.must("memory.add", Add{CourseID: "c1", Text: "Round to 3 places"})
+	e.must("memory.add", Add{CourseID: "c1", Text: "Round to -3 places"})
 	// Its own words over again are no duplicate of itself.
 	e.must("memory.edit", Edit{ID: id, Text: "Use V_0, V_1 for nodal voltages"})
 	if _, err := e.do("memory.edit", Edit{ID: id, Text: strings.Repeat("É", maxText)}); errs.Resolve(err).ID != "remember.duplicate" {
@@ -269,6 +276,23 @@ func TestACorrectionOfOneSymbol(t *testing.T) {
 	}
 	if d := e.must("memory.save", Save{CourseID: "c1", Text: "Call it v", Replaces: id}); d.Action != "" {
 		t.Error("a correction that changes nothing left something to undo")
+	}
+}
+
+// An answer stopped as its save commits still learns what was saved, so the
+// row with its Undo is there; one already stopped saves nothing.
+func TestASaveIsSeenThrough(t *testing.T) {
+	e := setup(t)
+	ctx, stop := context.WithCancel(bg)
+	defer stop()
+	e.c.OnTouched(func(context.Context, ...store.Thing) error { stop(); return nil }) // as it commits
+	var did string
+	n := e.svc.Notebook("c1").ForTurn("t1", func(_ Memory, a string) { did = a })
+	if _, _, err := n.Remember(ctx, "", agent.NewNote{Text: "No PSpice"}); err != nil || did == "" || ctx.Err() == nil {
+		t.Fatalf("remembered: %v, undone by %q", err, did)
+	}
+	if _, _, err := n.Remember(ctx, "", agent.NewNote{Text: "Show units"}); err == nil || len(e.list("c1")) != 1 {
+		t.Fatalf("saved after the stop: %v, %q", err, e.texts("c1"))
 	}
 }
 
