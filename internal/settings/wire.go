@@ -48,6 +48,12 @@ type SaveResult struct {
 
 // ResetCounts is Reset's dry run, for the confirm dialog.
 type ResetCounts struct {
+	// Courses, Materials and Sets are what the student has, removed ones
+	// left out.
+	Courses   int `json:"courses"`
+	Materials int `json:"materials"`
+	Sets      int `json:"sets"`
+	// Books and Pages are the old library's, until the cut-over.
 	Books int `json:"books"`
 	Pages int `json:"pages"`
 }

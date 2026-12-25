@@ -25,6 +25,8 @@ export type ErrorId =
   | "condition.scan_reader"
   | "course.name_empty"
   | "course.name_too_long"
+  | "day.bad_since"
+  | "day.bad_zone"
   | "embed.failed"
   | "embed.model_missing"
   | "embed.unreachable"
@@ -118,6 +120,9 @@ export type ErrorId =
   | "model.unknown"
   | "model.unreachable"
   | "place.bad"
+  | "remember.duplicate"
+  | "remember.empty"
+  | "remember.too_long"
   | "request.foreign_origin"
   | "request.gone"
   | "request.invalid_json"
@@ -132,6 +137,7 @@ export type ErrorId =
   | "runner.incident_gone"
   | "settings.key_empty"
   | "settings.name_too_long"
+  | "settings.reset_meanwhile"
   | "settings.test_failed"
   | "spend.bad_since"
   | "store.already_undone"
@@ -371,6 +377,18 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     scope: "field",
     status: 422,
     owner: "course",
+  },
+  "day.bad_since": {
+    what: "Say which day to start from, as YYYY-MM-DD.",
+    scope: "field",
+    status: 422,
+    owner: "day",
+  },
+  "day.bad_zone": {
+    what: "There's no time zone called {zone}.",
+    scope: "field",
+    status: 422,
+    owner: "day",
   },
   "embed.failed": {
     what: "Ollama couldn't build the book's search.",
@@ -1050,6 +1068,24 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     status: 400,
     owner: "place",
   },
+  "remember.duplicate": {
+    what: "PSet already remembers that.",
+    scope: "field",
+    status: 422,
+    owner: "remember",
+  },
+  "remember.empty": {
+    what: "Write what to remember.",
+    scope: "field",
+    status: 422,
+    owner: "remember",
+  },
+  "remember.too_long": {
+    what: "Keep it to a sentence or two ({max} characters at most).",
+    scope: "field",
+    status: 422,
+    owner: "remember",
+  },
   "request.foreign_origin": {
     what: "PSet refused that change.",
     why: "PSet takes changes only from its own page.",
@@ -1152,6 +1188,12 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
   },
   "settings.name_too_long": {
     what: "Keep it under {max} characters.",
+    scope: "field",
+    status: 422,
+    owner: "settings",
+  },
+  "settings.reset_meanwhile": {
+    what: "PSet was reset while the key was being tested. Save it again.",
     scope: "field",
     status: 422,
     owner: "settings",

@@ -110,6 +110,8 @@ func finder(req llm.ChatRequest) llmtest.Reply {
 		return llmtest.Reply{Text: `{"image": 1, "label": "` + label + `", "question_rect": {"x": 0.1, "y": 0.2, "w": 0.8, "h": 0.2}` + figures + `}`}
 	case strings.Contains(sys, "You write out one homework problem"):
 		return llmtest.Reply{Text: "Find the voltage across $R_2$."}
+	case strings.Contains(sys, "cut from a textbook in the order"):
+		return llmtest.Reply{Text: `{"label": "2.9", "statement": "Find the current through $R_3$."}`}
 	case strings.Contains(sys, "You read the figures"):
 		if readFails.Load() {
 			return llmtest.Reply{Status: 400, Text: `{"error": {"message": "bad request"}}`}
@@ -492,6 +494,41 @@ func TestAFindWaitsForATextbookBeingRead(t *testing.T) {
 	}
 }
 
+// A material just added is not known to be a textbook until its numbering is
+// read: a problem no textbook places waits for it, unless the student
+// shelved it, and one a textbook places does not.
+func TestAFindWaitsForAMaterialThatMayBeATextbook(t *testing.T) {
+	e := newFindEnv(t)
+	set, _ := e.set("Problem set 1", "2026-11-01")
+	e.write(`INSERT INTO materials (id, course_id, version_id, added_at) VALUES ('m2', 'c1', 'v2', '2')`)
+	e.write(`INSERT INTO versions (id, material_id, title, added_at) VALUES ('v2', 'm2', 'New', '2')`)
+	e.write(`INSERT INTO steps (id, subject_kind, subject_id, name, position, state, retry_at, created_at)
+		VALUES ('s2', 'version', 'v2', 'contents', 2, 'retrying', '9999', 'now')`)
+	q := question{id: "q", setID: set, courseID: "c1", text: "Find the voltage", find: true}
+	if err := e.svc.unshelved(bg, q); !runner.IsLater(err) {
+		t.Fatalf("with a new material being read: %v, want to wait", err)
+	}
+	e.write(`UPDATE versions SET textbook = 0 WHERE id = 'v1'`)
+	if _, ok, err := e.svc.inTextbooks(bg, nil, q); ok || !runner.IsLater(err) {
+		t.Fatalf("with no textbook yet: %v %v, want to wait", ok, err)
+	}
+	e.write(`UPDATE steps SET name = 'search' WHERE id = 's2'`)
+	if err := e.svc.unshelved(bg, q); err != nil {
+		t.Fatalf("a material whose numbering is read, only being made searchable, is waited for: %v", err)
+	}
+	e.write(`UPDATE steps SET name = 'contents' WHERE id = 's2'`)
+	e.write(`UPDATE materials SET textbook_set = 1 WHERE id = 'm2'`)
+	if err := e.svc.unshelved(bg, q); err != nil {
+		t.Fatalf("a material the student shelved is waited for: %v", err)
+	}
+	e.write(`UPDATE materials SET textbook_set = 0 WHERE id = 'm2'`)
+	e.write(`UPDATE versions SET textbook = 1 WHERE id = 'v1'`)
+	_, qs := e.set("Problem set 2", "2026-11-02", "Problem 2.4")
+	if got := e.settle(qs[0]); got != "done" {
+		t.Fatalf("a problem its textbook places ended %s", got)
+	}
+}
+
 // A textbook whose import failed is looked in as it is: a find never
 // waits for good.
 func TestAFailedImportIsNotWaitedFor(t *testing.T) {
@@ -499,11 +536,11 @@ func TestAFailedImportIsNotWaitedFor(t *testing.T) {
 	e.write(`INSERT INTO steps (id, subject_kind, subject_id, name, position, state, created_at) VALUES
 		('sv0', 'version', 'v1', 'examine', 0, 'failed', 'now'),
 		('sv1', 'version', 'v1', 'read_pages', 1, 'waiting', 'now')`)
-	if busy, err := e.svc.reading(bg, []string{"v1"}); busy || err != nil {
+	if busy, err := e.svc.reading(bg, []string{"v1"}, ""); busy || err != nil {
 		t.Fatalf("a failed import: reading %v, %v", busy, err)
 	}
 	e.write(`UPDATE steps SET state = 'waiting', incident_id = 'i1' WHERE id = 'sv0'`)
-	if busy, err := e.svc.reading(bg, []string{"v1"}); busy || err != nil {
+	if busy, err := e.svc.reading(bg, []string{"v1"}, ""); busy || err != nil {
 		t.Fatalf("an import waiting on the student: reading %v, %v", busy, err)
 	}
 	// One waiting on the key is: the find would need it too, and "not
@@ -511,11 +548,11 @@ func TestAFailedImportIsNotWaitedFor(t *testing.T) {
 	e.write(`INSERT INTO incidents (id, error, kind, born, first_at, last_at, clears) VALUES
 		('i2', '{}', 'waiting_on_you', 'step', 'now', 'now', 'key')`)
 	e.write(`UPDATE steps SET incident_id = 'i2' WHERE id = 'sv0'`)
-	if busy, err := e.svc.reading(bg, []string{"v1"}); !busy || err != nil {
+	if busy, err := e.svc.reading(bg, []string{"v1"}, ""); !busy || err != nil {
 		t.Fatalf("an import waiting on the key: reading %v, %v", busy, err)
 	}
 	e.write(`UPDATE steps SET state = 'done', incident_id = '' WHERE id = 'sv0'`)
-	if busy, err := e.svc.reading(bg, []string{"v1"}); !busy || err != nil {
+	if busy, err := e.svc.reading(bg, []string{"v1"}, ""); !busy || err != nil {
 		t.Fatalf("an import under way: reading %v, %v", busy, err)
 	}
 }

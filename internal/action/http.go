@@ -26,7 +26,7 @@ func (c *Catalog) Routes(mux *http.ServeMux) {
 		if err != nil {
 			return Done{}, errs.InvalidJSON.Wrap(err)
 		}
-		return c.Run(r.Context(), r.PathValue("action"), body)
+		return c.fromPage(r.Context(), r.PathValue("action"), body)
 	}))
 	mux.HandleFunc("POST /api/undo", httpx.Send(http.StatusOK, func(r *http.Request, in Undo) (Undone, error) {
 		return c.Undo(r.Context(), in.Action, in.Newest)

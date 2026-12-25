@@ -22,4 +22,9 @@ var (
 		Fix:    "Try again in a minute.",
 		Action: errs.ActionRetry,
 	})
+	resetMeanwhile = errs.Define(errs.Entry{
+		ID:    "settings.reset_meanwhile",
+		What:  "PSet was reset while the key was being tested. Save it again.",
+		Scope: errs.ScopeField,
+	})
 )

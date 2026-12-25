@@ -4,6 +4,10 @@ How you want answers in a book: units, notation, how much working to
 show. Decisions from the 2026-09-21 grill, cut down on 2026-10-08 to
 preferences only; each is settled, not open.
 
+> On `backend` a memory belongs to a course, not a book, and has two sources, the
+> student and Ask, with Ask's saves New until kept: `design/backend.md`, "Memory".
+> This file is the old app's until the cut-over.
+
 ## What a memory is
 
 One sentence about one book: a **preference** ("Use SI units", "I use

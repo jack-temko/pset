@@ -31,6 +31,9 @@ type Set struct {
 	Total int `json:"total"`
 	// Done is how many of them the student has marked done.
 	Done int `json:"done"`
+	// FinishedAt is when the last problem was marked done (RFC 3339); absent
+	// while one is not, or there are none.
+	FinishedAt string `json:"finishedAt,omitempty"`
 	// Bar is one entry per question, in order, for the set's progress bar.
 	// Never null.
 	Bar []BarEntry `json:"bar"`
@@ -119,6 +122,13 @@ type Question struct {
 	// PinPage is the page the student pointed it to ("it's on page 95"),
 	// for its find; absent when they haven't.
 	PinPage int `json:"pinPage,omitempty"`
+	// BoxedVersionID is the material's version the student boxed it on,
+	// showing where it is by hand: its find is read off Boxes and never
+	// looked for. Absent when they haven't.
+	BoxedVersionID string `json:"boxedVersionId,omitempty"`
+	// Boxes are the boxes they drew, around its words and its figures, in
+	// reading order. Never null; empty when they haven't.
+	Boxes []Box `json:"boxes"`
 	// Done is true once the student has marked it done.
 	Done bool `json:"done"`
 	// Revealed is the help steps the student has opened. Never null.
@@ -158,7 +168,7 @@ type Image struct {
 // Find is where PSet found a question, and the problem as found: its
 // statement, its box on the page and its figures. Exactly one of
 // MaterialID (with Page) and EarlierID is set. A problem the student wrote
-// out in full has no find step and no find: its Text is its statement.
+// out in full has no find: its Text is its statement.
 type Find struct {
 	// ID is the find's id.
 	ID string `json:"id"`
@@ -459,6 +469,21 @@ type (
 		Text    string `json:"text"`
 		Find    bool   `json:"find"`
 		PinPage int    `json:"pinPage"`
+	}
+	// QuestionPointOut shows where a question's problem is, by boxes drawn
+	// on a version's pages around its words and figures: its find is read
+	// off them. Editing the problem afterwards drops them and looks it up.
+	QuestionPointOut struct {
+		ID        string `json:"id"`
+		VersionID string `json:"versionId"`
+		Boxes     []Box  `json:"boxes"`
+	}
+	// QuestionBox adds a problem to a set by boxing it on a version's pages,
+	// read off the boxes as QuestionPointOut's is.
+	QuestionBox struct {
+		SetID     string `json:"setId"`
+		VersionID string `json:"versionId"`
+		Boxes     []Box  `json:"boxes"`
 	}
 	// RemoveQuestion removes a question.
 	RemoveQuestion struct {
