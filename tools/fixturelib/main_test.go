@@ -82,13 +82,35 @@ func TestTheSampleHasEveryStateToLookAt(t *testing.T) {
 	if n := count(t, d, `SELECT count(*) FROM readings r JOIN finds f ON f.question_id = r.question_id WHERE f.figures != '[]'`); n == 0 {
 		t.Error("no problem has a figure and how it reads")
 	}
+	guide := func(guide, check, document string) int {
+		return count(t, d, `SELECT count(*) FROM steps g JOIN steps c ON c.subject_id = g.subject_id AND c.name = 'check'
+			LEFT JOIN documents o ON o.owner_kind = 'question' AND o.owner_id = g.subject_id
+			WHERE g.name = 'guide' AND g.state = ? AND c.state = ? AND coalesce(o.state, '') = ?`, guide, check, document)
+	}
+	for what, c := range map[string]struct{ got, want int }{
+		"guides never written: two too far ahead, one not found": {guide("not_asked", "not_asked", ""), 3},
+		"guides being written":        {guide("waiting", "waiting", "writing"), 1},
+		"guides that failed":          {guide("failed", "not_asked", "stopped"), 1},
+		"guides out of date":          {guide("out_of_date", "out_of_date", "done"), 1},
+		"guides whose check failed":   {guide("done", "failed", "done"), 1},
+		"guides corrected":            {count(t, d, `SELECT count(*) FROM documents o JOIN questions q ON q.id = o.owner_id WHERE json_array_length(o.corrected) = 2 AND q.revealed LIKE '%walkthrough%'`), 1},
+		"failures said":               {count(t, d, `SELECT count(*) FROM incidents WHERE state = 'open'`), 3},
+		"done problems with no guide": {count(t, d, `SELECT count(*) FROM questions WHERE done_at != '' AND id NOT IN (SELECT owner_id FROM documents WHERE state = 'done')`), 0},
+	} {
+		if c.got != c.want {
+			t.Errorf("%d %s, want %d", c.got, what, c.want)
+		}
+	}
+	if n := guide("done", "done", "done"); n < 10 {
+		t.Errorf("%d guides written and checked", n)
+	}
 	// Every block an answer can have that is easy to break: math of each
 	// kind, a derivation, a callout.
 	var answers string
 	if err := d.QueryRow(`SELECT group_concat(blocks) FROM documents`).Scan(&answers); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"type":"math"`, `"type":"derivation"`, `"type":"callout"`, `"m":`, `\\frac`, `pmatrix`} {
+	for _, want := range []string{`"type":"hint"`, `"type":"part"`, `"type":"step"`, `"type":"answer"`, `"type":"math"`, `"type":"derivation"`, `"type":"callout"`, `"m":`, `\\frac`, `pmatrix`} {
 		if !strings.Contains(answers, want) {
 			t.Errorf("the answers lack %s", want)
 		}

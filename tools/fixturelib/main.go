@@ -2,7 +2,7 @@
 // look at every screen with no model call, no key and none of Jack's books:
 // two courses with materials from testdata/ (one a scan with no contents),
 // assignments in progress, finished and turned in, one with a problem in
-// each state, answered questions in Ask, memories, study time and what the
+// each state and one with a guide in each, answered questions in Ask, memories, study time and what the
 // calls cost.
 //
 //	go run ./tools/fixturelib DATA_DIR     (make sample: .dev/data)
@@ -344,7 +344,8 @@ func (b *sample) imported(m shelved) error {
 	return b.addCalls(change.ResourceVersion, m.version, step.NameContents, m.at, importCalls)
 }
 
-// done marks every step of a thing done, on its inputs as they are.
+// done marks every step of a thing done, on its inputs as they are, but a
+// problem's guide and check, which guide does.
 func (b *sample) done(kind change.Resource, id string, at time.Time) error {
 	rows, err := b.store.DB.QueryContext(b.ctx, `SELECT name FROM steps WHERE subject_kind = ? AND subject_id = ?`, kind, id)
 	if err != nil {
@@ -357,7 +358,9 @@ func (b *sample) done(kind change.Resource, id string, at time.Time) error {
 			cleanup.Close(rows)
 			return err
 		}
-		names = append(names, n)
+		if n != step.NameGuide && n != step.NameCheck {
+			names = append(names, n)
+		}
 	}
 	cleanup.Close(rows)
 	if err := rows.Err(); err != nil {
@@ -381,6 +384,7 @@ func (b *sample) done(kind change.Resource, id string, at time.Time) error {
 type problem struct {
 	text   string
 	state  string // found (the default), typed, missing or waiting
+	guide  string // written and checked (the default), or as guides.go lists
 	figure bool
 	done   bool
 }
@@ -392,8 +396,8 @@ const (
 )
 
 // addSets adds a course's assignments. every gives it each kind: one in
-// progress, one all done, one turned in and one with a problem in each
-// state; else it has one in progress and one with no problems.
+// progress, one all done, one turned in, one with a problem in each state
+// and one with a guide in each; else it has one in progress and one with no problems.
 func (b *sample) addSets(course string, m shelved, every bool) error {
 	day := func(d int) string { return b.now.AddDate(0, 0, d).Format("2006-01-02") }
 	progress := []problem{{text: "Problem 2.1", figure: true, done: true}, {text: "Problem 2.2", figure: true}, {text: "Problem 2.3"}, {text: "Problem 3.4"}}
@@ -415,6 +419,16 @@ func (b *sample) addSets(course string, m shelved, every bool) error {
 				{text: "Explain in your own words why a kettle's collar must be re-silvered.", state: typed},
 				{text: "Problem 9.99", state: missing},
 				{text: "Problem 4.2", state: waiting},
+			}},
+			// The one not asked for is past the first three not done, which
+			// PSet writes ahead.
+			{"Problem set 4 (every guide)", 12, false, []problem{
+				{text: "Problem 5.1", guide: corrected},
+				{text: "Problem 5.2", figure: true, guide: failed},
+				{text: "Problem 5.3", guide: stale},
+				{text: "Problem 5.4", figure: true, guide: writing},
+				{text: "Problem 5.5", guide: unchecked},
+				{text: "Problem 5.6", guide: notAsked},
 			}},
 		}
 	}
@@ -478,7 +492,8 @@ func (b *sample) addProblems(setID string, m shelved, ps []problem, at time.Time
 			left = true
 			continue
 		case missing:
-			if err := b.notFound(ids[i], p, at); err != nil {
+			// Its guide is not asked for until it is found.
+			if err := errors.Join(b.notFound(ids[i], p, at), b.guideSteps(ids[i], step.StateNotAsked, step.StateNotAsked, at)); err != nil {
 				return err
 			}
 			continue
@@ -496,6 +511,9 @@ func (b *sample) addProblems(setID string, m shelved, ps []problem, at time.Time
 				b.addCalls(change.ResourceQuestion, ids[i], step.NameFigures, at, figureCalls)); err != nil {
 				return err
 			}
+		}
+		if err := b.guide(ids[i], m, p, at); err != nil {
+			return err
 		}
 		if p.done {
 			if _, err := b.act("question.done", in{"id": ids[i], "done": true}, ""); err != nil {
@@ -556,24 +574,7 @@ func (b *sample) notFound(id string, p problem, at time.Time) error {
 	if !ok {
 		return errors.New("no work.not_found in the error catalog")
 	}
-	view := errs.Resolve(entry.New("name", "problem "+strings.TrimPrefix(p.text, "Problem ")))
-	view.Incident = errs.NewIncident()
-	raw, err := json.Marshal(view)
-	if err != nil {
-		return err
-	}
-	hash, err := b.steps.InputHash(b.ctx, change.ResourceQuestion, id, step.NameFind)
-	if err != nil {
-		return err
-	}
-	if err := b.sql(`INSERT INTO incidents (id, error, kind, subject_kind, subject_id, course_id, set_id, step_id, born, first_at, last_at)
-		SELECT ?, ?, 'cant', 'question', q.id, t.course_id, t.id, s.id, 'step', ?, ? FROM questions q JOIN sets t ON t.id = q.set_id
-		JOIN steps s ON s.subject_kind = 'question' AND s.subject_id = q.id AND s.name = ? WHERE q.id = ?`,
-		view.Incident, string(raw), db.At(at), db.At(at), step.NameFind, id); err != nil {
-		return err
-	}
-	return b.sql(`UPDATE steps SET state = 'failed', attempts = 1, input_hash = ?, incident_id = ?, started_at = ?, ended_at = ?
-		WHERE subject_kind = 'question' AND subject_id = ? AND name = ?`, hash, view.Incident, db.At(at), db.At(at), id, step.NameFind)
+	return b.fail(id, step.NameFind, entry.New("name", "problem "+strings.TrimPrefix(p.text, "Problem ")), "cant", at)
 }
 
 // addTurns adds two answered questions to a course's Ask. They carry what
@@ -654,6 +655,8 @@ var (
 	findCalls   = []call{{0, 2100, 8200, 212, 0, 0, 0.0004}, {3 * time.Second, 1900, 5100, 160, 0, 2000, 0.0003}}
 	figureCalls = []call{{0, 1700, 2400, 140, 0, 0, 0.0002}, {0, 1800, 2400, 151, 0, 0, 0.0002}, {0, 1600, 2400, 133, 0, 0, 0.0002}}
 	rankCalls   = []call{{0, 1300, 1400, 88, 0, 0, 0.0003}}
+	guideCalls  = []call{{0, 5200, 5200, 900, 640, 0, 0.0016}, {6 * time.Second, 14800, 7400, 2600, 1100, 5000, 0.0034}}
+	checkCalls  = []call{{0, 9400, 1900, 1500, 1300, 0, 0.0021}, {20 * time.Second, 1500, 700, 60, 0, 0, 0.0002}}
 	turnCalls   = []call{
 		{0, 3100, 3000, 240, 180, 0, 0.0007},
 		{4 * time.Second, 3600, 4800, 310, 220, 2600, 0.0006},
@@ -665,7 +668,7 @@ var (
 // addCalls records what a step's work cost.
 func (b *sample) addCalls(kind change.Resource, id string, name step.Name, at time.Time, cs []call) error {
 	model := llm.Reader.Model
-	if name == step.NameAnswer || name == step.NameContents {
+	if name == step.NameAnswer || name == step.NameContents || name == step.NameGuide || name == step.NameCheck {
 		model = llm.Writer.Model
 	}
 	for _, c := range cs {
