@@ -206,3 +206,36 @@ func TestAnAddressIsOneMaterial(t *testing.T) {
 		t.Fatalf("neither: %v", err)
 	}
 }
+
+// A PDF an address gives is opened before it is kept: one that can't be
+// changes nothing, and a page that only names one is a page.
+func TestAPDFThatWontOpenChangesNothing(t *testing.T) {
+	e := newEnv(t)
+	sample, err := os.ReadFile(filepath.Join("..", "..", "testdata", "sample-digital.pdf"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	web := newSite(t)
+	web.set("/hw.pdf", string(sample))
+	done, err := e.run("material.add", Add{CourseID: "c1", URL: web.URL + "/hw.pdf"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := e.vid(done.ID)
+	for name, body := range map[string]string{
+		"garbage":             "%PDF-1.4 garbage, and more of it",
+		"garbage with an end": "%PDF-1.4 garbage, and more of it\n%%EOF\n",
+		"cut off":             string(sample[:len(sample)*2/3]),
+	} {
+		web.set("/hw.pdf", body)
+		if _, err := e.run("material.check", Check{ID: done.ID}); err == nil || errs.Resolve(err).Field != "url" {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if e.vid(done.ID) != first || e.count(`SELECT count(*) FROM versions`) != 1 {
+		t.Fatal("a PDF that won't open changed the material")
+	}
+	if files, err := os.ReadDir(e.svc.filesDir()); err != nil || len(files) != 1 {
+		t.Fatalf("%d files kept (%v)", len(files), err)
+	}
+}

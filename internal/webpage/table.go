@@ -13,10 +13,13 @@ import (
 // so a due date given once for a week is on every line of the week
 // (ideas/material-sources-grill.md, D11).
 
-// The caps on a cell's spans: past them a page is broken, or means harm.
+// The caps on a table: past them a page is broken, or means harm. More
+// columns than maxColumns is refused; a cell spans at most maxSpan of them,
+// and headers are at most maxHeads rows deep.
 const (
 	maxSpan    = 100
 	maxColumns = 200
+	maxHeads   = 5
 )
 
 // cell is one cell of a table, in one or more columns and rows.
@@ -47,7 +50,7 @@ func (w *writer) table(t *html.Node) {
 			// No cell spans out of its section.
 			g.carried = nil
 			for r := range c.ChildNodes() {
-				if r.DataAtom == atom.Tr && !w.long {
+				if r.DataAtom == atom.Tr && !w.stopped() {
 					g.row(r, c.DataAtom == atom.Thead)
 				}
 			}
@@ -81,12 +84,18 @@ type grid struct {
 	headers []string
 	// pending are header rows not yet followed by a row of the table.
 	pending [][]*cell
-	carried []*cell
-	started bool
+	// unheaded is set once the header rows turn out to be the table's rows,
+	// every cell marked a header.
+	unheaded bool
+	carried  []*cell
+	started  bool
 }
 
 func (g *grid) row(tr *html.Node, head bool) {
 	slots, own := g.place(tr)
+	if g.w.err != nil {
+		return
+	}
 	distinct := distinctCells(slots)
 	filled := 0
 	for _, c := range distinct {
@@ -102,8 +111,14 @@ func (g *grid) row(tr *html.Node, head bool) {
 		// One cell across the table: a title, or "Fall break".
 		g.heads()
 		g.w.line(Line{Text: distinct[0].text})
-	case len(own) > 0 && (head || headerRow(own, distinct, !g.started)):
-		g.pending = append(g.pending, slots)
+	case len(own) > 0 && !g.unheaded && (head || headerRow(own, distinct, !g.started)):
+		if g.pending = append(g.pending, slots); len(g.pending) > maxHeads {
+			rows := g.pending
+			g.pending, g.unheaded = nil, true
+			for _, r := range rows {
+				g.body(r)
+			}
+		}
 	default:
 		g.heads()
 		g.body(slots)
@@ -134,6 +149,7 @@ func (g *grid) heads() {
 		return
 	}
 	g.headers = nil
+	size := 0
 	for ri, slots := range g.pending {
 		for i, c := range slots {
 			if i == len(g.headers) {
@@ -141,6 +157,9 @@ func (g *grid) heads() {
 			}
 			spansDown := ri > 0 && i < len(g.pending[ri-1]) && g.pending[ri-1][i] == c
 			if c != nil && !spansDown {
+				if size += len(c.text); !g.w.room(size) {
+					return
+				}
 				g.headers[i] = strings.TrimSpace(g.headers[i] + " " + strings.TrimSuffix(c.text, ":"))
 			}
 		}
@@ -157,6 +176,7 @@ func (g *grid) heads() {
 // column can still be told by its place.
 func (g *grid) body(slots []*cell) {
 	var parts []string
+	size := 0
 	for i := 0; i < len(slots); {
 		c := slots[i]
 		from := i
@@ -167,7 +187,14 @@ func (g *grid) body(slots []*cell) {
 		for h := from; h < i && h < len(g.headers); h++ {
 			if n := g.headers[h]; n != "" && !slices.Contains(names, n) {
 				names = append(names, n)
+				size += len(n)
 			}
+		}
+		if c != nil {
+			size += len(c.text)
+		}
+		if !g.w.room(size) {
+			return
 		}
 		switch {
 		case c == nil || c.text == "":
@@ -205,6 +232,13 @@ func (g *grid) place(tr *html.Node) (slots, own []*cell) {
 		for col < len(slots) && slots[col] != nil {
 			col++
 		}
+		if g.w.stopped() {
+			return nil, nil
+		}
+		if col == maxColumns {
+			g.w.err = tooMany(maxColumns, "columns in a table")
+			return nil, nil
+		}
 		c := g.w.cell(n, maxColumns-col)
 		own = append(own, c)
 		for range c.cols {
@@ -237,10 +271,10 @@ func distinctCells(slots []*cell) []*cell {
 // cell reads one cell, in at most room columns: its lines on one, split by
 // "; " where one doesn't end its own sentence.
 func (w *writer) cell(n *html.Node, room int) *cell {
-	in := &writer{page: w.page}
+	in := &writer{ctx: w.ctx, page: w.page}
 	in.children(n)
 	in.flush()
-	w.long = w.long || in.long
+	w.err = in.err
 	var text strings.Builder
 	for i, l := range in.lines {
 		if i > 0 {
@@ -273,7 +307,7 @@ func bold(n *html.Node) bool {
 		some = true
 		in := false
 		for p := d.Parent; p != nil && p != n; p = p.Parent {
-			in = in || p.DataAtom == atom.B || p.DataAtom == atom.Strong
+			in = in || p.DataAtom == atom.B
 		}
 		if !in {
 			return false

@@ -24,7 +24,7 @@ import (
 )
 
 // The limits on what an address may answer with: the old homework's time
-// and size.
+// and size. A page's own are lower (clean.go).
 const (
 	fetchTimeout = 20 * time.Second
 	maxBytes     = 20 << 20
@@ -58,7 +58,9 @@ func Address(raw string) (string, error) {
 }
 
 func opens(u *url.URL) bool {
-	return (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil
+	// A "%" names the network interface an IPv6 address is on: no address on
+	// the internet has one, and no host's name.
+	return (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" && u.User == nil && !strings.Contains(u.Hostname(), "%")
 }
 
 // Fetcher opens web addresses.
@@ -127,7 +129,9 @@ func public(a netip.Addr) bool {
 		b := a.As16()
 		a = netip.AddrFrom4([4]byte(b[12:]))
 	}
-	if !a.IsGlobalUnicast() || a.IsPrivate() {
+	// One with a zone is on this computer's own network, and is in no range
+	// below whatever its number.
+	if a.Zone() != "" || !a.IsGlobalUnicast() || a.IsPrivate() {
 		return false
 	}
 	for _, p := range reserved {
@@ -184,7 +188,7 @@ func (f Fetcher) Get(ctx context.Context, address string) (Page, error) {
 		// Refused, not cut: half a page would read as homework taken away.
 		return Page{}, TooBig.New("max", strconv.FormatInt(most>>20, 10)+" MB").OnField("url")
 	}
-	return read(body, resp.Header.Get("Content-Type"), resp.Request.URL)
+	return read(ctx, body, resp.Header.Get("Content-Type"), resp.Request.URL)
 }
 
 func or[T comparable](v, otherwise T) T {
@@ -195,22 +199,36 @@ func or[T comparable](v, otherwise T) T {
 	return v
 }
 
-// read is an answer's body as a page: by what it is (its bytes for a PDF,
-// since servers mislabel them), not by where it came from.
-func read(body []byte, contentType string, from *url.URL) (Page, error) {
-	if bytes.Contains(body[:min(len(body), 1024)], []byte("%PDF-")) {
+// pdfHead says whether a file starts as a PDF, but for blank bytes.
+func pdfHead(b []byte) bool {
+	return bytes.HasPrefix(bytes.TrimLeft(b[:min(len(b), 1024)], "\xef\xbb\xbf \t\r\n\x00"), []byte("%PDF-"))
+}
+
+// read is an answer's body as a page: a PDF by its bytes, since servers
+// mislabel them, and else by what the server calls it. A web page that
+// mentions a PDF's first bytes is still a page.
+func read(ctx context.Context, body []byte, contentType string, from *url.URL) (Page, error) {
+	kind, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		kind, _, _ = strings.Cut(http.DetectContentType(body), ";")
+	}
+	isText := kind == "text/html" || kind == "application/xhtml+xml" || kind == "text/plain"
+	switch {
+	case pdfHead(body), !isText && bytes.Contains(body[:min(len(body), 1024)], []byte("%PDF-")):
+		// The end is where a PDF says what is in it: without one, the site's
+		// own copy is cut off.
+		if !bytes.Contains(body[max(0, len(body)-4096):], []byte("%%EOF")) {
+			return Page{}, CutOff.New().OnField("url")
+		}
 		name := path.Base(from.Path)
 		if name == "." || name == "/" {
 			name = from.Host
 		}
 		return Page{Name: name, PDF: body}, nil
-	}
-	kind, _, err := mime.ParseMediaType(contentType)
-	if err != nil {
-		kind, _, _ = strings.Cut(http.DetectContentType(body), ";")
-	}
-	if kind != "text/html" && kind != "application/xhtml+xml" && kind != "text/plain" {
+	case !isText:
 		return Page{}, NotAPage.New().OnField("url")
+	case len(body) > maxHTML:
+		return Page{}, refusal(tooBigError{strconv.Itoa(maxHTML>>20) + " MB of HTML"})
 	}
 	// Old course pages come in old encodings.
 	r, err := charset.NewReader(bytes.NewReader(body), contentType)
@@ -224,11 +242,12 @@ func read(body []byte, contentType string, from *url.URL) (Page, error) {
 	p := parsed{}
 	if kind == "text/plain" {
 		p.lines = plain(string(text))
-	} else if p, err = parse(string(text)); err != nil {
-		if errors.Is(err, errTooLong) {
-			return Page{}, TooBig.New("max", strconv.Itoa(maxText>>20)+" MB of text").OnField("url")
+	} else {
+		limited, cancel := context.WithTimeout(ctx, parseTime)
+		defer cancel()
+		if p, err = parse(limited, string(text)); err != nil {
+			return Page{}, refusal(err)
 		}
-		return Page{}, NotAPage.Wrap(err).OnField("url")
 	}
 	n := 0
 	for _, l := range p.lines {
@@ -240,13 +259,27 @@ func read(body []byte, contentType string, from *url.URL) (Page, error) {
 	case n < minText:
 		return Page{}, Empty.New().OnField("url")
 	case n > maxText:
-		return Page{}, TooBig.New("max", strconv.Itoa(maxText>>20)+" MB of text").OnField("url")
+		return Page{}, refusal(errTooLong)
+	case len(p.lines) > maxLines:
+		return Page{}, refusal(tooMany(maxLines, "lines of text"))
 	}
 	name := p.title
 	if name == "" {
 		name = strings.TrimSuffix(from.Host+from.Path, "/")
 	}
 	return Page{Name: name, Lines: p.lines}, nil
+}
+
+// refusal is why a page could not be laid out, said under its address.
+func refusal(err error) error {
+	var big tooBigError
+	switch {
+	case errors.As(err, &big):
+		return TooBig.New("max", big.max).OnField("url")
+	case errors.Is(err, context.DeadlineExceeded):
+		return TooBig.Wrap(err, "max", "what it can read in "+strconv.Itoa(int(parseTime.Seconds()))+" seconds").OnField("url")
+	}
+	return NotAPage.Wrap(err).OnField("url")
 }
 
 // signInText is how little text a page asking for a password holds when the
