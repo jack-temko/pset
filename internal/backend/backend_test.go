@@ -127,7 +127,7 @@ func visible(t *testing.T, s *store.Store) map[string][]map[string]any {
 // the action left it.
 func TestEveryUndoableActionUndoesAndRedoes(t *testing.T) {
 	_, all, _ := world(t)
-	for _, e := range all.Entries() {
+	for _, e := range all.All() {
 		if !e.Undoable {
 			t.Run(e.ID, func(t *testing.T) { cantBeUndone(t, e.ID) })
 			continue
@@ -200,7 +200,7 @@ func cantBeUndone(t *testing.T, id string) {
 func TestNoTwoActionsShareAKey(t *testing.T) {
 	_, c, _ := world(t)
 	seen := map[string]string{}
-	for _, e := range c.Entries() {
+	for _, e := range c.All() {
 		if e.Key == "" {
 			continue
 		}

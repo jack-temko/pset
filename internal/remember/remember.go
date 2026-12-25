@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -28,6 +29,16 @@ const maxText = 300
 type Service struct {
 	store   *store.Store
 	actions *action.Catalog
+}
+
+// Save is memory.save's input, PSet's own, so not on the wire: a memory Ask
+// saves when the student tells it to. Replaces is the memory it corrects, if
+// any.
+type Save struct {
+	CourseID string `json:"courseId"`
+	TurnID   string `json:"turnId,omitempty"`
+	Text     string `json:"text"`
+	Replaces string `json:"replaces,omitempty"`
 }
 
 // New is the memories on s, with their actions declared in c.
@@ -61,7 +72,7 @@ func New(s *store.Store, c *action.Catalog) *Service {
 	// grill), so its row's Undo takes back exactly what it did, a
 	// replacement included.
 	action.Add(c, action.Def[Save]{
-		ID: "memory.save", Name: "Remember", Undoable: true,
+		ID: "memory.save", Name: "Remember", Undoable: true, Internal: true,
 		Undone: "Took back what Ask remembered.", Redone: "Remembered it again.",
 		Run: svc.save,
 		Try: func(sd action.Seed) Save {
@@ -228,8 +239,9 @@ func (s *Service) remove(ctx context.Context, do *action.Do, in Remove) error {
 }
 
 // save is Ask's: New until the student keeps it. A memory it replaces says
-// the new sentence in its place, New again; one that says it already is
-// left alone.
+// the new sentence in its place, New again and the newest thing known (so it
+// is among the first in a prompt), even when only its case or symbols
+// changed (v to V). Words another memory says already are left alone.
 func (s *Service) save(ctx context.Context, do *action.Do, in Save) error {
 	text, err := clean(in.Text)
 	if err != nil {
@@ -243,11 +255,23 @@ func (s *Service) save(ctx context.Context, do *action.Do, in Save) error {
 		if err := there(ctx, tx, change.ResourceCourse, in.CourseID, "course"); err != nil {
 			return err
 		}
+		if in.TurnID != "" {
+			if err := there(ctx, tx, change.ResourceTurn, in.TurnID, "question"); err != nil {
+				return err
+			}
+			var its string
+			if err := tx.QueryRowContext(ctx, `SELECT course_id FROM turns WHERE id = ?`, in.TurnID).Scan(&its); err != nil {
+				return errs.Database.Wrap(err)
+			}
+			if its != in.CourseID {
+				return errs.Gone.New("thing", "question")
+			}
+		}
 		ms, err := list(ctx, tx, in.CourseID)
 		if err != nil {
 			return err
 		}
-		if _, dup := same(ms, text, ""); dup {
+		if _, dup := same(ms, text, in.Replaces); dup {
 			return action.ErrUnchanged
 		}
 		if in.Replaces == "" {
@@ -255,11 +279,14 @@ func (s *Service) save(ctx context.Context, do *action.Do, in Save) error {
 				VALUES (?, ?, ?, 'ask', 0, ?, ?)`, id, in.CourseID, text, in.TurnID, db.Now())
 			return errs.Database.Of(err)
 		}
+		if slices.ContainsFunc(ms, func(m Memory) bool { return m.ID == id && m.Text == text }) {
+			return action.ErrUnchanged
+		}
 		if err := there(ctx, tx, change.ResourceMemory, id, "memory"); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE memories SET text = ?, source = 'ask', kept = 0, turn_id = ? WHERE id = ? AND course_id = ?`,
-			text, in.TurnID, id, in.CourseID)
+		res, err := tx.ExecContext(ctx, `UPDATE memories SET text = ?, source = 'ask', kept = 0, turn_id = ?, created_at = ? WHERE id = ? AND course_id = ?`,
+			text, in.TurnID, db.Now(), id, in.CourseID)
 		return action.One(res, err, "memory")
 	})
 }
