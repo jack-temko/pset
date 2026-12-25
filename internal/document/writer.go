@@ -16,10 +16,11 @@ import (
 // text, and each block is checked, repaired, saved as it is finished and
 // sent to the page as it is written. Not safe for concurrent use.
 //
-// The row is left as it was until the first new block is whole, so a guide
-// being written again keeps showing the old one until there is something to
-// replace it, and keeps it if nothing ever comes. A step run again starts a
-// new Writer, whose blocks replace what the last run left.
+// The rule for writing again: the blocks already saved stay, and nothing new
+// is sent, until the new document has a whole block that could be read (not
+// one kept as its source), and Reset, or an end before that, leaves or puts
+// back what was there. A step run again starts a new Writer, for which what
+// the last run left is what was there.
 //
 // Saves outlive ctx: a step cut short keeps what it had written.
 type Writer struct {
@@ -27,27 +28,46 @@ type Writer struct {
 	ctx    context.Context
 	id     string
 	parser *doc.Parser
-	saved  bool // this writer has saved a block
 	quiet  bool // Finalize: blocks land out of order, so none is sent
+	saved  bool // the row holds this writer's blocks
+	before kept // what the row held before them
 }
+
+// kept is a document's row as a Writer found it, for putting back.
+type kept struct {
+	state, blocks, corrected string
+}
+
+// any says whether there are blocks to keep.
+func (k kept) any() bool { return k.blocks != "[]" }
 
 // Write starts writing the document. ctx bounds the parser's repair calls.
 func (s *Service) Write(ctx context.Context, id string, opt doc.Options) *Writer {
 	w := &Writer{s: s, ctx: ctx, id: id}
+	if err := w.look(s.store.DB); err != nil {
+		// Sent or not is all this decides: the first save looks again.
+		slog.Warn("document: look at what is there", "document", id, "err", err)
+	}
 	w.parser = doc.NewParser(ctx, opt, doc.Handler{
 		BlockStart: func(typ string) {
+			if w.holds() {
+				return
+			}
 			s.store.Publish(change.EventBlockStart, change.BlockStart{DocumentID: id, Index: w.Len(), Type: typ})
 		},
 		Text: func(runs []doc.Run) {
+			if w.holds() {
+				return
+			}
 			s.store.Publish(change.EventBlockText, change.BlockText{DocumentID: id, Index: w.Len(), Runs: runs})
 		},
 		Repairing: func(typ string) {
-			if !w.quiet {
+			if !w.quiet && !w.holds() {
 				s.store.Publish(change.EventBlockRepairing, change.BlockRepairing{DocumentID: id, Index: w.Len(), Type: typ})
 			}
 		},
 		Block: func(b doc.Block, failed bool) {
-			if w.quiet {
+			if w.quiet || w.holds() {
 				return
 			}
 			event := change.EventBlock
@@ -58,7 +78,7 @@ func (s *Service) Write(ctx context.Context, id string, opt doc.Options) *Writer
 			s.store.Publish(event, change.BlockDone{DocumentID: id, Index: w.Len() - 1, Block: b})
 			// A save that fails is logged: the next one, or Done, writes
 			// the same blocks and more.
-			if err := w.save(StateWriting, w.parser.Blocks(), nil); err != nil {
+			if err := w.save(StateWriting, w.parser.Blocks()); err != nil {
 				slog.Warn("document: save a block", "document", id, "err", err)
 			}
 		},
@@ -74,15 +94,28 @@ func (w *Writer) Feed(chunk string) { w.parser.Feed(chunk) }
 func (w *Writer) Finish() { w.parser.Finish() }
 
 // Reset forgets what was written so far, for a guide's round that ended in
-// tool calls: it was said on the way, not the guide.
+// tool calls: it was said on the way, not the guide. What was there before
+// is put back.
 func (w *Writer) Reset() {
 	w.parser.Reset()
 	if !w.saved {
 		return
 	}
-	if err := w.save(StateWriting, nil, nil); err != nil {
-		slog.Warn("document: forget a round's blocks", "document", w.id, "err", err)
+	back := w.before
+	if !back.any() {
+		back = kept{state: string(StateWriting), blocks: "[]", corrected: "[]"}
 	}
+	err := w.write(func(tx *sql.Tx) error {
+		// Not Save, which ends a done document's rounds: this one is still
+		// being written from them.
+		_, err := tx.Exec(`UPDATE documents SET blocks = ?, state = ?, corrected = ? WHERE id = ?`, back.blocks, back.state, back.corrected, w.id)
+		return errs.Database.Of(err)
+	})
+	if err != nil {
+		slog.Warn("document: forget a round's blocks", "document", w.id, "err", err)
+		return
+	}
+	w.saved = false
 }
 
 // Finalize runs a guide's whole-document checks once it is written: a hint
@@ -110,34 +143,71 @@ func (w *Writer) Failed() int { return w.parser.Failed() }
 func (w *Writer) Repairs() int { return w.parser.RepairCalls() }
 
 // Done ends the document whole, with what was written. Its saved rounds are
-// done with.
-func (w *Writer) Done() error { return w.save(StateDone, w.parser.Blocks(), nil) }
+// done with. With nothing worth keeping written, what was there stays.
+func (w *Writer) Done() error { return w.save(StateDone, w.parser.Blocks()) }
 
 // Stop ends it before it was whole (it failed, or the student stopped it),
 // keeping what was written. Not for a step cut short by PSet closing or its
 // subject removed: that one runs again, and stays being written until then.
-// One written before, that this writer never got
-// as far as replacing, stands as it was.
-func (w *Writer) Stop() error {
-	if w.saved || w.Len() > 0 {
-		return w.save(StateStopped, w.parser.Blocks(), nil)
-	}
-	return w.s.store.Write(context.WithoutCancel(w.ctx), change.ActorPSet, "", func(tx *sql.Tx) error {
-		_, err := tx.Exec(`UPDATE documents SET state = 'stopped' WHERE id = ? AND state = 'writing'`, w.id)
-		return errs.Database.Of(err)
+// With nothing worth keeping written, what was there stays.
+func (w *Writer) Stop() error { return w.save(StateStopped, w.parser.Blocks()) }
+
+// save writes the blocks so far, unless there are older ones to keep and
+// nothing yet to replace them with: then an end only settles a document left
+// being written, as stopped, and one that is Done is done with its rounds.
+func (w *Writer) save(state State, blocks []doc.Block) error {
+	saved := w.saved
+	err := w.write(func(tx *sql.Tx) error {
+		if !saved {
+			if err := w.look(tx); err != nil {
+				return err
+			}
+		}
+		if len(blocks) == 0 && state == StateStopped || w.holds() {
+			if state == StateWriting {
+				return nil
+			}
+			_, err := tx.Exec(`UPDATE documents SET state = CASE state WHEN 'writing' THEN 'stopped' ELSE state END,
+				rounds = CASE ? WHEN 'done' THEN '[]' ELSE rounds END WHERE id = ?`, string(state), w.id)
+			return errs.Database.Of(err)
+		}
+		saved = true
+		return Save(context.WithoutCancel(w.ctx), tx, w.id, state, blocks, nil)
 	})
+	if err == nil {
+		w.saved = saved
+	}
+	return err
 }
 
-func (w *Writer) save(state State, blocks []doc.Block, corrected []int) error {
-	err := w.s.Set(context.WithoutCancel(w.ctx), w.id, state, blocks, corrected)
-	w.saved = w.saved || err == nil
-	return err
+// holds says whether what was there stays for now: there are older blocks,
+// and none of this writer's could be read yet.
+func (w *Writer) holds() bool {
+	return !w.saved && w.before.any() && !slices.ContainsFunc(w.parser.Blocks(), func(b doc.Block) bool { return doc.TypeOf(b) != doc.TypeRaw })
+}
+
+// look reads what the row holds now.
+func (w *Writer) look(q interface {
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}) error {
+	return errs.Database.Of(q.QueryRowContext(context.WithoutCancel(w.ctx), `SELECT state, blocks, corrected FROM documents WHERE id = ?`, w.id).
+		Scan(&w.before.state, &w.before.blocks, &w.before.corrected))
+}
+
+// write is a store write as PSet that outlives the writer's ctx.
+func (w *Writer) write(fn func(*sql.Tx) error) error {
+	return w.s.store.Write(context.WithoutCancel(w.ctx), change.ActorPSet, "", fn)
 }
 
 // Set writes a whole document at once: its blocks, its state, and which
 // blocks a check corrected after they could have been read. The page reads
 // it again. One done forgets its rounds.
 func (s *Service) Set(ctx context.Context, id string, state State, blocks []doc.Block, corrected []int) error {
+	return s.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error { return Save(ctx, tx, id, state, blocks, corrected) })
+}
+
+// Save is Set inside the caller's store write.
+func Save(ctx context.Context, tx *sql.Tx, id string, state State, blocks []doc.Block, corrected []int) error {
 	b, err := json.Marshal(append([]doc.Block{}, blocks...))
 	if err != nil {
 		return errs.Data.Wrap(err)
@@ -147,9 +217,7 @@ func (s *Service) Set(ctx context.Context, id string, state State, blocks []doc.
 	if err != nil {
 		return errs.Data.Wrap(err)
 	}
-	return s.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE documents SET blocks = ?1, state = ?2, corrected = ?3,
-			rounds = CASE ?2 WHEN 'done' THEN '[]' ELSE rounds END WHERE id = ?4`, string(b), string(state), string(c), id)
-		return errs.Database.Of(err)
-	})
+	_, err = tx.ExecContext(ctx, `UPDATE documents SET blocks = ?1, state = ?2, corrected = ?3,
+		rounds = CASE ?2 WHEN 'done' THEN '[]' ELSE rounds END WHERE id = ?4`, string(b), string(state), string(c), id)
+	return errs.Database.Of(err)
 }
