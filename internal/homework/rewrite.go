@@ -58,26 +58,12 @@ func (s *Service) rewriteReference(ctx context.Context, m model, book Book, q ro
 	if !wantsRewrite(q, book) {
 		return nil, nil
 	}
-	reply, err := m.client.ChatOnce(ctx, llm.ChatRequest{Model: m.name, Messages: []llm.Message{
-		llm.TextMessage("system", fmt.Sprintf(referencePrompt, book.Title, styleSentence(book.Problems), styleExample(book.Problems))),
-		llm.TextMessage("user", q.Text),
-	}})
+	lines, err := rewriteLines(ctx, m, book, q.ID, q.Text)
 	if err != nil {
-		if ctx.Err() != nil {
-			return nil, fmt.Errorf("stopped: %w", ctx.Err())
-		}
-		// Only a help: without it the question is looked for by its words.
-		slog.Warn("reference: rewrite failed", "question", q.ID, "err", err)
-		return nil, nil
-	}
-	var out struct {
-		Lines []string `json:"lines"`
-	}
-	if err := json.Unmarshal([]byte(llm.Unfence(reply)), &out); err != nil {
-		return nil, nil
+		return nil, err
 	}
 	var rows []splitRow
-	for _, l := range out.Lines {
+	for _, l := range lines {
 		if _, ok := ParseRefs(l, book.Problems); !ok {
 			continue
 		}
@@ -119,6 +105,31 @@ func (s *Service) rewriteReference(ctx context.Context, m model, book Book, q ro
 	}
 	s.announceQuestion(ctx, q.ID)
 	return &next, nil
+}
+
+// rewriteLines is the model's rewrite of a reference in the book's own
+// form, a problem a line; none when the call fails or its reply isn't the
+// JSON asked for: only a help, without it the problem is looked for by its
+// words. id names the problem in the log.
+func rewriteLines(ctx context.Context, m model, book Book, id, text string) ([]string, error) {
+	reply, err := m.chatOnce(ctx, llm.ChatRequest{Model: m.name, Messages: []llm.Message{
+		llm.TextMessage("system", fmt.Sprintf(referencePrompt, book.Title, styleSentence(book.Problems), styleExample(book.Problems))),
+		llm.TextMessage("user", text),
+	}})
+	if err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("stopped: %w", ctx.Err())
+		}
+		slog.Warn("reference: rewrite failed", "question", id, "err", err)
+		return nil, nil
+	}
+	var out struct {
+		Lines []string `json:"lines"`
+	}
+	if err := json.Unmarshal([]byte(llm.Unfence(reply)), &out); err != nil {
+		return nil, nil
+	}
+	return out.Lines, nil
 }
 
 // mergeNotes is a's notes, then b's not already there.
