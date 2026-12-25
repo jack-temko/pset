@@ -28,6 +28,7 @@ export const KEYS = {
     'help.walkthrough': 'w',
     'help.answer': 'a',
     'problem.page': 'o',
+    'question.edit': 'r',
     'question.notes': 'n',
     'question.move.up': '[',
     'question.move.down': ']',

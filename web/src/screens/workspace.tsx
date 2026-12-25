@@ -310,6 +310,7 @@ function Open({
       ? it.value
       : materials.find((x) => x.id === id);
   };
+  const textbook = materials.find((x) => x.textbook);
   const setOf = (id: string) => sets.find((s) => s.id === id);
 
   const labelOf = (t: m.Tab) => {
@@ -414,6 +415,7 @@ function Open({
                       ? `PDF ${String(pdf)}`
                       : pageLabel(bookOf(mat), pdf);
                   }}
+                  book={textbook && bookOf(textbook)}
                   onOpenFind={(find) => {
                     openFind(side, find);
                   }}

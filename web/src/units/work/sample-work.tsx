@@ -54,6 +54,22 @@ export function SampleWork({
         next.splice(to, 0, ...next.splice(at, 1));
         withProblems(next);
       }}
+      onEditProblem={(id, next) => {
+        withProblems(
+          set.problems.map((p) =>
+            p.id === id
+              ? {
+                  ...p,
+                  typed: next,
+                  label: next.find ? next.text : p.label,
+                  statement: next.find ? p.statement : [{ t: next.text }],
+                  found: { status: next.find ? 'queued' : 'ready' },
+                }
+              : p,
+          ),
+        );
+        return undefined;
+      }}
       onNote={(id, lines) => {
         withProblems(
           set.problems.map((p) =>
@@ -66,6 +82,7 @@ export function SampleWork({
               : p,
           ),
         );
+        return undefined;
       }}
       onAdd={(problems) => {
         withProblems([
@@ -83,6 +100,7 @@ export function SampleWork({
             done: false,
           })),
         ]);
+        return undefined;
       }}
       onEdit={({ name, due }) => {
         change({
@@ -90,6 +108,7 @@ export function SampleWork({
           name,
           due: due === '' ? undefined : parseDueDate(due),
         });
+        return undefined;
       }}
       onTurnIn={(turnedIn) => {
         change({ ...set, turnedInAt: turnedIn ? now : undefined });

@@ -18,7 +18,14 @@ import { Summary } from '@/units/summary';
 import { Tag } from '@/units/tag';
 import { sessionMemory, summaryKey, type Memory } from './memory';
 import { dayKey } from '@/units/heatmap/day';
-import { AddProblems, EditNote, EditSet } from './forms';
+import {
+  AddProblems,
+  EditNote,
+  EditProblem,
+  EditSet,
+  type Saved,
+  type TypedProblem,
+} from './forms';
 import {
   doneCount,
   nextToDo,
@@ -57,14 +64,16 @@ export interface WorkProps {
   onRemove?: (problemId: string) => void;
   /** One place earlier (-1) or later (1). */
   onMove?: (problemId: string, by: -1 | 1) => void;
+  /** What it is, typed again; without it the menu has no such item. */
+  onEditProblem?: (problemId: string, next: TypedProblem) => Saved;
   /** The professor's note, one instruction a line. */
-  onNote?: (problemId: string, lines: readonly string[]) => void;
+  onNote?: (problemId: string, lines: readonly string[]) => Saved;
   /** The rest of a problem's menu. */
   onProblemMenu?: (item: ProblemMenuItem, problemId: string) => void;
   onFix?: (fix: Fix, problemId: string) => void;
-  onAdd?: (problems: readonly NewProblem[]) => void;
+  onAdd?: (problems: readonly NewProblem[]) => Saved;
   /** Its name and its due date ("2026-10-15", or empty). */
-  onEdit?: (next: { name: string; due: string }) => void;
+  onEdit?: (next: { name: string; due: string }) => Saved;
   onTurnIn?: (turnedIn: boolean) => void;
   onDelete?: () => void;
   onPrint?: () => void;
@@ -74,7 +83,7 @@ export interface WorkProps {
   onProblem?: (problemId: string | undefined) => void;
 }
 
-type Open = 'add' | 'edit' | 'note';
+type Open = 'add' | 'edit' | 'note' | 'text' | 'paste';
 
 /** The pane for one problem set: the set line, a strip of every problem,
  *  the one you are on, and at the end a finish card (P1, P5, P12). It draws
@@ -93,6 +102,7 @@ export function Loaded({
   onMark,
   onRemove,
   onMove,
+  onEditProblem,
   onNote,
   onProblemMenu,
   onFix,
@@ -307,6 +317,18 @@ export function Loaded({
               setOpen('note');
             },
           },
+          ...(onEditProblem
+            ? [
+                {
+                  id: 'question.edit',
+                  name: 'Edit the problem',
+                  key: K['question.edit'],
+                  run: () => {
+                    setOpen('text');
+                  },
+                },
+              ]
+            : []),
           {
             id: 'question.move.up',
             name: 'Move the problem earlier',
@@ -388,14 +410,7 @@ export function Loaded({
   ]);
 
   const adding = open === 'add' && (
-    <AddProblems
-      onAdd={(made) => {
-        close();
-        setSummary(false);
-        onAdd?.(made);
-      }}
-      onCancel={close}
-    />
+    <AddProblems onAdd={(made) => onAdd?.(made)} onCancel={close} />
   );
 
   // A problem being found or not found keeps the loaded layout (problem-d9);
@@ -473,10 +488,7 @@ export function Loaded({
         <EditSet
           name={set.name}
           due={set.due ? dayKey(set.due) : ''}
-          onSave={(n) => {
-            close();
-            onEdit?.(n);
-          }}
+          onSave={(n) => onEdit?.(n)}
           onCancel={close}
         />
       )}
@@ -546,10 +558,17 @@ export function Loaded({
                       here.noteText ??
                       (here.note ?? []).map((n) => n.t ?? '').join('')
                     }
-                    onSave={(lines) => {
-                      close();
-                      onNote?.(here.id, lines);
-                    }}
+                    onSave={(lines) => onNote?.(here.id, lines)}
+                    onCancel={close}
+                  />
+                ) : open === 'text' || open === 'paste' ? (
+                  <EditProblem
+                    value={
+                      open === 'paste'
+                        ? { text: '', find: false }
+                        : (here.typed ?? { text: here.label, find: true })
+                    }
+                    onSave={(next) => onEditProblem?.(here.id, next)}
                     onCancel={close}
                   />
                 ) : undefined
@@ -570,12 +589,15 @@ export function Loaded({
               onMenu={(item) => {
                 if (item === 'remove') onRemove?.(here.id);
                 else if (item === 'notes') setOpen('note');
+                else if (item === 'edit' || item === 'wrong-problem')
+                  setOpen('text');
                 else if (item === 'move-up') onMove?.(here.id, -1);
                 else if (item === 'move-down') onMove?.(here.id, 1);
                 else onProblemMenu?.(item, here.id);
               }}
               onFix={(fix) => {
-                onFix?.(fix, here.id);
+                if (fix === 'paste') setOpen('paste');
+                else onFix?.(fix, here.id);
               }}
             />
           )

@@ -63,9 +63,15 @@ export function problemOf(
   incidents: readonly Incident[],
   /** A page of a material as its book numbers it. */
   pageText: (materialId: string, pdf: number) => string,
+  /** The page the student said, as the first textbook numbers it. */
+  pinText: (pdf: number) => string,
 ): ProblemData {
+  const found = foundOf(q, find, incidents);
+  // While it is looked up again, the find is of what it was before.
   const at =
-    find?.materialId !== undefined && find.page !== undefined
+    found.status === 'ready' &&
+    find?.materialId !== undefined &&
+    find.page !== undefined
       ? {
           page: find.page,
           pageText: pageText(find.materialId, find.page),
@@ -78,6 +84,14 @@ export function problemOf(
     title: '',
     ...at,
     note: q.notes.length > 0 ? lines(q.notes) : undefined,
+    typed: {
+      text: q.text,
+      find: q.find,
+      page:
+        q.pinPage === undefined || q.pinPage === 0
+          ? undefined
+          : pinText(q.pinPage),
+    },
     noteText: q.notes.map(typed).join('\n'),
     statement:
       find !== undefined && find.statement.length > 0
@@ -94,7 +108,7 @@ export function problemOf(
     })),
     parts: [],
     reading: reading && { lines: reading.lines, doubts: reading.doubts },
-    found: foundOf(q, find, incidents),
+    found,
     done: q.done,
     started: (q.seconds ?? 0) > 0 || q.revealed.length > 0,
     minutes: Math.round((q.seconds ?? 0) / 60),
@@ -108,6 +122,7 @@ export function workSet(
   readings: readonly Reading[],
   incidents: readonly Incident[],
   pageText: (materialId: string, pdf: number) => string,
+  pinText: (pdf: number) => string = String,
 ): WorkSet {
   return {
     id: s.id,
@@ -124,6 +139,7 @@ export function workSet(
           readings.find((r) => r.questionId === q.id),
           incidents,
           pageText,
+          pinText,
         );
         // The server names one written out by its own first words, which are
         // right under the name: its place says it better.

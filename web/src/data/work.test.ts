@@ -124,6 +124,7 @@ describe('a set as the pane draws it', () => {
       pageText: 'p. 83',
       statement: find.statement,
       noteText: 'Do c only\nGive \\(B\\)',
+      typed: { text: '2.1 #1', find: true, page: undefined },
       figures: [{ caption: 'Figure 1', src: '/api/finds/f1/figures/0?seq=7' }],
     });
   });
@@ -134,6 +135,19 @@ describe('a set as the pane draws it', () => {
       statement: [{ t: 'Sketch it.' }],
     });
     expect(made.problems[1].page).toBeUndefined();
+  });
+
+  it('has no page while it is looked up again: the find is of what it was', () => {
+    const [again] = workSet(
+      set,
+      [question({ steps: [step({ state: 'waiting' })] })],
+      [find],
+      [],
+      [],
+      () => 'p. 83',
+    ).problems;
+    expect(again.found.status).toBe('queued');
+    expect(again.page).toBeUndefined();
   });
 
   it('puts math back as it was typed', () => {
