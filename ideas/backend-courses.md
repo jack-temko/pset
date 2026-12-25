@@ -254,7 +254,9 @@ sheets; then web pages as text materials.
   what it last took from its sheet (`sets.accepted`), and a sheet read again offers
   only what the professor changed since, a moved date included (`dueChange`,
   `moveDue`). `read.import`'s groups carry the index of the read's group they are
-  from.
+  from. After its review: problems decide a date's set before the date does, a
+  removed assignment stays removed, an unchanged sheet offers what was left from the
+  kept reading, and a sheet has one review open at a time.
 - **Decided for 5b** (Jack, 2026-12-02): a problem that builds on an earlier one is
   found by rules, then search, with no model call: a label no textbook has
   ("3.12") matches an earlier set's problem with it, newest first; text naming a

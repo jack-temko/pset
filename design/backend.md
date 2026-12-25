@@ -399,13 +399,28 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   professor changed, the difference between the sheet now and what was taken, unless
   the set has it already; what the student changed (a due date, a note, a problem
   removed or added) is never offered back. What the student leaves out of an import
-  was not taken, so it is offered again. A date's set is the one made from the sheet
-  with that date, or, once the professor moves the date, the one that took at least
-  half of its problems; the move is then the group's `dueChange {was, now}`, applied
-  by `read.import` with `moveDue`. `read.import`'s groups name the read's group they
+  was not taken, so it is offered again. A date's set is the one with the most
+  problems in common, at least half of either's; the date itself only breaks a tie,
+  or places a date whose problems were all replaced, since a schedule pushed back a
+  week puts each homework on the next one's old date. A moved date is the group's
+  `dueChange {was, now}`, applied by `read.import` with `moveDue`. A set the student
+  removed still matches, by its problems: the group is `removed`, and only lines the
+  professor added since are offered, as a new set. For that the purge keeps the
+  removed set's row, its problems gone, until its sheet is purged too. A written-out
+  problem the professor reworded is offered as new, with the old one under `gone`.
+  Textbook lines are read again in the textbook's numbering as it is known now, so a
+  sheet taken before that is still what it was. `read.import`'s groups name the read's group they
   are from (`group`, its index), so a date or title edited in the review does not
   lose the match. A read that names a set (`setId`) updates that set, but for a sheet
   of several dates the set itself came from, where each date is its own set's.
+
+  The assignment read from a sheet is kept on its version (`versions.reading`), so
+  `read.check` compares with the version last read, not the one last fetched: a
+  version nobody has read (`material.check` moved the sheet to it) is read; one
+  already read is reviewed again from what was kept, with no model call, if anything
+  is left to offer, and otherwise nothing is written ("No changes."), as while that
+  version is still being read. A new reading dismisses the sheet's older ones, in
+  the same undoable action: they would offer the sheet as it was.
 
 - **Finds** (`internal/work/find.go`, track 5b): a looked-up question's `find` step
   starts in the write that adds it (`question.add`, `read.import`). It tries, in

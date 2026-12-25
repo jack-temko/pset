@@ -42,7 +42,8 @@ type Materials interface {
 	// Again brings in what a sheet is now: a new upload of it, or, with
 	// none, what its web address gives.
 	Again(ctx context.Context, materialID, uploadID string) (*material.Adopted, error)
-	File(ctx context.Context, materialID string) (string, error)
+	// VersionFile is where a version's file is.
+	VersionFile(versionID string) string
 	// Books is the material versions as the finder reads books.
 	Books() homework.Library
 }
@@ -118,7 +119,7 @@ func (s *Service) startRead(ctx context.Context, do *action.Do, in StartRead) er
 		if err != nil {
 			return err
 		}
-		return s.addRead(ctx, tx, id, up.Name(), sheet, in.CourseID, in.SetID)
+		return s.addRead(ctx, tx, newRead{id: id, source: up.Name(), sheetID: sheet, courseID: in.CourseID, setID: in.SetID, reading: "null"})
 	})
 	up.Settle(err)
 	return err
@@ -126,8 +127,9 @@ func (s *Service) startRead(ctx context.Context, do *action.Do, in StartRead) er
 
 // checkRead brings in what a sheet is now (its web address opened again, or
 // a new upload of it) as the sheet's new version, and reads it for review,
-// in one write. A sheet that has not changed is not read again: nothing is
-// written and nothing spent.
+// in one write. A sheet that has not changed since it was last read is not
+// read again: what was left of it is offered from that reading, with nothing
+// spent, and when nothing was, nothing happens.
 func (s *Service) checkRead(ctx context.Context, do *action.Do, in CheckRead) error {
 	if s.c.Materials == nil {
 		return errs.Unexpected.Wrap(errors.New("work: reads need the materials"))
@@ -138,35 +140,86 @@ func (s *Service) checkRead(ctx context.Context, do *action.Do, in CheckRead) er
 	}
 	id := uuid.NewString()
 	err = do.Write(ctx, change.ResourceRead, id, func(tx *sql.Tx) error {
-		if err := up.Replace(ctx, tx, in.SheetID); err != nil {
-			return err
+		r := newRead{id: id, source: up.Name(), sheetID: in.SheetID, setID: in.SetID, reading: "null"}
+		replaced := up.Replace(ctx, tx, in.SheetID)
+		if replaced != nil && !errors.Is(replaced, action.ErrUnchanged) {
+			return replaced
 		}
-		var courseID string
-		if err := tx.QueryRowContext(ctx, `SELECT course_id FROM materials WHERE id = ?`, in.SheetID).Scan(&courseID); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT course_id FROM materials WHERE id = ?`, in.SheetID).Scan(&r.courseID); err != nil {
 			return errs.Database.Wrap(err)
 		}
-		return s.addRead(ctx, tx, id, up.Name(), in.SheetID, courseID, in.SetID)
+		if replaced != nil {
+			var err error
+			if r.reading, err = s.stillToReview(ctx, tx, r); err != nil {
+				return err
+			}
+		}
+		return s.addRead(ctx, tx, r)
 	})
 	up.Settle(err)
 	return err
 }
 
-// addRead adds a read of a sheet, for the set it updates if it names one,
-// and starts reading.
-func (s *Service) addRead(ctx context.Context, tx *sql.Tx, id, source, sheetID, courseID, setID string) error {
-	if setID != "" {
-		if err := inCourse(ctx, tx, setID, courseID); err != nil {
+// stillToReview is the reading of a sheet's current version, when it still
+// has something to offer; "null" when no one has read that version yet (its
+// address was checked as a material's); and action.ErrUnchanged when it has
+// nothing, or is being read now.
+func (s *Service) stillToReview(ctx context.Context, tx *sql.Tx, r newRead) (string, error) {
+	var reading string
+	var underWay bool
+	if err := tx.QueryRowContext(ctx, `SELECT v.reading, EXISTS (SELECT 1 FROM reads r JOIN steps s ON s.subject_kind = 'read' AND s.subject_id = r.id
+			WHERE r.sheet_id = m.id AND r.version_id = v.id AND r.removed_at = '' AND r.result = 'null' AND s.state != ?)
+		FROM materials m JOIN versions v ON v.id = m.version_id WHERE m.id = ?`, step.StateFailed, r.sheetID).Scan(&reading, &underWay); err != nil {
+		return "", errs.Database.Wrap(err)
+	}
+	switch {
+	case underWay:
+		return "", action.ErrUnchanged
+	case reading == "null":
+		return reading, nil
+	}
+	_, st, err := textbook(ctx, tx, r.courseID)
+	if err != nil {
+		return "", err
+	}
+	a, err := assignment(reading, st)
+	if err != nil {
+		return "", err
+	}
+	if err := mark(ctx, tx, st, &Read{SheetID: r.sheetID, SetID: r.setID}, &a); err != nil {
+		return "", err
+	}
+	if !slices.ContainsFunc(a.Groups, AssignmentGroup.offers) {
+		return "", action.ErrUnchanged
+	}
+	return reading, nil
+}
+
+// newRead is a read about to be added. reading is what was read before, its
+// step then done at once; "null" to read the sheet.
+type newRead struct{ id, source, sheetID, courseID, setID, reading string }
+
+// addRead adds a read of a sheet as it is now, for the set it updates if it
+// names one, and starts reading. The sheet's reads still open are dismissed:
+// they would offer the sheet as it was.
+func (s *Service) addRead(ctx context.Context, tx *sql.Tx, r newRead) error {
+	if r.setID != "" {
+		if err := inCourse(ctx, tx, r.setID, r.courseID); err != nil {
 			return err
 		}
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO reads (id, course_id, source, sheet_id, set_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-		id, courseID, source, sheetID, setID, db.Now()); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE reads SET removed_at = ? WHERE sheet_id = ? AND removed_at = ''`, db.Now(), r.sheetID); err != nil {
+		return errs.Database.Wrap(err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO reads (id, course_id, source, sheet_id, version_id, set_id, result, created_at)
+		SELECT ?, ?, ?, id, version_id, ?, ?, ? FROM materials WHERE id = ?`,
+		r.id, r.courseID, r.source, r.setID, r.reading, db.Now(), r.sheetID); err != nil {
 		return errs.Database.Wrap(err)
 	}
 	if s.c.Runner == nil {
 		return nil
 	}
-	return s.c.Runner.Start(ctx, tx, change.ResourceRead, id)
+	return s.c.Runner.Start(ctx, tx, change.ResourceRead, r.id)
 }
 
 // inCourse fails Gone unless the set is there and in the course: a read
@@ -219,23 +272,24 @@ func textbook(ctx context.Context, q interface {
 }
 
 // readStep reads the sheet out into dates and lines, with one Reader call
-// and the old homework's prompt, and keeps the result on the read.
+// and the old homework's prompt, and keeps the result on the read, and on
+// the version it read, for a check that finds the sheet unchanged. A read
+// that began with an earlier reading of the version has nothing to do.
 func (s *Service) readStep(ctx context.Context, run *runner.Run) error {
-	var courseID, sheet string
-	if err := s.c.Store.DB.QueryRowContext(ctx, `SELECT course_id, sheet_id FROM reads WHERE id = ?`, run.SubjectID).
-		Scan(&courseID, &sheet); err != nil {
+	var courseID, version, had string
+	if err := s.c.Store.DB.QueryRowContext(ctx, `SELECT course_id, version_id, result FROM reads WHERE id = ?`, run.SubjectID).
+		Scan(&courseID, &version, &had); err != nil {
 		return errs.Database.Wrap(err)
+	}
+	if had != "null" {
+		return nil
 	}
 	title, st, err := textbook(ctx, s.c.Store.DB, courseID)
 	if err != nil {
 		return err
 	}
 	run.Activity("Looking at the sheet")
-	file, err := s.c.Materials.File(ctx, sheet)
-	if err != nil {
-		return err
-	}
-	content, err := sheetParts(ctx, file)
+	content, err := sheetParts(ctx, s.c.Materials.VersionFile(version))
 	if err != nil {
 		return err
 	}
@@ -264,6 +318,9 @@ func (s *Service) readStep(ctx context.Context, run *runner.Run) error {
 		return errs.Data.Wrap(err)
 	}
 	return run.Write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE versions SET reading = ? WHERE id = ?`, string(raw), version); err != nil {
+			return errs.Database.Wrap(err)
+		}
 		_, err := tx.ExecContext(ctx, `UPDATE reads SET result = ? WHERE id = ?`, string(raw), run.SubjectID)
 		return errs.Database.Of(err)
 	})
@@ -304,7 +361,6 @@ func clip(s string, n int) string {
 // readOut is the model's reply as an assignment: dates as groups, within
 // the caps, each textbook line read as the questions it becomes.
 func readOut(reply string, st probnum.Style) (Assignment, error) {
-	known := st.Form != ""
 	var read struct {
 		Title  string `json:"title"`
 		Groups []struct {
@@ -335,12 +391,7 @@ func readOut(reply string, st probnum.Style) (Assignment, error) {
 			row := AssignmentRow{Kind: r.Kind, Text: text, Labels: []string{}, Notes: []string{}, Present: []string{}, Changed: []NotesChange{}}
 			switch r.Kind {
 			case RowKindTextbook:
-				// With no textbook whose numbering is known, a line can't be
-				// placed: it is read as typed, for the student to look at.
-				row.Labels, row.Notes, row.Unread = []string{}, []string{}, true
-				if known {
-					row.Labels, row.Notes, row.Unread = readLine(text, st)
-				}
+				row.Labels, row.Notes, row.Unread = readLine(text, st)
 			case RowKindOwn, RowKindOther:
 			default:
 				row.Kind = RowKindOther
@@ -364,9 +415,10 @@ func readOut(reply string, st probnum.Style) (Assignment, error) {
 
 // readLine is a textbook line as the questions it becomes, in the
 // textbook's numbering, and the notes they carry; unread when it isn't a
-// reference the numbering can place.
+// reference the numbering can place, and, with no textbook whose numbering
+// is known, as typed, for the student to look at.
 func readLine(text string, st probnum.Style) (labels, notes []string, unread bool) {
-	if _, ok := ParseRefs(text, st); !ok {
+	if _, ok := ParseRefs(text, st); !ok || st.Form == "" {
 		return []string{}, []string{}, true
 	}
 	labels, notes = []string{}, []string{}
@@ -379,6 +431,24 @@ func readLine(text string, st probnum.Style) (labels, notes []string, unread boo
 		}
 	}
 	return labels, notes, false
+}
+
+// assignment is a kept reading, its textbook lines read again in the
+// textbook's numbering as it is known now: a set's problems are, and the two
+// are compared.
+func assignment(raw string, st probnum.Style) (Assignment, error) {
+	var a Assignment
+	if err := json.Unmarshal([]byte(raw), &a); err != nil {
+		return Assignment{}, errs.Data.Wrap(err)
+	}
+	for gi := range a.Groups {
+		for ri := range a.Groups[gi].Rows {
+			if r := &a.Groups[gi].Rows[ri]; r.Kind == RowKindTextbook {
+				r.Labels, r.Notes, r.Unread = readLine(r.Text, st)
+			}
+		}
+	}
+	return a, nil
 }
 
 // defaultTitle names a set without a title of its own. One date's sheet is
@@ -469,21 +539,33 @@ func (s *Service) importRead(ctx context.Context, do *action.Do, in ImportRead) 
 		if err := tx.QueryRowContext(ctx, `SELECT course_id, sheet_id, result FROM reads WHERE id = ?`, in.ReadID).Scan(&courseID, &sheet, &result); err != nil {
 			return errs.Database.Wrap(err)
 		}
-		var a Assignment
-		if err := json.Unmarshal([]byte(result), &a); err != nil {
-			return errs.Data.Wrap(err)
-		}
 		_, st, err := textbook(ctx, tx, courseID)
 		if err != nil {
 			return err
 		}
+		a, err := assignment(result, st)
+		if err != nil {
+			return err
+		}
+		sets, err := sheetSets(ctx, tx, sheet, st)
+		if err != nil {
+			return err
+		}
+		own := match(a.Groups, sets, st)
 		changed := false
 		for _, g := range in.Groups {
-			from, err := groupOf(a, g)
+			i, err := groupOf(a, g)
 			if err != nil {
 				return err
 			}
-			did, err := s.importGroup(ctx, tx, courseID, sheet, from, g, st)
+			from := sheetGroup{sheet: sheet}
+			if i >= 0 {
+				from.group = &a.Groups[i]
+				if own[i] != nil && own[i].dropped() {
+					from.removed = own[i].took
+				}
+			}
+			did, err := s.importGroup(ctx, tx, courseID, from, g, st)
 			if err != nil {
 				return err
 			}
@@ -497,11 +579,20 @@ func (s *Service) importRead(ctx context.Context, do *action.Do, in ImportRead) 
 	})
 }
 
+// sheetGroup is where an imported group is from: its sheet, the read's group
+// (nil when that can't be told), and what the student took of it in a set
+// since removed.
+type sheetGroup struct {
+	sheet   string
+	group   *AssignmentGroup
+	removed *accepted
+}
+
 // importGroup makes one group's set, or applies it to the set it names: new
 // lines added (what the set has skipped), instructions rewritten, questions
 // taken out, its due date moved. The set keeps what it took from the sheet's
 // group it is from. It says whether anything changed.
-func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet string, from *AssignmentGroup, g ImportGroup, st probnum.Style) (bool, error) {
+func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID string, from sheetGroup, g ImportGroup, st probnum.Style) (bool, error) {
 	var rows []Draft
 	for _, r := range g.Rows {
 		if strings.TrimSpace(r.Text) == "" {
@@ -526,7 +617,7 @@ func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet s
 		}
 		id := uuid.NewString()
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sets (id, course_id, title, due, sheet_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			id, courseID, title, due, sheet, db.Now()); err != nil {
+			id, courseID, title, due, from.sheet, db.Now()); err != nil {
 			return false, errs.Database.Wrap(err)
 		}
 		if err := s.startRank(ctx, tx, id); err != nil {
@@ -539,7 +630,7 @@ func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet s
 		if err := s.insertQuestions(ctx, tx, id, drafts); err != nil {
 			return false, err
 		}
-		return true, accept(ctx, tx, id, sheet, from, st)
+		return true, accept(ctx, tx, id, from.sheet, from.group, from.removed, st)
 	}
 	if err := inCourse(ctx, tx, g.SetID, courseID); err != nil {
 		return false, err
@@ -611,10 +702,10 @@ func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet s
 	// A set updated from a sheet it didn't come from is checked against that
 	// sheet from now on.
 	if changed {
-		if _, err := tx.ExecContext(ctx, `UPDATE sets SET sheet_id = ? WHERE id = ? AND sheet_id = ''`, sheet, g.SetID); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE sets SET sheet_id = ? WHERE id = ? AND sheet_id = ''`, from.sheet, g.SetID); err != nil {
 			return false, errs.Database.Wrap(err)
 		}
-		if err := accept(ctx, tx, g.SetID, sheet, from, st); err != nil {
+		if err := accept(ctx, tx, g.SetID, from.sheet, from.group, nil, st); err != nil {
 			return false, err
 		}
 	}
@@ -623,27 +714,42 @@ func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet s
 
 // setContents is what a set has, to tell a sheet's lines it already holds.
 type setContents struct {
+	st      probnum.Style
 	qs      []setQ
 	byLabel map[string]*setQ
-	texts   map[string]bool
+	byText  map[string]*setQ
 }
 
 type setQ struct {
 	id    string
+	text  string
 	label string
+	find  bool
 	notes []string
 	// Looked-up questions only: every label it is known by.
 	labels []string
 }
 
+// keys is what a question is known by: its labels, and its words.
+func (q *setQ) keys() []string { return append(slices.Clone(q.labels), normText(q.text)) }
+
+// question is the one known by a key; nil when there is none.
+func (c setContents) question(key string) *setQ {
+	if q := c.byLabel[key]; q != nil {
+		return q
+	}
+	return c.byText[key]
+}
+
 type queryer interface {
 	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
 // setHas reads a set's questions still there; no set is an empty one. A
 // problem is known by the labels it was added under and the one it carries.
 func setHas(ctx context.Context, q queryer, setID string, st probnum.Style) (setContents, error) {
-	c := setContents{byLabel: map[string]*setQ{}, texts: map[string]bool{}}
+	c := setContents{st: st, byLabel: map[string]*setQ{}, byText: map[string]*setQ{}}
 	if setID == "" {
 		return c, nil
 	}
@@ -654,30 +760,27 @@ func setHas(ctx context.Context, q queryer, setID string, st probnum.Style) (set
 	}
 	for rows.Next() {
 		var sq setQ
-		var text, notes string
-		var find bool
-		if err := rows.Scan(&sq.id, &text, &find, &sq.label, &notes); err != nil {
+		var notes string
+		if err := rows.Scan(&sq.id, &sq.text, &sq.find, &sq.label, &notes); err != nil {
 			return c, errs.Database.Of(errors.Join(err, rows.Close()))
 		}
-		c.texts[normText(text)] = true
-		if !find {
-			continue
-		}
-		var runs [][]doc.Run
-		if err := json.Unmarshal([]byte(notes), &runs); err != nil {
-			return c, errs.Data.Of(errors.Join(err, rows.Close()))
-		}
-		for _, r := range runs {
-			sq.notes = append(sq.notes, doc.Source(r, pagenum.Map{}))
-		}
-		for _, sp := range splitDraft(Draft{Text: text, Find: true}, st) {
-			sq.labels = append(sq.labels, sp.label)
-		}
-		if sq.label != "" && !slices.Contains(sq.labels, sq.label) {
-			sq.labels = append(sq.labels, sq.label)
-		}
-		if len(sq.labels) > 0 {
-			sq.label = sq.labels[0]
+		if sq.find {
+			var runs [][]doc.Run
+			if err := json.Unmarshal([]byte(notes), &runs); err != nil {
+				return c, errs.Data.Of(errors.Join(err, rows.Close()))
+			}
+			for _, r := range runs {
+				sq.notes = append(sq.notes, doc.Source(r, pagenum.Map{}))
+			}
+			for _, sp := range splitDraft(Draft{Text: sq.text, Find: true}, st) {
+				sq.labels = append(sq.labels, sp.label)
+			}
+			if sq.label != "" && !slices.Contains(sq.labels, sq.label) {
+				sq.labels = append(sq.labels, sq.label)
+			}
+			if len(sq.labels) > 0 {
+				sq.label = sq.labels[0]
+			}
 		}
 		c.qs = append(c.qs, sq)
 	}
@@ -685,6 +788,7 @@ func setHas(ctx context.Context, q queryer, setID string, st probnum.Style) (set
 		return c, errs.Database.Wrap(err)
 	}
 	for i := range c.qs {
+		c.byText[normText(c.qs[i].text)] = &c.qs[i]
 		for _, l := range c.qs[i].labels {
 			c.byLabel[l] = &c.qs[i]
 		}
@@ -702,45 +806,54 @@ func (c setContents) compare(g *AssignmentGroup, took *accepted) {
 	listed := map[string]bool{}
 	for ri := range g.Rows {
 		row := &g.Rows[ri]
-		row.Present, row.Changed, row.Added = []string{}, []NotesChange{}, false
-		for _, l := range row.Labels {
-			q, had := c.byLabel[l], took.item(l)
+		row.Present, row.Changed, row.Added = []string{}, []NotesChange{}, true
+		for _, it := range row.items(c.st) {
+			q, had := c.question(it.key), took.item(it.key)
+			if had != nil {
+				listed[had.QuestionID] = true
+			}
+			if q == nil && had == nil {
+				row.Added = false
+				continue
+			}
+			if len(row.Labels) > 0 {
+				row.Present = append(row.Present, it.Label)
+			}
 			if q == nil {
-				if had != nil {
-					row.Present = append(row.Present, l)
-				}
 				continue
 			}
 			listed[q.id] = true
-			row.Present = append(row.Present, l)
-			if row.Kind == RowKindTextbook && !slices.Equal(q.notes, row.Notes) && (had == nil || !slices.Equal(had.Notes, row.Notes)) {
+			if it.Find && q.find && !slices.Equal(q.notes, it.Notes) && (had == nil || !slices.Equal(had.Notes, it.Notes)) {
 				was := q.notes
 				if was == nil {
 					was = []string{}
 				}
-				row.Changed = append(row.Changed, NotesChange{QuestionID: q.id, Label: l, Was: was, Now: row.Notes})
+				row.Changed = append(row.Changed, NotesChange{QuestionID: q.id, Label: it.Label, Was: was, Now: it.Notes})
 			}
 		}
-		if row.Kind == RowKindTextbook && len(row.Labels) > 0 {
-			row.Added = len(row.Present) == len(row.Labels)
-		} else {
-			row.Added = c.texts[normText(row.Text)] || took.item(normText(row.Text)) != nil
-		}
 	}
-	if len(c.qs) == 0 {
-		return
-	}
-	for _, q := range c.qs {
-		if !listed[q.id] && (took == nil || slices.ContainsFunc(q.labels, func(l string) bool { return took.item(l) != nil })) {
+	for i := range c.qs {
+		q := &c.qs[i]
+		// With nothing known of what it took, only a textbook problem can be
+		// the professor's: a written-out one may be the student's own.
+		if !listed[q.id] && (took.question(q) != nil || (took == nil && q.find)) {
 			g.Gone = append(g.Gone, SetQuestion{QuestionID: q.id, Label: q.label})
 		}
 	}
 }
 
+// offers says whether a marked date has anything for the student to take:
+// homework not taken, instructions or a due date the professor changed, or a
+// problem no longer listed.
+func (g AssignmentGroup) offers() bool {
+	return len(g.Gone) > 0 || g.DueChange != nil ||
+		slices.ContainsFunc(g.Rows, func(r AssignmentRow) bool { return len(r.Changed) > 0 || (!r.Added && r.Kind != RowKindOther) })
+}
+
 // holds says whether the set has a question: a problem by label, anything
 // by its text.
 func (c setContents) holds(q split) bool {
-	return (q.find && q.label != "" && c.byLabel[q.label] != nil) || c.texts[normText(q.text)]
+	return (q.find && q.label != "" && c.byLabel[q.label] != nil) || c.byText[normText(q.text)] != nil
 }
 
 // normText is a line's text as compared: case and spacing don't count.
@@ -793,11 +906,11 @@ func (s *Service) Reads(ctx context.Context, courseID string) (Reads, error) {
 		if results[i] == "null" {
 			continue
 		}
-		var a Assignment
-		if err := json.Unmarshal([]byte(results[i]), &a); err != nil {
-			return Reads{}, errs.Data.Wrap(err)
+		a, err := assignment(results[i], st)
+		if err != nil {
+			return Reads{}, err
 		}
-		if err := s.mark(ctx, st, r, &a); err != nil {
+		if err := mark(ctx, s.c.Store.DB, st, r, &a); err != nil {
 			return Reads{}, err
 		}
 		r.Assignment = &a
@@ -807,10 +920,10 @@ func (s *Service) Reads(ctx context.Context, courseID string) (Reads, error) {
 
 // mark marks each group against the set it updates: the one the read names,
 // or the one made from the same sheet that is this group's (match).
-func (s *Service) mark(ctx context.Context, st probnum.Style, r *Read, a *Assignment) error {
+func mark(ctx context.Context, q queryer, st probnum.Style, r *Read, a *Assignment) error {
 	if r.SetID != "" {
 		var there bool
-		if err := s.c.Store.DB.QueryRowContext(ctx, `SELECT `+store.Visible(change.ResourceSet, "?"), r.SetID).Scan(&there); err != nil {
+		if err := q.QueryRowContext(ctx, `SELECT `+store.Visible(change.ResourceSet, "?"), r.SetID).Scan(&there); err != nil {
 			return errs.Database.Wrap(err)
 		}
 		if !there {
@@ -819,11 +932,11 @@ func (s *Service) mark(ctx context.Context, st probnum.Style, r *Read, a *Assign
 			r.SetID = ""
 		}
 	}
-	sets, err := s.sheetSets(ctx, r.SheetID, st)
+	sets, err := sheetSets(ctx, q, r.SheetID, st)
 	if err != nil {
 		return err
 	}
-	own := match(a.Groups, sets)
+	own := match(a.Groups, sets, st)
 	for gi := range a.Groups {
 		g := &a.Groups[gi]
 		set := own[gi]
@@ -843,12 +956,15 @@ func (s *Service) mark(ctx context.Context, st probnum.Style, r *Read, a *Assign
 			set = &sheetSet{}
 		}
 		g.SetID = set.id
-		c, err := setHas(ctx, s.c.Store.DB, set.id, st)
+		if set.dropped() {
+			g.Removed, g.SetID = true, ""
+		}
+		c, err := setHas(ctx, q, g.SetID, st)
 		if err != nil {
 			return err
 		}
 		c.compare(g, set.took)
-		if set.took != nil && g.Due != "" && g.Due != set.took.Due && g.Due != set.due {
+		if set.took != nil && !g.Removed && g.Due != "" && g.Due != set.took.Due && g.Due != set.due {
 			g.DueChange = &DueChange{Was: set.due, Now: g.Due}
 		}
 	}

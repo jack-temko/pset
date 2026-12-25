@@ -123,14 +123,8 @@ func (s *Service) filesDir() string   { return filepath.Join(s.c.DataDir, "mater
 // path is where a version's PDF is kept: a version's file never changes.
 func (s *Service) path(versionID string) string { return filepath.Join(s.filesDir(), versionID+".pdf") }
 
-// File is where a material's current version's PDF is kept.
-func (s *Service) File(ctx context.Context, materialID string) (string, error) {
-	r, err := s.get(ctx, materialID)
-	if err != nil {
-		return "", err
-	}
-	return s.path(r.VersionID), nil
-}
+// VersionFile is where a version's PDF is kept.
+func (s *Service) VersionFile(versionID string) string { return s.path(versionID) }
 
 func (s *Service) staged(id string) string     { return filepath.Join(s.uploadsDir(), id+".pdf") }
 func (s *Service) stagedMeta(id string) string { return filepath.Join(s.uploadsDir(), id+".json") }

@@ -86,6 +86,10 @@ CREATE TABLE versions (
 	kind        TEXT NOT NULL DEFAULT '',
 	-- A page's width in points, for rendering it at a width in pixels.
 	page_width  REAL NOT NULL DEFAULT 0,
+	-- The assignment read from this file, JSON, when it is a sheet: checked
+	-- again unchanged, what was left of it is offered from this. null until
+	-- it is read.
+	reading     TEXT NOT NULL DEFAULT 'null',
 	added_at    TEXT NOT NULL,
 	removed_at  TEXT NOT NULL DEFAULT '',
 	seq         INTEGER NOT NULL DEFAULT 0
@@ -153,7 +157,9 @@ CREATE TABLE sets (
 	-- What the set last took from its sheet, JSON (internal/work's accepted):
 	-- a sheet read again is compared with this, so the student's own changes
 	-- are never offered back as the professor's (ideas/material-sources-
-	-- grill.md, D10). null for a set that came from no sheet.
+	-- grill.md, D10). null for a set that came from no sheet. Once the
+	-- student removes the set it says so, and the purge keeps the row, its
+	-- problems gone, for as long as the sheet can offer it again.
 	accepted     TEXT NOT NULL DEFAULT 'null',
 	opened_at    TEXT NOT NULL DEFAULT '',
 	created_at   TEXT NOT NULL,
@@ -356,6 +362,8 @@ CREATE TABLE reads (
 	course_id  TEXT NOT NULL REFERENCES courses (id) ON DELETE CASCADE,
 	source     TEXT NOT NULL,
 	sheet_id   TEXT NOT NULL DEFAULT '',
+	-- The version of the sheet it reads.
+	version_id TEXT NOT NULL DEFAULT '',
 	set_id     TEXT NOT NULL DEFAULT '',
 	result     TEXT NOT NULL DEFAULT 'null',
 	created_at TEXT NOT NULL,
@@ -486,10 +494,10 @@ var (
 			CourseID: "(SELECT course_id FROM materials WHERE id = {r}.material_id)",
 			// Replacing a version removes it, in the student's action.
 			Student: []string{"removed_at"},
-			PSet:    []string{"material_id", "file_hash", "format", "title", "textbook", "page_count", "aspect", "page_runs", "problems", "pages_read", "kind", "page_width"},
+			PSet:    []string{"material_id", "file_hash", "format", "title", "textbook", "page_count", "aspect", "page_runs", "problems", "pages_read", "kind", "page_width", "reading"},
 			Meta:    []string{"added_at", "seq"},
 			Removed: "removed_at",
-			JSON:    []string{"page_runs", "problems"},
+			JSON:    []string{"page_runs", "problems", "reading"},
 			// The material carries its version's page facts and progress.
 			// removed_at is among them: an Undo of a new version swaps which
 			// version is removed, and the page reads the material again for
@@ -504,8 +512,8 @@ var (
 			Name: "sets", Kind: change.ResourceSet,
 			SetID: "{r}.id", CourseID: "{r}.course_id",
 			Student: []string{"title", "due", "turned_in_at", "sheet_id", "removed_at"},
-			// accepted is written only by the student's read.import, so Undo of
-			// one puts it back; the page never sees it.
+			// accepted is written only by the student's read.import and
+			// set.remove, so Undo of one puts it back; the page never sees it.
 			PSet: []string{"course_id", "accepted"},
 			// When the student last opened it is not an action, and never
 			// undone: Home reads it when it loads.
@@ -561,7 +569,7 @@ var (
 			CourseID: "{r}.course_id",
 			SetID:    "NULLIF({r}.set_id, '')",
 			Student:  []string{"removed_at"},
-			PSet:     []string{"course_id", "source", "sheet_id", "set_id", "result"},
+			PSet:     []string{"course_id", "source", "sheet_id", "version_id", "set_id", "result"},
 			Meta:     []string{"created_at", "seq"},
 			Removed:  "removed_at",
 			JSON:     []string{"result"},

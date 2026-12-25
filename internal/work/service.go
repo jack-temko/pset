@@ -271,7 +271,9 @@ func (s *Service) removeSet(ctx context.Context, do *action.Do, in RemoveSet) er
 		if err := visible(ctx, tx, change.ResourceSet, in.ID, "assignment"); err != nil {
 			return err
 		}
-		res, err := tx.ExecContext(ctx, `UPDATE sets SET removed_at = ? WHERE id = ?`, db.Now(), in.ID)
+		// Its sheet, checked again, is not to offer it back (accepted.Dropped).
+		res, err := tx.ExecContext(ctx, `UPDATE sets SET removed_at = ?,
+			accepted = CASE accepted WHEN 'null' THEN accepted ELSE json_set(accepted, '$.dropped', json('true')) END WHERE id = ?`, db.Now(), in.ID)
 		return action.One(res, err, "assignment")
 	})
 }

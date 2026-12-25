@@ -32,6 +32,7 @@ func (s *Store) Purge(ctx context.Context, now time.Time) error {
 		for _, k := range purgeOrder {
 			stmts = append(stmts, purgeRemoved(k))
 		}
+		stmts = append(stmts, purgeProblems())
 		// Again until nothing more goes: purging one thing can free another
 		// that it alone referred into (set 2's find kept set 1).
 		for pass := 0; pass < maxPurgePasses; pass++ {
@@ -124,5 +125,21 @@ var purgeOrder = []change.Resource{
 // one argument) that nothing outside them refers to.
 func purgeRemoved(k change.Resource) string {
 	t := nameOf(k)
-	return fmt.Sprintf(`DELETE FROM %s WHERE removed_at != '' AND removed_at < ? AND NOT %s`, t, referenced(k, t+".id"))
+	q := fmt.Sprintf(`DELETE FROM %s WHERE removed_at != '' AND removed_at < ?1 AND NOT %s`, t, referenced(k, t+".id"))
+	if k == change.ResourceSet {
+		q += ` AND NOT ` + remembered
+	}
+	return q
+}
+
+// remembered is SQL true for a removed set whose sheet is still there, or
+// was within Keep: the set's row says what of the sheet the student removed,
+// which would be offered again without it. It goes once the sheet does.
+const remembered = `(sets.accepted != 'null' AND EXISTS (SELECT 1 FROM materials m WHERE m.id = sets.sheet_id AND (m.removed_at = '' OR m.removed_at >= ?1)))`
+
+// purgeProblems deletes the problems of a removed set kept only to be
+// remembered: they are the student's, and nothing needs them.
+func purgeProblems() string {
+	return `DELETE FROM questions WHERE set_id IN (SELECT id FROM sets WHERE removed_at != '' AND removed_at < ?1) AND NOT ` +
+		referenced(change.ResourceQuestion, "questions.id")
 }

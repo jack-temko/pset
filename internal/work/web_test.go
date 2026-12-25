@@ -43,21 +43,24 @@ func TestAHomeworkPageIsReadAndCheckedAgain(t *testing.T) {
 		}
 		return m.VersionID
 	}
-	reads := func() int {
+	// open is the one review open.
+	open := func() string {
 		t.Helper()
 		r, err := e.svc.Reads(bg, "c1")
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || len(r.Reads) != 1 {
+			t.Fatalf("the reviews open: %+v (%v)", r, err)
 		}
-		return len(r.Reads)
+		return r.Reads[0].ID
 	}
 
 	calls := e.calls()
-	if done := e.must("read.check", CheckRead{SheetID: first.SheetID}); done.ID != "" || reads() != 1 {
-		t.Fatalf("a page that has not changed was read again: %+v", done)
+	// Nothing of it was taken yet, so an unchanged page is offered again.
+	same := e.waitRead(e.must("read.check", CheckRead{SheetID: first.SheetID}).ID)
+	if same.Assignment == nil || version() != m.VersionID || open() != same.ID {
+		t.Fatalf("a page that has not changed: %+v", same)
 	}
 	page.Store("<div id=app></div>")
-	if _, err := e.run("read.check", CheckRead{SheetID: first.SheetID}); !errors.Is(err, webpage.Empty) || reads() != 1 {
+	if _, err := e.run("read.check", CheckRead{SheetID: first.SheetID}); !errors.Is(err, webpage.Empty) || open() != same.ID {
 		t.Fatalf("a page with nothing on it: %v", err)
 	}
 	if n := e.calls(); n != calls {
@@ -67,11 +70,11 @@ func TestAHomeworkPageIsReadAndCheckedAgain(t *testing.T) {
 	page.Store("<h1>Homework</h1><p>Due December 3: 2.1: 1, 4. Sketch the circuit.</p>")
 	checked := e.must("read.check", CheckRead{SheetID: first.SheetID})
 	second := e.waitRead(checked.ID)
-	if second.SheetID != first.SheetID || version() == m.VersionID || reads() != 2 {
+	if second.SheetID != first.SheetID || version() == m.VersionID || open() != second.ID {
 		t.Fatalf("the check read %+v", second)
 	}
-	if _, err := e.c.Undo(bg, checked.Action, false); err != nil || version() != m.VersionID || reads() != 1 {
-		t.Fatalf("undoing the check left version %s and %d reads (%v)", version(), reads(), err)
+	if _, err := e.c.Undo(bg, checked.Action, false); err != nil || version() != m.VersionID || open() != same.ID {
+		t.Fatalf("undoing the check left version %s and read %s open (%v)", version(), open(), err)
 	}
 
 	// The address given again as a new sheet is the sheet the course has,
@@ -93,8 +96,9 @@ func TestAnUploadedSheetIsCheckedWithANewUpload(t *testing.T) {
 	if _, err := e.run("read.check", CheckRead{SheetID: first.SheetID}); err == nil || !strings.Contains(errs.Resolve(err).What, "no web address") {
 		t.Fatalf("checking an upload with no new file: %v", err)
 	}
-	if done := e.must("read.check", CheckRead{SheetID: first.SheetID, UploadID: e.upload()}); done.ID != "" {
-		t.Fatalf("the same file again was read: %+v", done)
+	calls := e.calls()
+	if r := e.waitRead(e.must("read.check", CheckRead{SheetID: first.SheetID, UploadID: e.upload()}).ID); r.Assignment == nil || e.calls() != calls {
+		t.Fatalf("the same file again was read again: %+v", r)
 	}
 	f, err := os.Open(filepath.Join("..", "..", "testdata", "sample-flat.pdf"))
 	if err != nil {

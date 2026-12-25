@@ -342,6 +342,10 @@ type AssignmentGroup struct {
 	// the date it had or by its problems when the professor has moved it: a
 	// sheet checked again offers only what the professor has changed.
 	Imported bool `json:"imported,omitempty"`
+	// Removed is true when the set made from this date is one the student
+	// removed: Imported too, with no SetID, and what it had is not offered
+	// again. Lines the professor has added since make a new set.
+	Removed bool `json:"removed,omitempty"`
 	// SetID is the set this date updates: the one made from it before, or
 	// the one the student is updating.
 	SetID string `json:"setId,omitempty"`
@@ -351,8 +355,9 @@ type AssignmentGroup struct {
 	DueChange *DueChange `json:"dueChange,omitempty"`
 	// Gone is what that set took from the sheet, or was made with, that the
 	// sheet no longer lists: offered for removal, never removed unasked. A
-	// question the student added to a set from this sheet is never in it.
-	// Never null.
+	// problem the professor wrote out and has since reworded is here as it
+	// was, and among the rows as it is now. A question the student added to a
+	// set from this sheet is never in it. Never null.
 	Gone []SetQuestion `json:"gone"`
 }
 

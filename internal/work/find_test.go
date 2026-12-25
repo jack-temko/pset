@@ -41,7 +41,7 @@ var shelfPages = []string{
 
 func (shelf) Bring(context.Context, string, string) (*material.Adopted, error) { return nil, nil }
 func (shelf) Again(context.Context, string, string) (*material.Adopted, error) { return nil, nil }
-func (shelf) File(context.Context, string) (string, error)                     { return "", nil }
+func (shelf) VersionFile(string) string                                        { return "" }
 func (shelf) Books() homework.Library                                          { return shelf{} }
 func (shelf) PageText(_ context.Context, _ string, n int) (string, error) {
 	return shelfPages[n-1], nil
