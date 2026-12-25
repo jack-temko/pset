@@ -694,6 +694,14 @@ func (s *Service) Reads(ctx context.Context, courseID string) (Reads, error) {
 				return Reads{}, err
 			}
 		}
+		// The reads were read before their steps: one done since had no
+		// result then. Its result is written before its step is done, so
+		// read again it has one: never "done" with nothing read.
+		if results[i] == "null" && len(r.Steps) > 0 && r.Steps[0].State == step.StateDone {
+			if err := s.c.Store.DB.QueryRowContext(ctx, `SELECT result FROM reads WHERE id = ?`, r.ID).Scan(&results[i]); err != nil {
+				return Reads{}, errs.Database.Wrap(err)
+			}
+		}
 		if results[i] == "null" {
 			continue
 		}
