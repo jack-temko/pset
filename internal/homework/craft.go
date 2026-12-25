@@ -3,7 +3,9 @@ package homework
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"math"
 
 	"github.com/jackt/pset/internal/doc"
 	"github.com/jackt/pset/internal/errs"
@@ -164,4 +166,69 @@ func Rank(ctx context.Context, m FindModel, items []RankItem) (map[string]int, e
 	}
 	slog.Warn("rank: no answer to use, ranking by the heuristic", "err", err)
 	return heuristicScores(qs), nil
+}
+
+// SheetProblem is one problem as the worksheet prints it: its number and
+// label, the page it is on ("p. 95"), its words as crops of the page in
+// order (one box, or several when it runs over pages or columns), else its
+// statement as text, and its figures' crops.
+type SheetProblem struct {
+	Position  int
+	Label     string
+	PageName  string
+	Words     [][]byte
+	Statement []doc.Run
+	Figures   [][]byte
+}
+
+// Worksheet is a set as a PDF to print, as the old worksheet laid it out:
+// each problem's words and figures, one to a Letter sheet with room to
+// work, the first under the set's title and due date ("2006-01-02").
+// Nothing revealed: no hints, no walkthroughs. No problems is
+// homework.empty_worksheet.
+func Worksheet(title, due string, ps []SheetProblem) ([]byte, error) {
+	if len(ps) == 0 {
+		return nil, emptyWorksheet.New()
+	}
+	d := pdf.NewSheetDoc()
+	for i, p := range ps {
+		sheet := d.AddSheet()
+		y := margin
+		if i == 0 {
+			y = header(sheet, title, due, len(ps))
+		}
+		sheet.Text(margin, y, 11, true, 0, fmt.Sprintf("%d.  %s", p.Position, p.Label))
+		if p.PageName != "" {
+			sheet.Text(sheetW-margin-60, y+1.5, 8, false, 0.45, p.PageName)
+		}
+		y += 20
+		if len(p.Words) == 0 {
+			y = wrap(sheet, y, 10.5, doc.Plain(p.Statement)) + 6
+		} else {
+			figBlock := 0.0
+			if len(p.Figures) > 0 {
+				figBlock = figureH + figureGap
+			}
+			room := math.Max(sheetH-margin-y-minWorkSpace-figBlock, 60) / float64(len(p.Words))
+			for _, img := range p.Words {
+				used, err := sheet.ImageFit(margin, y, contentW, room, img)
+				if err != nil {
+					return nil, err
+				}
+				y += used + 10
+			}
+		}
+		if len(p.Figures) > 0 {
+			w := (contentW - figureGap*float64(len(p.Figures)-1)) / float64(len(p.Figures))
+			x := margin
+			for _, img := range p.Figures {
+				if _, err := sheet.ImageFit(x, y, w, figureH, img); err != nil {
+					return nil, err
+				}
+				x += w + figureGap
+			}
+		}
+		footer(sheet, i+1, len(ps))
+	}
+	return d.Bytes()
 }

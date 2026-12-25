@@ -341,6 +341,7 @@ GET  /api/finds/{id}/figures/{n}
                               a find's figure n (from 0), cropped from its page
                               (a JPEG; an earlier problem's find crops from where
                               that problem was found)
+GET  /api/sets/{id}/worksheet the set as a PDF to print, a problem a sheet
 GET  /api/changes             the store's change stream (server-sent events): every
                               change after ?after= or Last-Event-ID, then each as it
                               is logged, and the unlogged events while connected.
@@ -422,6 +423,12 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   was found. A reading that fails leaves none (only a help: the guide reads the
   figures itself), and one the student corrected is never written over. Found
   again, a problem is read again (the step's input is its find).
+
+- **Worksheet** (`internal/work/worksheet.go`, track 5b): the old printable
+  worksheet, a Letter sheet a problem with room to work: a problem found is its
+  words cropped from the page (its boxes) with its figures, one on an earlier
+  problem cropped from where that one was found; one not found is its statement,
+  else the student's words. Nothing revealed. Made on each request, not kept.
 
 - **Ranking** (`internal/work/rank.go`, track 5b): a set's one step, `rank`,
   started when the set is added. It waits while any of its problems is still
