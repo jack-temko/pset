@@ -266,6 +266,8 @@ export function Tabs({
           type="button"
           aria-label="Open something"
           data-menu-trigger
+          aria-haspopup="menu"
+          aria-expanded={menu?.kind === 'add'}
           onClick={(e) => {
             const r = e.currentTarget.getBoundingClientRect();
             setMenu((m) =>

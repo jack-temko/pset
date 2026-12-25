@@ -4,6 +4,7 @@ import {
   COURSE_LIST,
   MANY,
   MANY_SETS,
+  MATERIAL_LIST,
   MEMORIES,
   TODAY,
   WORK,
@@ -39,6 +40,15 @@ export default defineExamples(spec, ListPage, {
     many: () => view({ page: MANY, initial: { state: 'done' } }),
     memories: () => view({ page: MEMORIES }),
     courses: () => view({ page: COURSE_LIST }),
+    materials: () => view({ page: MATERIAL_LIST }),
+    failed: () =>
+      view({
+        failed: {
+          what: "PSet isn't answering",
+          why: 'The program may have stopped.',
+          fix: 'Start PSet again, then try again.',
+        },
+      }),
   },
   stress: () =>
     view({

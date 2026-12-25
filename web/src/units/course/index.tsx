@@ -1,5 +1,6 @@
 import { waits, type Loads } from '@/design/loading';
 import { CoursePage } from './page';
+import type { ErrorWords } from '@/units/error-notice';
 import type { CourseData } from './sample';
 
 /** The course page (C1 to C13, confirmed by Jack in course-view-grill): the
@@ -9,7 +10,7 @@ import type { CourseData } from './sample';
 export const Course = waits(
   { data: ['course', 'failed'] } satisfies Loads<{
     course: CourseData;
-    failed?: boolean;
+    failed?: ErrorWords;
   }>,
   CoursePage,
 );

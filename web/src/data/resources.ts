@@ -1,10 +1,10 @@
 import { useEffect, useSyncExternalStore } from 'react';
 
-import { get } from '@/api/client';
+import { ApiError, get, viewOf } from '@/api/client';
 import type { Course, Courses } from '@/api/gen/course';
 import type { Incident, Incidents, Trace } from '@/api/gen/incident';
 import type { Material, Materials } from '@/api/gen/material';
-import type { Detail, Set, Sets } from '@/api/gen/work';
+import type { Detail, Read, Reads, Set, Sets } from '@/api/gen/work';
 
 import {
   Store,
@@ -100,6 +100,26 @@ export const setsOf = (courseId: string): ListDef<Set> => ({
   read: () => get<Sets>(`/api/courses/${courseId}/sets`).then((r) => r.sets),
   covers: (c) => c.courseId === courseId,
 });
+
+/** A course's assignment sheets not added yet: being read, or waiting for the
+ *  student. There is no read of one alone, so one is found in its course's. */
+export const readsOf = (courseId: string): ListDef<Read> => {
+  const read = () =>
+    get<Reads>(`/api/courses/${courseId}/reads`).then((r) => r.reads);
+  return {
+    key: `reads:${courseId}`,
+    thing: {
+      kind: 'read',
+      read: async (id) => {
+        const one = (await read()).find((r) => r.id === id);
+        if (one === undefined) throw new ApiError(404, viewOf('request.gone'));
+        return one;
+      },
+    },
+    read,
+    covers: (c) => c.courseId === courseId,
+  };
+};
 
 /** Settings' list: what is open, then what resolved in the last week. */
 export const incidentsList: ListDef<Incident> = {

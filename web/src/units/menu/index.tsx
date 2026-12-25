@@ -19,6 +19,11 @@ export interface MenuGroup {
 
 const EDGE = 8;
 
+/** The trigger whose menu is open: one that says so, or a wrapper marked
+ *  `data-menu-trigger="open"` round a button that can't. */
+const OWN_TRIGGER =
+  '[data-menu-trigger][aria-expanded="true"], [data-menu-trigger="open"]';
+
 /** A small list of choices opened at a point (menu-d1). It is drawn in the
  *  browser's top layer, so no row of tabs clips it, and it keeps 8 from the
  *  window. Outside press, Escape or a pick closes it. A press on an element
@@ -61,7 +66,9 @@ export function Menu({
     ref.current?.querySelector<HTMLElement>('button')?.focus();
     const away = (e: PointerEvent) => {
       const t = e.target as Element | null;
-      if (t?.closest('[data-menu-trigger]')) return;
+      // Its own trigger's click toggles it. Another's opens another menu, and
+      // this one gives way: one menu at a time.
+      if (t?.closest(OWN_TRIGGER)) return;
       if (!ref.current?.contains(t)) onClose();
     };
     document.addEventListener('pointerdown', away, true);
