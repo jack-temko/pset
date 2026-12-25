@@ -1,5 +1,5 @@
 // Command testlib makes and seeds the test library: one snapshot of Jack's
-// books, with a small sample of homework and no secrets, that agents copy
+// courses and their materials, with a small sample of homework and no secrets, that agents copy
 // into a worktree's data dir instead of starting empty or using his own
 // library. Two commands:
 //
@@ -26,6 +26,7 @@ import (
 
 	"github.com/jackt/pset/internal/cleanup"
 	"github.com/jackt/pset/internal/db"
+	"github.com/jackt/pset/internal/store"
 )
 
 func main() {
@@ -62,21 +63,26 @@ func share(name string) string {
 
 // Manifest is MANIFEST.json: what a snapshot holds.
 type Manifest struct {
-	MadeAt        string         `json:"madeAt"`
-	Source        string         `json:"source"`
-	SchemaVersion string         `json:"schemaVersion"`
-	Books         []ManifestBook `json:"books"`
-	DBBytes       int64          `json:"dbBytes"`
-	BooksBytes    int64          `json:"booksBytes"`
-	CacheBytes    int64          `json:"cacheBytes"`
+	MadeAt        string           `json:"madeAt"`
+	Source        string           `json:"source"`
+	SchemaVersion string           `json:"schemaVersion"`
+	Courses       []ManifestCourse `json:"courses"`
+	DBBytes       int64            `json:"dbBytes"`
+	MaterialBytes int64            `json:"materialBytes"`
+	CacheBytes    int64            `json:"cacheBytes"`
 }
 
-type ManifestBook struct {
-	Title    string        `json:"title"`
-	PDFBytes int64         `json:"pdfBytes"`
-	Sets     []ManifestSet `json:"sets"`
-	Calls    int           `json:"calls"`
-	Turns    int           `json:"turns"`
+type ManifestCourse struct {
+	Name      string             `json:"name"`
+	Materials []ManifestMaterial `json:"materials"`
+	Sets      []ManifestSet      `json:"sets"`
+	Turns     int                `json:"turns"`
+}
+
+type ManifestMaterial struct {
+	Title    string `json:"title"`
+	Textbook bool   `json:"textbook"`
+	PDFBytes int64  `json:"pdfBytes"`
 }
 
 type ManifestSet struct {
@@ -138,7 +144,7 @@ func snapshot(args []string) error {
 	// database would create -wal and -shm in the source, so it is opened
 	// immutable, which touches nothing.
 	q := url.Values{"mode": {"ro"}}
-	if _, err := os.Stat(filepath.Join(src, "pset.db-wal")); err == nil {
+	if _, err := os.Stat(filepath.Join(src, "store.db-wal")); err == nil {
 		q.Set("_pragma", "busy_timeout(5000)")
 	} else {
 		q.Set("immutable", "1")
@@ -147,17 +153,17 @@ func snapshot(args []string) error {
 	if err != nil {
 		return err
 	}
-	ro, err := sql.Open("sqlite", openURI(filepath.Join(src, "pset.db"), q))
+	ro, err := sql.Open("sqlite", openURI(filepath.Join(src, "store.db"), q))
 	if err != nil {
 		return err
 	}
-	_, err = ro.ExecContext(ctx, "VACUUM INTO ?", filepath.Join(tmp, "pset.db"))
+	_, err = ro.ExecContext(ctx, "VACUUM INTO ?", filepath.Join(tmp, "store.db"))
 	cleanup.Close(ro)
 	if err != nil {
 		return fmt.Errorf("copy database: %w", err)
 	}
 
-	file := filepath.Join(tmp, "pset.db")
+	file := filepath.Join(tmp, "store.db")
 	d, err := db.Open(file)
 	if err != nil {
 		return err
@@ -172,7 +178,7 @@ func snapshot(args []string) error {
 		return err
 	}
 
-	if err := copyTree(filepath.Join(src, "books"), filepath.Join(tmp, "books"), false); err != nil {
+	if err := copyTree(filepath.Join(src, "materials"), filepath.Join(tmp, "materials"), false); err != nil {
 		return err
 	}
 	if err := copyTree(filepath.Join(src, "cache", "pages"), filepath.Join(tmp, "cache", "pages"), false); err != nil {
@@ -185,12 +191,15 @@ func snapshot(args []string) error {
 		return err
 	}
 	defer cleanup.Close(f)
+	if err := prune(ctx, f, filepath.Join(tmp, "materials"), filepath.Join(tmp, "cache", "pages")); err != nil {
+		return err
+	}
 	if err := Check(ctx, f, tmp, file, secrets); err != nil {
 		return err
 	}
 	for _, n := range []string{"-wal", "-shm"} {
 		if _, err := os.Stat(file + n); err == nil {
-			return fmt.Errorf("pset.db%s is left beside the snapshot", n)
+			return fmt.Errorf("store.db%s is left beside the snapshot", n)
 		}
 	}
 	if after, err := listing(src); err != nil || after != before {
@@ -228,14 +237,42 @@ func snapshot(args []string) error {
 	if err := readOnly(dst); err != nil {
 		return err
 	}
-	fmt.Printf("snapshot %s: %d books, db %s, books %s, page renders %s, check passed\n",
-		dst, len(m.Books), human(m.DBBytes), human(m.BooksBytes), human(m.CacheBytes))
-	for _, b := range m.Books {
-		fmt.Printf("  %s (%s): %d sets", b.Title, human(b.PDFBytes), len(b.Sets))
-		for _, s := range b.Sets {
+	fmt.Printf("snapshot %s: %d courses, db %s, materials %s, page renders %s, check passed\n",
+		dst, len(m.Courses), human(m.DBBytes), human(m.MaterialBytes), human(m.CacheBytes))
+	for _, c := range m.Courses {
+		fmt.Printf("  %s: %d materials, %d questions asked, %d sets", c.Name, len(c.Materials), c.Turns, len(c.Sets))
+		for _, s := range c.Sets {
 			fmt.Printf(" [%s: %d q]", s.Title, s.Questions)
 		}
 		fmt.Println()
+	}
+	return nil
+}
+
+// prune takes out of the copied folders what belongs to no version the
+// snapshot keeps: a file or folder is named by its version's id.
+func prune(ctx context.Context, d *sql.DB, dirs ...string) error {
+	for _, dir := range dirs {
+		es, err := os.ReadDir(dir)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		for _, e := range es {
+			id, _, _ := strings.Cut(e.Name(), ".")
+			var n int
+			if err := d.QueryRowContext(ctx, `SELECT count(*) FROM versions WHERE id = ?`, id).Scan(&n); err != nil {
+				return err
+			}
+			if n > 0 {
+				continue
+			}
+			if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
+		}
 	}
 	return nil
 }
@@ -273,17 +310,17 @@ func resolve(p string) string {
 	}
 }
 
-// listing is pset.db and every file under books/ with its size and mtime: what
+// listing is store.db and every file under materials/ with its size and mtime: what
 // must be the same before and after a snapshot. The -wal and -shm, the logs and
 // the caches are left out, so a PSet running on the source does not abort it.
 func listing(root string) (string, error) {
 	var b strings.Builder
-	st, err := os.Stat(filepath.Join(root, "pset.db"))
+	st, err := os.Stat(filepath.Join(root, "store.db"))
 	if err != nil {
 		return "", err
 	}
-	fmt.Fprintf(&b, "pset.db %d %d\n", st.Size(), st.ModTime().UnixNano())
-	err = filepath.WalkDir(filepath.Join(root, "books"), func(p string, e fs.DirEntry, err error) error {
+	fmt.Fprintf(&b, "store.db %d %d\n", st.Size(), st.ModTime().UnixNano())
+	err = filepath.WalkDir(filepath.Join(root, "materials"), func(p string, e fs.DirEntry, err error) error {
 		if err != nil {
 			return err
 		}
@@ -302,28 +339,41 @@ func manifest(ctx context.Context, d *sql.DB, src, dir string) (Manifest, error)
 	if err := d.QueryRowContext(ctx, `SELECT coalesce((SELECT name FROM schema_migrations ORDER BY applied_at DESC, rowid DESC LIMIT 1), '')`).Scan(&m.SchemaVersion); err != nil {
 		return m, err
 	}
-	rows, err := d.QueryContext(ctx, `SELECT id, title FROM books ORDER BY title`)
+	rows, err := d.QueryContext(ctx, `SELECT id, name, (SELECT count(*) FROM turns WHERE course_id = c.id) FROM courses c ORDER BY name`)
 	if err != nil {
 		return m, err
 	}
-	type bk struct{ id, title string }
-	var bks []bk
+	var ids []string
 	for rows.Next() {
-		var b bk
-		if err := rows.Scan(&b.id, &b.title); err != nil {
+		var id string
+		c := ManifestCourse{Materials: []ManifestMaterial{}, Sets: []ManifestSet{}}
+		if err := rows.Scan(&id, &c.Name, &c.Turns); err != nil {
 			cleanup.Close(rows)
 			return m, err
 		}
-		bks = append(bks, b)
+		ids, m.Courses = append(ids, id), append(m.Courses, c)
 	}
 	cleanup.Close(rows)
-	for _, b := range bks {
-		mb := ManifestBook{Title: b.title, Sets: []ManifestSet{}}
-		if st, err := os.Stat(filepath.Join(dir, "books", b.id+".pdf")); err == nil {
-			mb.PDFBytes = st.Size()
+	for i, id := range ids {
+		c := &m.Courses[i]
+		mr, err := d.QueryContext(ctx, `SELECT `+store.MaterialTitle+`, `+store.MaterialTextbook+`, v.id
+			FROM materials m JOIN versions v ON v.id = m.version_id WHERE m.course_id = ? ORDER BY m.added_at, m.id`, id)
+		if err != nil {
+			return m, err
 		}
-		sr, err := d.QueryContext(ctx, `SELECT h.title, (SELECT count(*) FROM questions q WHERE q.homework_id = h.id)
-			FROM homework h WHERE h.book_id = ? ORDER BY h.created_at DESC, h.id DESC`, b.id)
+		for mr.Next() {
+			var mm ManifestMaterial
+			var version string
+			if err := mr.Scan(&mm.Title, &mm.Textbook, &version); err != nil {
+				cleanup.Close(mr)
+				return m, err
+			}
+			mm.PDFBytes = size(filepath.Join(dir, "materials", version+".pdf"))
+			c.Materials = append(c.Materials, mm)
+		}
+		cleanup.Close(mr)
+		sr, err := d.QueryContext(ctx, `SELECT t.title, (SELECT count(*) FROM questions q WHERE q.set_id = t.id)
+			FROM sets t WHERE t.course_id = ? ORDER BY t.created_at DESC, t.id DESC`, id)
 		if err != nil {
 			return m, err
 		}
@@ -333,22 +383,12 @@ func manifest(ctx context.Context, d *sql.DB, src, dir string) (Manifest, error)
 				cleanup.Close(sr)
 				return m, err
 			}
-			mb.Sets = append(mb.Sets, s)
+			c.Sets = append(c.Sets, s)
 		}
 		cleanup.Close(sr)
-		if err := d.QueryRowContext(ctx, `SELECT
-			(SELECT count(*) FROM turns WHERE book_id = ?1),
-			(SELECT count(*) FROM calls c WHERE (c.subject_type = 'book' AND c.subject_id = ?1)
-				OR (c.subject_type = 'turn' AND c.subject_id IN (SELECT id FROM turns WHERE book_id = ?1))
-				OR (c.subject_type = 'set' AND c.subject_id IN (SELECT id FROM homework WHERE book_id = ?1))
-				OR (c.subject_type = 'question' AND c.subject_id IN (SELECT q.id FROM questions q JOIN homework h ON h.id = q.homework_id WHERE h.book_id = ?1)))`,
-			b.id).Scan(&mb.Turns, &mb.Calls); err != nil {
-			return m, err
-		}
-		m.Books = append(m.Books, mb)
 	}
-	m.DBBytes = size(filepath.Join(dir, "pset.db"))
-	m.BooksBytes = size(filepath.Join(dir, "books"))
+	m.DBBytes = size(filepath.Join(dir, "store.db"))
+	m.MaterialBytes = size(filepath.Join(dir, "materials"))
 	m.CacheBytes = size(filepath.Join(dir, "cache"))
 	return m, nil
 }
@@ -374,7 +414,7 @@ func seed(args []string) error {
 		printUsage()
 	}
 	src, dst := mustAbs(*from), resolve(dir)
-	if _, err := os.Stat(filepath.Join(src, "pset.db")); err != nil {
+	if _, err := os.Stat(filepath.Join(src, "store.db")); err != nil {
 		return fmt.Errorf("no test library at %s: make it with `make test-library`", src)
 	}
 	// Never seed into the snapshot or Jack's own library, however the path is
@@ -394,31 +434,31 @@ func seed(args []string) error {
 			return fmt.Errorf("%s is, holds or is inside %s: not seeding there", dst, protected)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dst, "pset.db")); err == nil {
+	if _, err := os.Stat(filepath.Join(dst, "store.db")); err == nil {
 		if !*force {
-			return fmt.Errorf("%s already has a pset.db; use -force to replace it", dst)
+			return fmt.Errorf("%s already has a store.db; use -force to replace it", dst)
 		}
-		for _, n := range []string{"pset.db", "pset.db-wal", "pset.db-shm", "books", "cache"} {
+		for _, n := range []string{"store.db", "store.db-wal", "store.db-shm", "materials", "cache"} {
 			if err := os.RemoveAll(filepath.Join(dst, n)); err != nil {
 				return err
 			}
 		}
 	}
-	// A seed that stopped halfway left its marker or pset.db.tmp; only then
-	// are its leftover books and caches cleared. Otherwise a folder that
-	// already holds books or caches is not ours to empty.
+	// A seed that stopped halfway left its marker or store.db.tmp; only then
+	// are its leftover materials and caches cleared. Otherwise a folder that
+	// already holds materials or caches is not ours to empty.
 	marker := filepath.Join(dst, ".seeding")
-	tmp := filepath.Join(dst, "pset.db.tmp")
+	tmp := filepath.Join(dst, "store.db.tmp")
 	if exists(marker) || exists(tmp) {
-		for _, n := range []string{"books", "cache"} {
+		for _, n := range []string{"materials", "cache"} {
 			if err := os.RemoveAll(filepath.Join(dst, n)); err != nil {
 				return err
 			}
 		}
 	}
-	for _, n := range []string{"books", "cache"} {
+	for _, n := range []string{"materials", "cache"} {
 		if es, _ := os.ReadDir(filepath.Join(dst, n)); len(es) > 0 {
-			return fmt.Errorf("%s/%s is not empty and has no pset.db: not seeding over it", dst, n)
+			return fmt.Errorf("%s/%s is not empty and has no store.db: not seeding over it", dst, n)
 		}
 	}
 	if err := os.MkdirAll(dst, 0o700); err != nil {
@@ -428,15 +468,15 @@ func seed(args []string) error {
 		return err
 	}
 	// The database goes last, by rename, so a seed that stops halfway leaves no
-	// pset.db and the next one starts clean.
-	if err := copyTree(filepath.Join(src, "books"), filepath.Join(dst, "books"), true); err != nil {
+	// store.db and the next one starts clean.
+	if err := copyTree(filepath.Join(src, "materials"), filepath.Join(dst, "materials"), true); err != nil {
 		return err
 	}
 	if err := copyTree(filepath.Join(src, "cache"), filepath.Join(dst, "cache"), true); err != nil {
 		return err
 	}
 	cleanup.Remove(tmp)
-	if err := copyFile(filepath.Join(src, "pset.db"), tmp); err != nil {
+	if err := copyFile(filepath.Join(src, "store.db"), tmp); err != nil {
 		return err
 	}
 	defer cleanup.Remove(tmp)
@@ -449,7 +489,7 @@ func seed(args []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Rename(tmp, filepath.Join(dst, "pset.db")); err != nil {
+	if err := os.Rename(tmp, filepath.Join(dst, "store.db")); err != nil {
 		return err
 	}
 	cleanup.Remove(marker)

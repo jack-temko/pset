@@ -843,16 +843,17 @@ Settings screen already shows it.
 **Page scans render on demand**, per width bucket, cached under the data
 directory and served `immutable`. Zoom asks for a bigger bucket.
 
-**The test library** (2026-10-08, `tools/testlib`): a read-only snapshot of
-Jack's books at `~/.local/share/pset-test-library/`, kept outside the repo
-(the PDFs are his textbooks). It holds the books, their pages and renders,
-his three newest homework sets per book with their questions, the newest four
-Ask turns per book, and the model calls of what it holds (questions, sets,
-turns, book imports), so usage dialogs and lines show; no memories, activity,
-assignment reads, jobs or API key. `make test-library` makes it from
-his library, which it only reads; `make seed` copies it into `.dev/data`
-(PDFs and renders hardlinked), and `try.sh start` does the same for an empty
-worktree.
+**The test library** (2026-10-08, `tools/testlib`; on the new store since
+2026-12-25): a read-only snapshot of Jack's courses at
+`~/.local/share/pset-test-library/`, kept outside the repo (the PDFs are his
+textbooks). It holds every course with its materials, their pages and renders,
+its three newest assignments with their problems, the newest four Ask questions,
+and the model calls of what it holds, so usage dialogs and lines show; no
+memories, activity, sheets being read, saved places, incidents, log or API key.
+What it leaves out it marks removed long ago and hands to the store's own purge,
+so nothing is left behind of what went. `make test-library` makes it from his
+library, which it only reads; `make seed` copies it into `.dev/data` (PDFs and
+renders hardlinked), and `try.sh start` does the same for an empty worktree.
 
 **Updating itself** (2026-10-02, `internal/update`, `internal/releasesign`): on a
 press of Check, `GET api.github.com/repos/jack-temko/pset/releases/latest`; on a

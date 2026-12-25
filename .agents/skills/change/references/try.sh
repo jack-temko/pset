@@ -46,8 +46,8 @@ start)
 	stop
 	mkdir -p "$run" "$wt/.dev/data"
 	(cd "$wt" && go build -o "$run/pset" ./cmd/pset)
-	if [ ! -f "$wt/.dev/data/pset.db" ]; then
-		if [ -f "$HOME/.local/share/pset-test-library/pset.db" ]; then
+	if [ ! -f "$wt/.dev/data/store.db" ]; then
+		if [ -f "$HOME/.local/share/pset-test-library/store.db" ]; then
 			(cd "$wt" && go run ./tools/testlib seed .dev/data) && echo "library: seeded from the test library" || echo "library: seed failed, starting empty"
 		else
 			echo "library: empty (no test library; Jack makes one with 'make test-library')"
