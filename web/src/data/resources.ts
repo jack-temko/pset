@@ -4,6 +4,7 @@ import { get } from '@/api/client';
 import type { Course, Courses } from '@/api/gen/course';
 import type { Incident, Incidents, Trace } from '@/api/gen/incident';
 import type { Material, Materials } from '@/api/gen/material';
+import type { Detail, Set, Sets } from '@/api/gen/work';
 
 import {
   Store,
@@ -36,6 +37,12 @@ export const materialDef: ThingDef<Material> = {
   read: (id) => get<Material>(`/api/materials/${id}`),
 };
 
+export const setDef: ThingDef<Set> = {
+  kind: 'set',
+  // A set is read with its questions: there is no read of one alone.
+  read: (id) => get<Detail>(`/api/sets/${id}`).then((d) => d.set),
+};
+
 export const incidentDef: ThingDef<Incident> = {
   kind: 'incident',
   // An incident is read through its trace: there is no read of one alone.
@@ -59,6 +66,38 @@ export const materialsOf = (courseId: string): ListDef<Material> => ({
     get<Materials>(`/api/courses/${courseId}/materials`).then(
       (r) => r.materials,
     ),
+  covers: (c) => c.courseId === courseId,
+});
+
+/** Every course's materials, for Home's counts and the materials page. There
+ *  is no route for them all, so each course's are read. */
+export const allMaterials: ListDef<Material> = {
+  key: 'materials',
+  thing: materialDef,
+  read: async () => {
+    const { courses } = await get<Courses>('/api/courses');
+    const each = await Promise.all(
+      courses.map((c) => get<Materials>(`/api/courses/${c.id}/materials`)),
+    );
+    return each.flatMap((r) => r.materials);
+  },
+  // A course removed or restored takes its materials along.
+  covers: () => true,
+};
+
+/** Every course's assignments, due soonest first. */
+export const allSets: ListDef<Set> = {
+  key: 'sets',
+  thing: setDef,
+  read: () => get<Sets>('/api/sets').then((r) => r.sets),
+  covers: () => true,
+};
+
+/** A course's assignments. */
+export const setsOf = (courseId: string): ListDef<Set> => ({
+  key: `sets:${courseId}`,
+  thing: setDef,
+  read: () => get<Sets>(`/api/courses/${courseId}/sets`).then((r) => r.sets),
   covers: (c) => c.courseId === courseId,
 });
 

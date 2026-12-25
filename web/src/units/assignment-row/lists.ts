@@ -2,6 +2,10 @@ import type { Listable } from './listed';
 
 /** One assignment as Home lists it. */
 export interface HomeSet extends Listable {
+  /** Its id and where it opens; the sample has neither. */
+  id?: string;
+  href?: string;
+  courseHref?: string;
   set: string;
   course: string;
   done: number;
@@ -11,6 +15,8 @@ export interface HomeSet extends Listable {
 
 /** One course as Home lists it. */
 export interface CourseSummary {
+  id?: string;
+  href?: string;
   name: string;
   todo: number;
   materials: number;

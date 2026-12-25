@@ -33,6 +33,15 @@ const home = (p: Partial<Parameters<typeof Home>[0]> = {}) => (
 export default defineExamples(spec, Home, {
   states: {
     default: () => home(),
+    'first-run': () => home({ name: '', study: [], sets: [], courses: [] }),
+    failed: () =>
+      home({
+        failed: {
+          what: "PSet isn't answering",
+          why: 'The program may have stopped.',
+          fix: 'Start PSet again, then try again.',
+        },
+      }),
     'no-time': () => home({ name: '', study: [], sets: [] }),
   },
   stress: () =>

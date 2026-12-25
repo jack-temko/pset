@@ -4,7 +4,7 @@ import { Button } from '@/units/button';
 import { IconButton } from '@/units/icon-button';
 
 /**
- * What Ctrl+Z did, said once: the server's own sentence ("Renamed back to
+ * What an action or Ctrl+Z did, said once: the server's own sentence ("Renamed back to
  * Problem set 4."), with Redo and, when the thing has a page, Show. One at a
  * time: the next undo replaces it, so they never stack. A refused undo
  * ("There's nothing to undo.") is the same toast with no buttons.
@@ -15,6 +15,7 @@ import { IconButton } from '@/units/icon-button';
 export function UndoToast({
   said,
   refused,
+  onUndo,
   onRedo,
   onShow,
   onClose,
@@ -24,6 +25,8 @@ export function UndoToast({
   said: string;
   /** Ctrl+Z was refused: the sentence is why, and nothing can be redone. */
   refused?: boolean;
+  /** Takes back what an action just did. */
+  onUndo?: () => void;
   /** Puts back what was undone. */
   onRedo?: () => void;
   /** Goes to the thing that was undone, when it has a page. */
@@ -52,6 +55,9 @@ export function UndoToast({
         <Button variant="quiet" onPress={onShow}>
           Show
         </Button>
+      )}
+      {refused !== true && onUndo !== undefined && (
+        <Button onPress={onUndo}>Undo</Button>
       )}
       {refused !== true && onRedo !== undefined && (
         <Button onPress={onRedo}>Redo</Button>

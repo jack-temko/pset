@@ -8,7 +8,7 @@ import '@/api/library';
 import '@/api/homework';
 import '@/api/ask';
 import '@/api/memory';
-import { Home } from '@/pages/home';
+import { HomeScreen } from '@/screens/home';
 import { SettingsScreen } from '@/screens/settings';
 import { Errors as ErrorCatalog } from '@/pages/errors';
 import { Workspace } from '@/pages/workspace';
@@ -40,9 +40,9 @@ export default function App() {
       <Routes>
         {/* The new backend's screens, which replace the old ones one by one
             (track 8): they need no old event bus. */}
+        <Route path="/" element={<HomeScreen />} />
         <Route path="/settings" element={<SettingsScreen />} />
         <Route element={<Live />}>
-          <Route path="/" element={<Home />} />
           <Route path="/books/:id" element={<Workspace />} />
           {/* Home's due list lands straight in a set's walkthrough. */}
           <Route path="/books/:id/homework/:homework" element={<Workspace />} />

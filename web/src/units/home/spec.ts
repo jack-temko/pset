@@ -9,6 +9,18 @@ export default defineSpec({
     'The first screen: a greeting, a heatmap of 6 months of study with this week and its sparklines beside it, then the Assignments list and the Courses list.',
   states: [
     {
+      id: 'first-run',
+      name: 'No courses yet',
+      when: 'The first visit: no name, no time, and two empty lists that say what goes in them; Add course is the one thing to do.',
+      text: 'No courses yet',
+    },
+    {
+      id: 'failed',
+      name: 'Failed to load',
+      when: 'The courses or assignments could not be read: its quiet form with an Error notice and Try again.',
+      text: 'Try again',
+    },
+    {
       id: 'default',
       name: 'This week with sparklines',
       when: 'The one box: the heatmap left; right, this week as seven bars with last week muted, then problems done and what is left, a 14-day sparkline beside each.',
@@ -33,9 +45,20 @@ export default defineSpec({
       name: 'By way of the course',
       steps: ['open-course'],
     },
+    {
+      id: 'first-course',
+      name: 'Start a course',
+      steps: ['add-course'],
+    },
     { id: 'see-every-set', name: 'See every assignment', steps: ['show-all'] },
   ],
   actions: [
+    {
+      id: 'add-course',
+      label: 'Add course',
+      does: 'At the right of the Courses heading: a row opens at the top of the list to type its name; Enter adds it and goes to it.',
+    },
+    { id: 'retry', label: 'Try again', does: 'Reads Home again.' },
     {
       id: 'open-set',
       label: 'An assignment in Assignments',
@@ -96,6 +119,9 @@ export default defineSpec({
     },
     { name: 'homeHref', does: 'Where the wordmark goes.' },
     { name: 'settingsHref', does: 'Where Settings goes.' },
+    { name: 'onAddCourse', does: 'Adds a course by name.' },
+    { name: 'failed', does: 'Why Home could not be read.' },
+    { name: 'onRetry', does: 'Reads Home again.' },
   ],
   priority: {
     first: 'The greeting and what is due next, then the Assignments list.',
@@ -120,6 +146,30 @@ export default defineSpec({
   },
   log: 'web/src/units/home/log.md',
   decisions: [
+    {
+      id: 'home-d21',
+      decision:
+        'Add course sits at the right of the Courses heading; the name is typed in a new first row, and Enter adds it and opens the course.',
+      why: 'The screens grill lists "Add a course" and no unit had it. It sits where Course puts its Adds (course-d27). The session’s call, for Jack to judge.',
+      beat: 'A dialog; a name field always in view',
+      date: '2026-12-25',
+    },
+    {
+      id: 'home-d22',
+      decision:
+        'A Home that could not be read is its quiet form with an Error notice and Try again. A failed name, week or day read leaves only its own part out.',
+      why: 'Course’s own answer (course-d32), so the two match; settles home-d17. The session’s call.',
+      beat: 'An empty Home, which would read as nothing to do',
+      date: '2026-12-25',
+    },
+    {
+      id: 'home-d23',
+      decision:
+        'An assignment that is done or turned in leaves the Assignments list, however recently it was due or opened.',
+      why: 'The list is what to do next; without this a finished one stays "overdue" for good. The session’s call.',
+      beat: 'Listing every one due or opened in the week',
+      date: '2026-12-25',
+    },
     {
       id: 'home-d1',
       decision:

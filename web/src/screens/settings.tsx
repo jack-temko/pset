@@ -23,7 +23,7 @@ import { Frame } from './frame';
  */
 export function SettingsScreen() {
   return (
-    <Frame>
+    <Frame title="Settings">
       <SettingsPage />
     </Frame>
   );

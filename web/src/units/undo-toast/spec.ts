@@ -9,6 +9,12 @@ export default defineSpec({
     'What Ctrl+Z took back, said once at the bottom of the page in the server’s own words, with Redo and Show. One at a time; it leaves by itself.',
   states: [
     {
+      id: 'did',
+      name: 'Just done',
+      when: 'An action took something away from where the student is looking: what went, with Undo.',
+      text: 'Removed Problem set 4 and its 12 problems.',
+    },
+    {
       id: 'undone',
       name: 'Undone',
       when: 'Ctrl+Z took back a rename on this page: the sentence and Redo.',
@@ -37,6 +43,11 @@ export default defineSpec({
     'A 160 character sentence in a 360px container: it wraps beside the buttons, which keep their size.',
   actions: [
     {
+      id: 'undo',
+      label: 'Undo',
+      does: 'Takes back the action the toast names, and says that instead.',
+    },
+    {
       id: 'redo',
       label: 'Redo',
       does: 'Puts back what Ctrl+Z took back (an undo of the undo), and says that instead.',
@@ -55,6 +66,7 @@ export default defineSpec({
   inputs: [
     { name: 'said', does: 'The sentence: what was undone, or why not.' },
     { name: 'refused', does: 'Ctrl+Z was refused: muted, no Redo or Show.' },
+    { name: 'onUndo', does: 'Takes back the action just done.' },
     { name: 'onRedo', does: 'Puts it back.' },
     { name: 'onShow', does: 'Goes to the thing; absent when it has no page.' },
     { name: 'onClose', does: 'Hides the toast.' },
@@ -69,6 +81,14 @@ export default defineSpec({
     cite: ['say-it-once', 'sentence-case', 'colour-has-a-word'],
   },
   decisions: [
+    {
+      id: 'undo-toast-d3',
+      decision:
+        'A removal is said here with Undo too, in place of an Undo row in the list: one place for Undo, still there after the page changes.',
+      why: 'Jack: "toasts are fine for this". A removed course leaves its own page, where no row could hold its Undo. The rest is the session’s call.',
+      beat: 'A "Deleted … · Undo" row in place for 10 s (course-d17)',
+      date: '2026-12-25',
+    },
     {
       id: 'undo-toast-d1',
       decision:
