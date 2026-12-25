@@ -103,6 +103,9 @@ func (c *Catalog) touch(ctx context.Context, actionID string, kind change.Resour
 	if c.touched == nil {
 		return
 	}
+	// The write committed: a request gone now still has its changes looked
+	// at.
+	ctx = context.WithoutCancel(ctx)
 	var things []store.Thing
 	if kind != "" {
 		things = append(things, store.Thing{Kind: kind, ID: id})

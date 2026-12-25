@@ -187,3 +187,25 @@ func (e *findEnv) questionIDs(setID string) []string {
 	}
 	return ids
 }
+
+// Adding a set starts its ranking in the same write, so the add is undone
+// and redone whole, and the set brought back is ranked.
+func TestASetsRankingGoesWithItsUndo(t *testing.T) {
+	e := newFindEnv(t)
+	added := e.must("set.add", AddSet{CourseID: "c1", Title: "HW 1"})
+	e.settleRank(added.ID)
+	undone, err := e.c.Undo(bg, added.Action, false)
+	if err != nil {
+		t.Fatalf("undoing the add: %v", err)
+	}
+	if _, err := e.c.Undo(bg, undone.Undo, false); err != nil {
+		t.Fatalf("redoing the add: %v", err)
+	}
+	e.must("question.add", AddQuestions{SetID: added.ID, Drafts: []Draft{{Text: "Sketch it all, every node."}, {Text: "Name it."}}})
+	if got := e.settleRank(added.ID); got != "done" {
+		t.Fatalf("rank %s", got)
+	}
+	if got := e.difficulties(e.questionIDs(added.ID)...); !sameInts(got, []int{1, 2}) {
+		t.Fatalf("difficulties %v, want [1 2]", got)
+	}
+}

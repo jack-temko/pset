@@ -387,17 +387,15 @@ func (r *Runner) Touched(ctx context.Context, things ...store.Thing) error {
 			all = append(all, t)
 		}
 	}
+	var out []error
 	for _, t := range things {
 		add(t)
 		up, err := r.store.Owners(ctx, t.Kind, t.ID)
-		if err != nil {
-			return err
-		}
+		out = append(out, err)
 		for _, o := range up {
 			add(o)
 		}
 	}
-	var out []error
 	for _, t := range all {
 		if r.hasPipeline(t.Kind) {
 			out = append(out, r.Changed(ctx, t.Kind, t.ID))

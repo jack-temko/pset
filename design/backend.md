@@ -432,8 +432,9 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   made for now (credit, the provider) waits like any step's, never kept as a
   guess. Its input is the set's problems, their notes and their finds, so a
   problem added, removed, brought back by Undo or found again ranks the set
-  again (`Runner.Touched`). The score is the question's `difficulty`, 0 until
-  ranked.
+  again (`Runner.Touched`), unless its last run failed (then Try again, as for
+  any step). The score is the question's `difficulty`, 0 until ranked; a set
+  made before ranking landed has no rank step.
 
 - **Time spent** (`internal/study`): the old activity on courses, in the store's
   `study` table (not logged; it goes with its course). Overlapping stretches count

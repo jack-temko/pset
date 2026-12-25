@@ -81,7 +81,11 @@ func (s *Service) rankStep(ctx context.Context, run *runner.Run) error {
 	if err != nil || len(items) == 0 {
 		return err
 	}
-	m, err := s.findModel(ctx, run)
+	var m homework.FindModel
+	if len(items) > 1 {
+		// One alone is ranked with no call, so needs no key.
+		m, err = s.findModel(ctx, run)
+	}
 	if err != nil {
 		return err
 	}
