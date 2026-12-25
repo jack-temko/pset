@@ -891,6 +891,59 @@ func TestAWaitingStepProbesTheProvider(t *testing.T) {
 	}
 }
 
+// A step whose first call works and whose next never does heals the provider
+// each time it is let run: it is not run for good, paying each time.
+func TestAStepFailingForItsOwnSakeIsNotProbedForGood(t *testing.T) {
+	e := newEnv(t)
+	e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Text: "ok"} })
+	var ran atomic.Int32
+	h := Handler{Name: stepA, Run: func(ctx context.Context, run *Run) error {
+		ran.Add(1)
+		c, err := run.Client(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err = c.ChatOnce(ctx, run.Request(llm.ChatRequest{Model: "fake-chat", Messages: []llm.Message{llm.TextMessage("user", "hi")}})); err != nil {
+			return err
+		}
+		return llm.ModelUnreachable.New()
+	}}
+	r := e.runner(nil, h)
+	r.Probe = 2 * time.Millisecond
+	start(t, r)
+	e.begin(r, "s1")
+	const most = Tries + maxProbes
+	deadline := time.Now().Add(20 * time.Second)
+	for ran.Load() < most {
+		if time.Now().After(deadline) {
+			t.Fatalf("it ran %d times, want %d", ran.Load(), most)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	got := e.step("s1", stepA)
+	for got.state != step.StateWaiting || got.incident == "" {
+		if time.Now().After(deadline) {
+			t.Fatalf("it ended %+v, want waiting on the provider", got)
+		}
+		time.Sleep(5 * time.Millisecond)
+		got = e.step("s1", stepA)
+	}
+	time.Sleep(300 * time.Millisecond) // a further probe would come well within this
+	if n := ran.Load(); n != most {
+		t.Fatalf("it ran %d times, want %d", n, most)
+	}
+	// Try again starts over, probes and all.
+	if err := r.TryAgain(bg, got.incident); err != nil {
+		t.Fatal(err)
+	}
+	for ran.Load() < 2*most {
+		if time.Now().After(deadline) {
+			t.Fatalf("after Try again it ran %d times, want %d", ran.Load(), 2*most)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
 // Shut down while a step waits to be tried again: it keeps its place and
 // its tries, and runs when due after the next start.
 func TestAStepRetryingAcrossARestartRunsWhenDue(t *testing.T) {

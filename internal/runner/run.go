@@ -85,7 +85,7 @@ func (run *Run) record(c llm.Call) {
 		slog.Warn("runner: record a call", "step", run.StepID, "err", err)
 	}
 	if c.Error == "" {
-		run.r.callWorked()
+		run.r.callWorked(run)
 	}
 }
 

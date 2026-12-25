@@ -14,6 +14,7 @@ package runner
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -305,7 +306,7 @@ func (r *Runner) Ask(ctx context.Context, tx *sql.Tx, kind change.Resource, id s
 		return nil
 	}
 	// Asked again is a new run: its tries start over.
-	if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', incident_id = '', retry_at = '', attempts = 0 WHERE id = ?`, stepID); err != nil {
+	if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', incident_id = '', retry_at = '', attempts = 0, probes = 0 WHERE id = ?`, stepID); err != nil {
 		return errs.Database.Wrap(err)
 	}
 	if incident != "" {
@@ -370,7 +371,7 @@ func (r *Runner) Changed(ctx context.Context, kind change.Resource, id string) e
 			if d.h.Lazy {
 				state = step.StateOutOfDate
 			}
-			res, err := tx.ExecContext(ctx, `UPDATE steps SET state = ?, attempts = 0, incident_id = '', retry_at = ''
+			res, err := tx.ExecContext(ctx, `UPDATE steps SET state = ?, attempts = 0, probes = 0, incident_id = '', retry_at = ''
 				WHERE id = ? AND state = ?`, state, d.id, d.state)
 			if err != nil {
 				return errs.Database.Wrap(err)
@@ -473,18 +474,40 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 }
 
+// maxProbes is how often one step is let run to find out whether what it
+// waits on is back: about five hours of trying, each wait twice the last.
+const maxProbes = 6
+
 // probe lets one step waiting on credit, and one waiting on the provider,
 // run: only a call that works shows either is back (callWorked, which then
 // heals the rest), and with everything waiting nothing else would make one.
-// The oldest goes first, as the others may wait on what it makes. Its tries
-// are spent, so one that fails waits again at once. A key has no probe:
-// only saving one brings it back.
+// The oldest goes first, as the others may wait on what it makes. A step may
+// be failing for its own sake (one request too big to answer in time) and
+// pay for its other calls each time, so each step is let run maxProbes
+// times; after that it waits for Try again, or for another step's call to
+// work. A key has no probe: only saving one brings it back.
 func (r *Runner) probe(ctx context.Context) error {
+	r.mu.Lock()
+	waiting := r.broken["credit"] || r.broken["provider"]
+	r.mu.Unlock()
+	if !waiting {
+		return nil
+	}
+	// The latest a step probed so many times may have ended to be due.
+	due := make([]string, maxProbes)
+	for n := range due {
+		due[n] = db.At(r.Now().Add(-r.Probe * time.Duration(1<<n-1)))
+	}
+	raw, err := json.Marshal(due)
+	if err != nil {
+		return errs.Data.Wrap(err)
+	}
 	return r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
 		for _, c := range []string{"credit", "provider"} {
-			if _, err := tx.ExecContext(ctx, `UPDATE steps SET incident_id = '' WHERE id = (SELECT s.id FROM steps s
+			if _, err := tx.ExecContext(ctx, `UPDATE steps SET incident_id = '', probes = probes + 1 WHERE id = (SELECT s.id FROM steps s
 				JOIN incidents i ON i.id = s.incident_id AND i.state = 'open' AND i.clears = ?
-				WHERE s.state = 'waiting' AND `+visible+` ORDER BY s.created_at, s.position LIMIT 1)`, c); err != nil {
+				WHERE s.state = 'waiting' AND s.ended_at <= json_extract(?, '$[' || s.probes || ']') AND `+visible+`
+				ORDER BY s.created_at, s.position LIMIT 1)`, c, string(raw)); err != nil {
 				return errs.Database.Wrap(err)
 			}
 		}
@@ -744,7 +767,7 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 			slog.Warn("runner: check what read a finishing step", "step", run.StepID, "err", err)
 		}
 		werr = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'done', ended_at = ?, input_hash = ?, incident_id = '' WHERE id = ?`,
+			if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'done', ended_at = ?, input_hash = ?, incident_id = '', probes = 0 WHERE id = ?`,
 				now, run.hash, run.StepID); err != nil {
 				return errs.Database.Wrap(err)
 			}
@@ -953,6 +976,13 @@ func (r *Runner) loadBroken(ctx context.Context) error {
 // try (E2). A step that fails again for the same cause opens a new
 // incident, so nothing loops.
 func (r *Runner) Holds(ctx context.Context, condition string) error {
+	return r.holds(ctx, condition, true)
+}
+
+// holds is Holds; anew says the steps waiting on it may be probed as often
+// again. A call that worked does not say so: a step can heal what it waits
+// on itself and still fail for its own sake (see probe).
+func (r *Runner) holds(ctx context.Context, condition string, anew bool) error {
 	// Counted first: a run failing for want of it from now on runs again
 	// instead of waiting (see fail).
 	r.mu.Lock()
@@ -981,8 +1011,8 @@ func (r *Runner) Holds(ctx context.Context, condition string) error {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE steps SET incident_id = '', attempts = 0 WHERE incident_id IN
-			(SELECT id FROM incidents WHERE state = 'open' AND clears = ?)`, condition); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE steps SET incident_id = '', attempts = 0, probes = iif(?, 0, probes) WHERE incident_id IN
+			(SELECT id FROM incidents WHERE state = 'open' AND clears = ?)`, anew, condition); err != nil {
 			return errs.Database.Wrap(err)
 		}
 		_, err := tx.ExecContext(ctx, `UPDATE incidents SET state = 'healed', resolved_at = ? WHERE state = 'open' AND clears = ?`,
@@ -1063,7 +1093,10 @@ func (r *Runner) TryAgain(ctx context.Context, incidentID string) error {
 // healers are the conditions a model call that worked shows to hold.
 var healers = []string{"key", "credit", "provider"}
 
-func (r *Runner) callWorked() {
+// callWorked heals what a run's call that worked shows to hold. The run
+// counts the heal as seen (run.healed): if it then fails for want of the
+// same thing, that came after, and is no reason to run it again at once.
+func (r *Runner) callWorked(run *Run) {
 	r.mu.Lock()
 	var heal []string
 	for _, c := range healers {
@@ -1073,9 +1106,13 @@ func (r *Runner) callWorked() {
 	}
 	r.mu.Unlock()
 	for _, c := range heal {
-		if err := r.Holds(context.Background(), c); err != nil {
+		if err := r.holds(context.Background(), c, false); err != nil {
 			slog.Warn("runner: heal", "condition", c, "err", err)
+			continue
 		}
+		r.mu.Lock()
+		run.healed[c]++
+		r.mu.Unlock()
 	}
 }
 

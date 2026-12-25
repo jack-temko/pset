@@ -277,7 +277,8 @@ CREATE TABLE conditions (
 -- A piece of background work on one thing (D3): its state is the step's
 -- alone, and what it makes lives in its own table (finds, readings,
 -- documents). input_hash is what its inputs were when it last finished: a
--- done step whose inputs still hash the same is never run again.
+-- done step whose inputs still hash the same is never run again. probes is
+-- how often it was let run to find out whether what it waits on is back.
 CREATE TABLE steps (
 	id           TEXT PRIMARY KEY,
 	subject_kind TEXT NOT NULL,
@@ -288,6 +289,7 @@ CREATE TABLE steps (
 	priority     INTEGER NOT NULL DEFAULT 0,
 	input_hash   TEXT NOT NULL DEFAULT '',
 	attempts     INTEGER NOT NULL DEFAULT 0,
+	probes       INTEGER NOT NULL DEFAULT 0,
 	retry_at     TEXT NOT NULL DEFAULT '',
 	incident_id  TEXT NOT NULL DEFAULT '',
 	started_at   TEXT NOT NULL DEFAULT '',
@@ -611,8 +613,9 @@ var (
 				" WHEN 'read' THEN (SELECT course_id FROM reads WHERE id = {r}.subject_id) END",
 			PSet: []string{"subject_kind", "subject_id", "name", "position", "state", "attempts", "retry_at",
 				"incident_id", "started_at", "ended_at"},
-			// Which goes first and what its inputs were are the runner's own.
-			Meta: []string{"priority", "input_hash", "created_at", "seq"},
+			// Which goes first, what its inputs were and how often it was
+			// probed are the runner's own.
+			Meta: []string{"priority", "input_hash", "probes", "created_at", "seq"},
 		},
 		{
 			Name: "conditions", Kind: change.ResourceCondition,
