@@ -106,7 +106,7 @@ function Note({ problem }: { problem: ProblemData }) {
       <span className="font-medium text-(--ds-fg)">
         Note from your professor
       </span>
-      <span className="block">
+      <span className="block whitespace-pre-line">
         <Runs runs={problem.note} />
       </span>
     </aside>
@@ -132,7 +132,8 @@ function Heading({
           : `Problem ${String(index)} · ${problem.title}`}
       </h2>
       <p className="ds-small ds-tabular min-w-0 text-(--ds-fg-muted) [overflow-wrap:anywhere]">
-        {problem.label}
+        {/* A written-out problem is named by its place, said already. */}
+        {problem.label !== `Problem ${String(index)}` && problem.label}
         {problem.page !== undefined && (
           <>
             {' · '}

@@ -116,15 +116,18 @@ export function workSet(
     turnedInAt: s.turnedInAt === undefined ? undefined : new Date(s.turnedInAt),
     problems: [...questions]
       .sort((a, b) => a.position - b.position)
-      .map((q) =>
-        problemOf(
+      .map((q, i) => {
+        const p = problemOf(
           q,
           finds.find((f) => f.questionId === q.id),
           readings.find((r) => r.questionId === q.id),
           incidents,
           pageText,
-        ),
-      ),
+        );
+        // The server names one written out by its own first words, which are
+        // right under the name: its place says it better.
+        return q.find ? p : { ...p, label: `Problem ${String(i + 1)}` };
+      }),
   };
 }
 
