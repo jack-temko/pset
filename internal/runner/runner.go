@@ -520,6 +520,9 @@ func (r *Runner) probe(ctx context.Context) error {
 	if err != nil {
 		return errs.Data.Wrap(err)
 	}
+	// Not while the database is taken away (Halted).
+	r.gate.Lock()
+	defer r.gate.Unlock()
 	return r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
 		for _, c := range []string{"credit", "provider"} {
 			if _, err := tx.ExecContext(ctx, `UPDATE steps SET incident_id = '', probes = probes + 1 WHERE id = (SELECT s.id FROM steps s
