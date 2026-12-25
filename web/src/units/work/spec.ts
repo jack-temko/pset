@@ -149,6 +149,11 @@ export default defineSpec({
       does: 'Opens a form in the pane: the textbook’s own numbers, a section a line, or one problem written out.',
     },
     {
+      id: 'edit-problem',
+      label: 'Edit the text, or This is the wrong problem',
+      does: 'Opens a form over the problem: its number and page in the textbook, or its text. Saving finds it again.',
+    },
+    {
       id: 'edit-note',
       label: 'Edit the note, in the problem menu',
       does: 'The note turns into a text box, one instruction a line.',
@@ -210,6 +215,7 @@ export default defineSpec({
     { name: 'onMark', does: 'Called when a problem is marked done, or not.' },
     { name: 'onRemove', does: 'Called with the problem to remove.' },
     { name: 'onMove', does: 'Called to move a problem one place.' },
+    { name: 'onEditProblem', does: 'Called with the problem typed again.' },
     { name: 'onNote', does: 'Called with the note’s new lines.' },
     { name: 'onAdd', does: 'Called with the problems typed in Add problems.' },
     { name: 'onEdit', does: 'Called with the new name and due date.' },
@@ -252,6 +258,14 @@ export default defineSpec({
   },
   log: 'web/src/units/work/log.md',
   decisions: [
+    {
+      id: 'work-d27',
+      decision:
+        'Editing a problem, saying it is the wrong one, and pasting its text are one form: the reference and its page, or the text. Saving finds it again.',
+      why: 'All three say what the problem really is. The page is the quickest fix for a wrong find.',
+      beat: 'A form for each',
+      date: '2026-12-25',
+    },
     {
       id: 'work-d24',
       decision:

@@ -54,6 +54,21 @@ export function SampleWork({
         next.splice(to, 0, ...next.splice(at, 1));
         withProblems(next);
       }}
+      onEditProblem={(id, next) => {
+        withProblems(
+          set.problems.map((p) =>
+            p.id === id
+              ? {
+                  ...p,
+                  typed: next,
+                  label: next.find ? next.text : p.label,
+                  statement: next.find ? p.statement : [{ t: next.text }],
+                  found: { status: next.find ? 'queued' : 'ready' },
+                }
+              : p,
+          ),
+        );
+      }}
       onNote={(id, lines) => {
         withProblems(
           set.problems.map((p) =>

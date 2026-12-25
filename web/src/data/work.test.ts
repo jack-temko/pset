@@ -124,6 +124,7 @@ describe('a set as the pane draws it', () => {
       pageText: 'p. 83',
       statement: find.statement,
       noteText: 'Do c only\nGive \\(B\\)',
+      typed: { text: '2.1 #1', find: true, page: undefined },
       figures: [{ caption: 'Figure 1', src: '/api/finds/f1/figures/0?seq=7' }],
     });
   });

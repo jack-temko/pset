@@ -17,13 +17,23 @@ import { act } from '@/data/said';
 import { sayDid } from '@/data/undo';
 import { workSet } from '@/data/work';
 import { ErrorNotice } from '@/units/error-notice';
+import { pdfOf, printedOf, type Book } from '@/units/material/types';
 import type { ProblemCan } from '@/units/problem';
 import { Work } from '@/units/work';
 import type { Memory } from '@/units/work/memory';
 
-/** What a problem's menus offer today. Editing its text, saying it is the
- *  wrong one and boxing it on the page wait for their actions. */
-const CAN: ProblemCan = ['notes', 'move-up', 'move-down', 'remove', 'retry'];
+/** What a problem's menus offer today. Boxing it on the page waits for its
+ *  action. */
+const CAN: ProblemCan = [
+  'edit',
+  'wrong-problem',
+  'paste',
+  'notes',
+  'move-up',
+  'move-down',
+  'remove',
+  'retry',
+];
 
 /** An assignment's tab on the new backend: its problems as they are found,
  *  and everything the student does to them as an action. */
@@ -31,6 +41,7 @@ export function WorkTab({
   id,
   memory,
   pageText,
+  book,
   onOpenFind,
   onProblem,
   onBackToCourse,
@@ -40,6 +51,8 @@ export function WorkTab({
   memory: Memory;
   /** A page of a material as its book numbers it. */
   pageText: (materialId: string, pdf: number) => string;
+  /** The course's first textbook, where a page the student names is. */
+  book: Book | undefined;
   /** The page link: show the page with this find's box. */
   onOpenFind: (find: Find) => void;
   onProblem: (problemId: string | undefined) => void;
@@ -106,6 +119,7 @@ export function WorkTab({
     readings.items,
     why,
     pageText,
+    (pdf) => String((book && printedOf(book, pdf)) ?? pdf),
   );
   const labelOf = (q: string) =>
     set.problems.find((p) => p.id === q)?.label ?? 'the problem';
@@ -132,6 +146,16 @@ export function WorkTab({
           const position = at + by;
           if (position < 0 || position >= set.problems.length) return;
           void act('question.move', { id: q, position });
+        }}
+        onEditProblem={(q, next) => {
+          const page = next.page === undefined ? 0 : Number(next.page);
+          void act('question.edit', {
+            id: q,
+            text: next.text,
+            find: next.find,
+            // Pages travel as PDF pages; the student reads the printed one.
+            pinPage: page > 0 && book ? pdfOf(book, page) : page,
+          });
         }}
         onNote={(q, notes) =>
           void act('question.notes', { id: q, notes: [...notes] })

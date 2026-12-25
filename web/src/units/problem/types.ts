@@ -64,6 +64,9 @@ export interface ProblemData {
   pageText?: string;
   /** The professor's note, shown above the problem (P15). */
   note?: Run[];
+  /** What it was typed as, for editing it: a reference PSet looks up, with
+   *  the page the student said it is on, or the problem written out. */
+  typed?: { text: string; find: boolean; page?: string };
   /** The note as it was typed, for editing it. */
   noteText?: string;
   statement: Run[];
