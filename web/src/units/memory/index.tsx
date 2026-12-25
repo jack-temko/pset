@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 
 import { Button } from '@/units/button';
 import { Link } from '@/units/link';
@@ -41,10 +41,16 @@ function AddField({
 }) {
   const [text, setText] = useState('');
   const [round, setRound] = useState(0);
+  const adding = useRef(false);
   const add = (v: string) => {
     const typed = v.trim();
     if (typed === '') return;
+    // Pressing Add also takes the cursor from the field, which adds too: the
+    // second of the two does nothing.
+    if (adding.current) return;
+    adding.current = true;
     void onAdd(typed).then((took) => {
+      adding.current = false;
       if (!took) return;
       setText('');
       setRound((n) => n + 1);
