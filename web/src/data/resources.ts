@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { ApiError, get, viewOf } from '@/api/client';
 import type { Course, Courses } from '@/api/gen/course';
@@ -140,6 +140,37 @@ export function useThing<T extends Held>(
 ): ThingState<T> {
   useEffect(() => s.watchThing(def, id), [s, def, id]);
   return useSyncExternalStore(s.subscribe, () => s.thing<T>(def.kind, id));
+}
+
+/** Several things of a kind, kept live while on screen, in the order asked.
+ *  For what can't be a hook each, such as a tab per material. */
+export function useThings<T extends Held>(
+  def: ThingDef<T>,
+  ids: readonly string[],
+  s: Store = store,
+): readonly ThingState<T>[] {
+  const key = ids.join(' ');
+  useEffect(() => {
+    const stops = ids.map((id) => s.watchThing(def, id));
+    return () => {
+      for (const stop of stops) stop();
+    };
+    // oxlint-disable-next-line react-hooks/exhaustive-deps -- the key stands for the ids
+  }, [s, def, key]);
+  // The same array while nothing in it changed, or React would never settle.
+  const [held] = useState<{ last: readonly ThingState<T>[] }>(() => ({
+    last: [],
+  }));
+  return useSyncExternalStore(s.subscribe, () => {
+    const now = ids.map((id) => s.thing<T>(def.kind, id));
+    if (
+      now.length !== held.last.length ||
+      now.some((t, i) => t !== held.last[i])
+    ) {
+      held.last = now;
+    }
+    return held.last;
+  });
 }
 
 /** One list, and every thing in it, kept live while on screen. Pass the

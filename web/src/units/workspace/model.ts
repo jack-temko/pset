@@ -100,17 +100,40 @@ function push(st: State, side: Side, spec: Spec): State {
  *  problem's page, the set on the right. */
 export function openSet(
   set: string,
-  material: { ref: string; page: number },
-  split = 0.5,
+  material: { ref: string; page: number } | undefined,
+  from: Pick<State, 'split' | 'next'> = { split: 0.5, next: 1 },
 ): State {
-  let st: State = { ...emptyState(), split };
-  st = push(st, 0, {
-    kind: 'material',
-    ref: material.ref,
-    page: material.page,
-  });
+  // Ids go on from the arrangement before, so a new tab never takes the
+  // place an old one kept.
+  let st: State = { ...emptyState(), split: from.split, next: from.next };
+  if (material !== undefined) {
+    st = push(st, 0, {
+      kind: 'material',
+      ref: material.ref,
+      page: material.page,
+    });
+  }
   return push(st, 1, { kind: 'set', ref: set });
 }
+
+/** Entering a material: the workspace on it alone (course-d5). */
+export function openMaterial(
+  ref: string,
+  page: number,
+  from: Pick<State, 'split' | 'next'>,
+): State {
+  return push({ ...emptyState(), split: from.split, next: from.next }, 0, {
+    kind: 'material',
+    ref,
+    page,
+  });
+}
+
+/** The tab that already holds a thing, if one does. */
+export const holding = (st: State, kind: TabKind, ref: string) =>
+  ([0, 1] as const)
+    .flatMap((s) => st.sides[s])
+    .find((t) => t.kind === kind && t.ref === ref);
 
 /** Opens something from a side's + menu. A material always gets a new tab (it
  *  may be open twice); a set or Ask that is open is shown instead. */
