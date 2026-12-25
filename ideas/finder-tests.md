@@ -9,9 +9,7 @@ real chat model, on Jack's machine against his library:
   references and the typed forms, against his three books. 22 of 22
   found where they should be.
 - **`tools/assignmenttest`** (reading assignments, branch
-  `assignment-tests`): ten made-up documents, built as they'd arrive
-  (PDFs made by the tool, web pages served by it so the server fetches
-  them, pasted text), each scored on its due dates, the problems due on
+  `assignment-tests`): ten made-up documents, each scored on its due dates, the problems due on
   each in the book's labels, the professor's notes, and the problems
   written out. Lookalikes of the Math 220 table, the EECS 461 sheet and
   the EECS 202 page, then harder ones: a two-page syllabus whose
@@ -20,7 +18,11 @@ real chat model, on Jack's machine against his library:
   ranges ("1-8 all", "1-15 odd", "4.27–4.30"), a January due date with
   no year, and an announcement with no homework. First run: 7 of 10,
   every miss a range, which the reference parser then learned; then 10
-  of 10.
+  of 10. They arrived as PDFs, web pages the tool served and pasted
+  text; on the new backend (branch `assignment-eval`) all are uploaded as
+  PDFs, since pasting is dropped and PSet opens only public addresses: a
+  web page as the PDF PSet makes of its text, so fetching it isn't
+  measured. Not yet run there with a real model.
 
 Run them with the app up (`make dev`, or the app itself):
 
@@ -29,7 +31,7 @@ go run ./tools/findertest -addr http://127.0.0.1:8420
 go run ./tools/assignmenttest -addr http://127.0.0.1:8420 [-doc email] [-keep] [-out dir]
 ```
 
-`-keep` leaves the reads in the Homework list, to look over in the app;
+`-keep` leaves the reads and their sheets, to look over in the app;
 `-out` writes each document out, to look at.
 
 ## Information

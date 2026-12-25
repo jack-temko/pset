@@ -3,6 +3,7 @@ package webpage
 import (
 	_ "embed" // the font
 	"io"
+	"net/url"
 	"strings"
 	"time"
 
@@ -26,6 +27,17 @@ const (
 	// one.
 	indent = 14.0
 )
+
+// PrintHTML writes a page's HTML as the PDF PSet keeps of it, as if an
+// address had answered with it: for a page that is at no address
+// (tools/assignmenttest's made-up ones). It opens nothing.
+func PrintHTML(out io.Writer, page string) error {
+	p, err := read([]byte(page), "text/html", &url.URL{Scheme: "https", Host: "example.edu"})
+	if err != nil {
+		return err
+	}
+	return WritePDF(out, p.Name, p.Lines)
+}
 
 // WritePDF writes a page's text as a PDF: a line a paragraph, its headings
 // larger and in the PDF's outline, so its contents need no model to read.

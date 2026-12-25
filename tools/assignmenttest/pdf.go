@@ -58,6 +58,19 @@ func (s *sheet) para(text string) *sheet {
 	return s
 }
 
+// typed sets typed text a line a line, as an email prints: its blank lines
+// stay, and nothing is a heading.
+func (s *sheet) typed(text string) *sheet {
+	for l := range strings.SplitSeq(strings.TrimSpace(text), "\n") {
+		if l == "" {
+			s.pdf.Ln(5)
+			continue
+		}
+		s.pdf.MultiCell(0, 5, s.tr(l), "", "L", false)
+	}
+	return s
+}
+
 func (s *sheet) gap(mm float64) *sheet {
 	s.pdf.Ln(mm)
 	return s

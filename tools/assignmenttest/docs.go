@@ -31,8 +31,8 @@ type doc struct {
 	Name  string
 	Book  string
 	About string
-	// One of: a PDF built by pdf, a web page served at a URL, or text
-	// pasted in.
+	// One of: a PDF built by pdf.go, a web page, or typed text (an email),
+	// which is printed to a PDF.
 	PDF  func() ([]byte, error)
 	HTML string
 	Text string
@@ -163,7 +163,7 @@ var docs = []doc{
 	{
 		Name:  "email",
 		Book:  boyce,
-		About: "a chatty email pasted in: problems in running prose, parts limited in words, a quiz reminder that isn't homework, a signature, and last week's email quoted below it",
+		About: "a chatty email printed to a PDF: problems in running prose, parts limited in words, a quiz reminder that isn't homework, a signature, and last week's email quoted below it",
 		Text: `Subject: HW for Wednesday + quiz Friday
 
 Hi everyone,

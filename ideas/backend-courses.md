@@ -255,6 +255,11 @@ sheets; then web pages as text materials.
   only what the professor changed since, a moved date included (`dueChange`,
   `moveDue`). `read.import`'s groups carry the index of the read's group they are
   from.
+- **The assignment eval on the new backend** (2026-12-25, branch `assignment-eval`):
+  `tools/assignmenttest` uploads its ten documents, reads them with `read.start`,
+  scores them, prints what reading them cost, and takes each back with Undo. A web
+  page is uploaded as the PDF PSet makes of it, so the fetch isn't measured. Tested
+  against a made-up model; not yet run with a real one.
 - **Decided for 5b** (Jack, 2026-12-02): a problem that builds on an earlier one is
   found by rules, then search, with no model call: a label no textbook has
   ("3.12") matches an earlier set's problem with it, newest first; text naming a
