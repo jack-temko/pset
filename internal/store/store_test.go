@@ -165,7 +165,7 @@ func columns(t *testing.T, s *Store, table string) map[string]string {
 // moving a thing, which no action does.
 var fixed = map[string]any{
 	"incidents.state": "dismissed", "incidents.kind": "cant", "incidents.born": "page",
-	"documents.state": "stopped", "steps.state": "failed", "documents.owner_kind": "turn",
+	"documents.state": "stopped", "steps.state": "failed", "documents.owner_kind": "turn", "memories.source": "ask",
 	"materials.course_id": nil, "sets.course_id": nil, "questions.set_id": nil, "finds.question_id": nil,
 	"readings.question_id": nil, "turns.course_id": nil, "memories.course_id": nil, "reads.course_id": nil,
 	"versions.material_id": nil,

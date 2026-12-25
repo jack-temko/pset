@@ -69,6 +69,15 @@ type Echo struct {
 // set is a non-empty stamp: a marker column read as a yes or no.
 func set(v any) any { s, ok := v.(string); return ok && s != "" }
 
+// nonempty is a TEXT where "" means none: sent as null, as the reads leave
+// it out (a question's boxedVersionId).
+func nonempty(v any) any {
+	if s, ok := v.(string); ok && s == "" {
+		return nil
+	}
+	return v
+}
+
 // nonzero is an INTEGER where 0 means none: sent as null, as the reads leave
 // it out (a question's pinPage).
 func nonzero(v any) any {
