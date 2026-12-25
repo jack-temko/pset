@@ -486,6 +486,32 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   `materials/<version id>.pdf`; a daily sweep drops those the purge took and
   uploads past a day.
 
+  **How a material arrives is apart from what it is** (2026-12-25,
+  ideas/material-sources-grill.md, D8 to D11). It arrives as an upload or from a
+  web address, and is a PDF or a page's HTML (`versions.format`); both become a
+  PDF file with pages, and nothing past that asks which. The material says its
+  `origin` (`upload` or `web`) and, from the web, its `url`. `material.add
+  {courseId, uploadId | url}` takes either; an address the course already has (a
+  `#fragment` and a last slash apart) is that material, moved to what the address
+  gives now, or a duplicate when that is what it has. `material.check {id}`
+  ("Check again") opens a web material's address and adds what it gives now as a
+  version, undoable; when the text (for a PDF, the file) is the same, nothing
+  changes and the reply names nothing. Only the student asks for a check.
+
+  The fetch (`internal/webpage`) runs inside the action, before its write, so an
+  address with nothing usable (no answer, a refusal, a sign-in page, under 40
+  characters of text, something that is no page or PDF) is an error on the `url`
+  field and changes nothing (D9). It opens http and https on the public internet
+  only: each connection, a redirect's too, is checked at the address it is really
+  made to, after the name is looked up, so neither a name nor a redirect leads into
+  this computer or the student's network. It takes 20 seconds and 20 MB (counted
+  unpacked) at most, follows five redirects, and uses no proxy, cookies or
+  password. Past a limit a page is refused, never cut: half a page would read as
+  homework taken away. A page's text keeps each table row on a line, every cell
+  with its column's header, spans filled in ("Date: Nov 3 | Homework: 2.1 #4"),
+  its lists' numbers, its powers, and its formulas' TeX; it is written as a text PDF
+  whose outline is the page's headings, so its contents cost no model call.
+
 - **Places** (`internal/place`): where the student was, how they laid it out and
   what they had not sent, one per owner, kind and tab, by the rule in
   `ideas/actions-conditions-place-grill.md`. A tab's spot in a material is also
