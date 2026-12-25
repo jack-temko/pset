@@ -33,6 +33,7 @@ import (
 // figures where that problem's find has them.
 type placed struct {
 	findID, versionID string
+	label             string
 	page              int
 	statement         []doc.Run
 	figures           []homework.FoundFigure
@@ -49,8 +50,8 @@ const maxEarlier = 5
 func (s *Service) placedFind(ctx context.Context, questionID string) (placed, bool, error) {
 	var p placed
 	var earlier, statement, figures, boxes string
-	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT id, version_id, page, earlier_id, statement, figures, boxes FROM finds
-		WHERE question_id = ? AND removed_at = ''`, questionID).Scan(&p.findID, &p.versionID, &p.page, &earlier, &statement, &figures, &boxes)
+	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT id, version_id, page, earlier_id, label, statement, figures, boxes FROM finds
+		WHERE question_id = ? AND removed_at = ''`, questionID).Scan(&p.findID, &p.versionID, &p.page, &earlier, &p.label, &statement, &figures, &boxes)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return p, false, nil

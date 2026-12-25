@@ -115,6 +115,10 @@ type Config struct {
 // Service keeps homework sets and writes a guide for each question.
 type Service struct {
 	c Config
+	// guide is where a guide's writing goes in place of the questions
+	// table: the new backend's guide and check steps (craft.go). Nil for
+	// the old service.
+	guide *GuideHooks
 	// rankMu makes "is a ranking already waiting, if not queue one" one step.
 	rankMu sync.Mutex
 }

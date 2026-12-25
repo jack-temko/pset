@@ -91,7 +91,7 @@ func New(s *store.Store, o Options) *Backend {
 		Memories:  remember.New(s, c),
 		Documents: document.New(s),
 	}
-	b.Work = work.New(work.Config{Store: s, Actions: c, Runner: o.Runner, Materials: b.Materials, ChatModel: o.ChatModel, Seconds: b.Study.QuestionSeconds})
+	b.Work = work.New(work.Config{Store: s, Actions: c, Runner: o.Runner, Materials: b.Materials, ChatModel: o.ChatModel, Seconds: b.Study.QuestionSeconds, Documents: b.Documents, Preferences: b.Memories.Preferences})
 	b.Ask = turn.New(turn.Config{
 		Store: s, Actions: c, Runner: o.Runner, Materials: b.Materials, Documents: b.Documents, Memories: b.Memories,
 		ChatModel: o.ChatModel, Name: o.Name,

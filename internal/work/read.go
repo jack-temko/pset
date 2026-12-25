@@ -80,7 +80,12 @@ func (s *Service) declareReads() {
 		s.c.Runner.Add(runner.Pipeline{Kind: change.ResourceQuestion, Steps: []runner.Handler{
 			{Name: step.NameFind, Model: llm.Finder.Model, Input: findInput, Run: s.findStep},
 			{Name: step.NameFigures, Model: llm.Reader.Model, Input: figuresInput, Run: s.figuresStep},
+			{Name: step.NameGuide, Model: s.c.ChatModel, Lazy: true, Input: s.guideInput, Run: s.guideStep},
+			// Not after the guide: its own solve runs beside it (A5).
+			{Name: step.NameCheck, Model: checkLimit, Lazy: true, After: []step.Name{step.NameFind, step.NameFigures},
+				Input: s.guideInput, Run: s.checkStep},
 		}})
+		a.OnTouched(s.writeAhead)
 		s.c.Runner.Add(runner.Pipeline{Kind: change.ResourceSet, Steps: []runner.Handler{
 			{Name: step.NameRank, Model: llm.Reader.Model, Input: rankInput, Run: s.rankStep},
 		}})

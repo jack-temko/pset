@@ -515,7 +515,7 @@ func (s *Service) writeGuide(ctx context.Context, m model, book Book, q row, rec
 	}
 	var rounds []llm.Message
 	if recheck == "" {
-		if rounds, err = savedRounds(ctx, s.c.DB, q.ID); err != nil {
+		if rounds, err = s.savedGuide(ctx, q.ID); err != nil {
 			return nil, nil, err
 		}
 	} else {
@@ -524,25 +524,22 @@ func (s *Service) writeGuide(ctx context.Context, m model, book Book, q row, rec
 	for attempt := 1; attempt <= guideAttempts; attempt++ {
 		msgs := append([]llm.Message{user}, rounds...)
 		hintSaved := false
-		var parser *doc.Parser
-		parser = doc.NewParser(ctx, doc.Options{
-			Mode: doc.Guide, Pages: book.Pages, PageCount: book.PageCount, Model: m.client.Mechanical(m.name),
-		}, doc.Handler{
-			Block: func(doc.Block, bool) {
-				// The hint is whole once a block comes after it.
-				if hintSaved {
-					return
-				}
-				hint, walk := doc.SplitGuide(parser.Blocks())
-				if len(hint) > 0 && len(walk) > 0 {
-					hintSaved = true
-					s.saveStage(ctx, q.ID, "hint", hint)
-				}
-			},
+		parser := s.guideParser(ctx, doc.Options{
+			Mode: doc.Guide, Pages: book.Pages, PageCount: book.PageCount, Model: m.client.MechanicalWrapped(m.name, m.wrap),
+		}, recheck != "", func(blocks []doc.Block) {
+			// The hint is whole once a block comes after it.
+			if hintSaved {
+				return
+			}
+			hint, walk := doc.SplitGuide(blocks)
+			if len(hint) > 0 && len(walk) > 0 {
+				hintSaved = true
+				s.saveStage(ctx, q.ID, "hint", hint)
+			}
 		})
 		loop := &agent.Loop{
 			Extra:  s.readingCheck(m, book, q),
-			Client: m.client, Model: m.name, Library: s.c.Library,
+			Client: m.client, Model: m.name, Wrap: m.wrap, Library: s.c.Library,
 			Book:   agent.Book{ID: book.ID, Title: book.Title, PageCount: book.PageCount, Pages: book.Pages},
 			Rounds: guideRounds,
 			System: guideSystem(),
@@ -564,9 +561,7 @@ func (s *Service) writeGuide(ctx context.Context, m model, book Book, q row, rec
 					return
 				}
 				rounds = slices.Clone(all[1:])
-				if _, err := s.c.DB.ExecContext(ctx, `UPDATE questions SET rounds = ? WHERE id = ?`, mustJSON(rounds), q.ID); err != nil {
-					slog.Warn("question: save rounds", "question", q.ID, "err", err)
-				}
+				s.saveRounds(ctx, q.ID, rounds)
 			},
 		}
 		err := loop.Run(ctx, msgs)
@@ -586,10 +581,75 @@ func (s *Service) writeGuide(ctx context.Context, m model, book Book, q row, rec
 			slog.Warn("guide missing a part", "question", q.ID, "attempt", attempt, "blocks", len(parser.Blocks()), "hint", len(hint), "answers", len(doc.Answers(walk)))
 			continue
 		}
-		slog.Info("guide written", "question", q.ID, "blocks", len(parser.Blocks()), "raw", parser.Failed(), "repairs", parser.RepairCalls(), "recheck", recheck != "")
+		slog.Info("guide written", "question", q.ID, "blocks", len(parser.Blocks()), "raw", parser.Failed(), "repairs", parser.Repairs(), "recheck", recheck != "")
 		return hint, walk, nil
 	}
 	return nil, nil, agent.ErrNoAnswer
+}
+
+// GuideDocument is a guide as it is written: a document's parser, and
+// where its blocks go.
+type GuideDocument interface {
+	Feed(chunk string)
+	// Reset forgets a round that ended in tool calls.
+	Reset()
+	Finish()
+	// Finalize writes a hint or an answer that is missing.
+	Finalize()
+	Blocks() []doc.Block
+	Failed() int
+	Repairs() int
+}
+
+// plainDocument is a guide only parsed, kept nowhere.
+type plainDocument struct{ *doc.Parser }
+
+func (p plainDocument) Repairs() int { return p.RepairCalls() }
+
+// guideParser is what a guide is written into: the new backend's document,
+// or a parser whose blocks so far the old service saves the hint from. A
+// recheck is written apart either way, and only taken once it is whole.
+func (s *Service) guideParser(ctx context.Context, opt doc.Options, recheck bool, block func([]doc.Block)) GuideDocument {
+	switch {
+	case s.guide != nil && !recheck:
+		return s.guide.Open(opt)
+	case s.guide != nil:
+		return plainDocument{doc.NewParser(ctx, opt, doc.Handler{})}
+	}
+	var p *doc.Parser
+	p = doc.NewParser(ctx, opt, doc.Handler{Block: func(doc.Block, bool) { block(p.Blocks()) }})
+	return plainDocument{p}
+}
+
+// savedGuide is the rounds a guide stopped partway carries on from.
+func (s *Service) savedGuide(ctx context.Context, id string) ([]llm.Message, error) {
+	if s.guide != nil {
+		return s.guide.Rounds, nil
+	}
+	return savedRounds(ctx, s.c.DB, id)
+}
+
+func (s *Service) saveRounds(ctx context.Context, id string, rounds []llm.Message) {
+	if s.guide != nil {
+		s.guide.SaveRounds(rounds)
+		return
+	}
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE questions SET rounds = ? WHERE id = ?`, mustJSON(rounds), id); err != nil {
+		slog.Warn("question: save rounds", "question", id, "err", err)
+	}
+}
+
+// saveReading keeps a reading the guide had made again.
+func (s *Service) saveReading(ctx context.Context, id string, lines, doubts []string) {
+	if s.guide != nil {
+		s.guide.Reread(lines, doubts)
+		return
+	}
+	if _, err := s.c.DB.ExecContext(ctx, `UPDATE questions SET reading = ?, reading_doubts = ?, updated_at = ? WHERE id = ? AND reading_edited = 0`,
+		mustJSON(runLists(lines)), mustJSON(runLists(orEmpty(doubts))), db.Now(), id); err != nil {
+		slog.Warn("guide: save the checked reading", "question", id, "err", err)
+	}
+	s.announceQuestion(ctx, id)
 }
 
 // readingCheck is the guide writer's check_reading: when it sees the
@@ -617,11 +677,7 @@ func (s *Service) readingCheck(m model, book Book, q row) []agent.Tool {
 				answer = "The figures couldn't be read again. Work from the reading you have."
 				return
 			}
-			if _, err := s.c.DB.ExecContext(ctx, `UPDATE questions SET reading = ?, reading_doubts = ?, updated_at = ? WHERE id = ? AND reading_edited = 0`,
-				mustJSON(runLists(lines)), mustJSON(runLists(orEmpty(doubts))), db.Now(), q.ID); err != nil {
-				slog.Warn("guide: save the checked reading", "question", q.ID, "err", err)
-			}
-			s.announceQuestion(ctx, q.ID)
+			s.saveReading(ctx, q.ID, lines, doubts)
 			answer = "The figures, read again with that point looked at closely. Work from this reading, not the first one:\n" + bullets(lines)
 			if len(doubts) > 0 {
 				answer += "Where the readings differed, now settled:\n" + bullets(doubts)
@@ -698,7 +754,9 @@ func (s *Service) guideUser(ctx context.Context, book Book, q row) (llm.Message,
 			}
 		}
 	}
-	fmt.Fprintf(&b, "\nThe book is %q: search and read it for the theory the problem rests on.\n", book.Title)
+	if book.ID != "" {
+		fmt.Fprintf(&b, "\nThe book is %q: search and read it for the theory the problem rests on.\n", book.Title)
+	}
 	if len(parts) == 0 {
 		return llm.TextMessage("user", b.String()), shown, nil
 	}

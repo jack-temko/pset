@@ -14,6 +14,33 @@ var (
 		Why:  "PSet looked in the course's textbooks and earlier assignments and didn't see it.",
 		Fix:  "Show where it is on the page, give its printed page, or write it out.",
 	})
+	// checkFailed is a guide's check that couldn't run: the guide is said to
+	// be unchecked rather than passed off as checked.
+	checkFailed = errs.Define(errs.Entry{
+		ID:     "work.check_failed",
+		What:   "Couldn't check the answers for {name}.",
+		Why:    "The check that solves it apart didn't finish. The guide is there, unchecked.",
+		Fix:    "Try again.",
+		Action: errs.ActionRetry,
+	})
+	readingEmpty = errs.Define(errs.Entry{
+		ID:    "work.reading_empty",
+		Kind:  errs.KindYourInput,
+		What:  "Write at least one line.",
+		Scope: errs.ScopeField,
+	})
+	readingLineTooLong = errs.Define(errs.Entry{
+		ID:    "work.reading_line_too_long",
+		Kind:  errs.KindYourInput,
+		What:  "Keep each line under {max} characters.",
+		Scope: errs.ScopeField,
+	})
+	readingTooLong = errs.Define(errs.Entry{
+		ID:    "work.reading_too_long",
+		Kind:  errs.KindYourInput,
+		What:  "Keep it to {max} lines.",
+		Scope: errs.ScopeField,
+	})
 	titleEmpty = errs.Define(errs.Entry{
 		ID:    "work.title_empty",
 		Kind:  errs.KindYourInput,

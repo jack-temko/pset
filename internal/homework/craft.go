@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
+	"strconv"
 
+	"github.com/jackt/pset/internal/agent"
 	"github.com/jackt/pset/internal/doc"
 	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/llm"
@@ -161,7 +164,7 @@ func Rank(ctx context.Context, m FindModel, items []RankItem) (map[string]int, e
 		}
 		err = perr
 	}
-	if kind, _ := errs.KindOf(err); ctx.Err() != nil || kind == errs.KindPassing || kind == errs.KindWaitingOnYou {
+	if ctx.Err() != nil || passes(err) {
 		return nil, err
 	}
 	slog.Warn("rank: no answer to use, ranking by the heuristic", "err", err)
@@ -269,4 +272,118 @@ func FromBoxes(ctx context.Context, m FindModel, lib Library, book Book, p Probl
 	s := &Service{c: Config{Library: lib, Activity: activity}}
 	q := row{Question: Question{ID: p.ID, Text: p.Text, Label: p.Label, InBook: true, Boxes: boxes}, BookID: book.ID}
 	return s.fromBoxes(ctx, m, book, q)
+}
+
+// passes is whether a failure passes, or waits on the student (a key,
+// credit): the caller's to try again or wait on.
+func passes(err error) bool {
+	kind, _ := errs.KindOf(err)
+	return kind == errs.KindPassing || kind == errs.KindWaitingOnYou
+}
+
+// GuideProblem is a problem as its guide is written and checked from: its
+// words, where it is in the book, the professor's notes, its figures and
+// how they read.
+type GuideProblem struct {
+	ID        string
+	Label     string
+	Statement []doc.Run
+	// Typed is true for a problem the student wrote out, in no book.
+	Typed bool
+	// Page is where it was found in the book; nil when it was not.
+	Page    *int
+	Figures []FoundFigure
+	Notes   [][]doc.Run
+	Reading [][]doc.Run
+	// ReadingCorrected is true once the student corrected the reading: the
+	// guide then takes it as the problem, and never has it read again.
+	ReadingCorrected bool
+}
+
+func (p GuideProblem) row(book Book) row {
+	return row{Question: Question{
+		ID: p.ID, Label: p.Label, Statement: p.Statement, InBook: !p.Typed, Page: p.Page,
+		Notes: p.Notes, Reading: p.Reading, ReadingEdited: p.ReadingCorrected,
+	}, BookID: book.ID, FigRect: p.Figures}
+}
+
+// GuideHooks is where a guide's writing goes: what the old service kept on
+// the questions table. All but Activity are needed to write one; checking
+// one needs only Preferences.
+type GuideHooks struct {
+	// Open gives what the guide is written into, once a try: a try that
+	// ended without a whole guide is followed by one more, from the start.
+	Open func(doc.Options) GuideDocument
+	// Rounds are the tool rounds a run cut short had made, and SaveRounds
+	// keeps them as each is done.
+	Rounds     []llm.Message
+	SaveRounds func([]llm.Message)
+	// Reread keeps the figures' reading when the writer had it made again
+	// (check_reading).
+	Reread func(lines, doubts []string)
+	// Preferences are how the student wants guides written; nil is none.
+	Preferences func(context.Context) ([]string, error)
+	// Activity is told what the writer is doing.
+	Activity func(string)
+}
+
+func guideService(lib Library, h GuideHooks) *Service {
+	if h.Activity == nil {
+		h.Activity = func(string) {}
+	}
+	return &Service{c: Config{Library: lib, Activity: h.Activity, Memory: preferences{h.Preferences}}, guide: &h}
+}
+
+// preferences is the student's preferences as the agent's memory, read
+// only: the guide's writer has no student in its conversation.
+type preferences struct {
+	read func(context.Context) ([]string, error)
+}
+
+func (p preferences) Notes(ctx context.Context, _ string) ([]agent.Note, error) {
+	if p.read == nil {
+		return nil, nil
+	}
+	texts, err := p.read(ctx)
+	out := make([]agent.Note, len(texts))
+	for i, t := range texts {
+		out[i] = agent.Note{ID: strconv.Itoa(i + 1), Text: t}
+	}
+	return out, err
+}
+
+var errReadOnly = errors.New("homework: a guide's preferences are read only")
+
+func (preferences) Remember(context.Context, string, agent.NewNote) (agent.Note, string, error) {
+	return agent.Note{}, "", errReadOnly
+}
+
+func (preferences) Forget(context.Context, string, string) (agent.Note, error) {
+	return agent.Note{}, errReadOnly
+}
+
+// WriteGuide writes a problem's guide, a hint then the walkthrough, into
+// what h opens, with the old writer: the book's tools, compute, and
+// check_reading when it has a reading PSet made. It gives the whole guide,
+// its hint first. A book with no id is none: the problem is solved from its
+// own words.
+func WriteGuide(ctx context.Context, m FindModel, lib Library, book Book, p GuideProblem, h GuideHooks) ([]doc.Block, error) {
+	hint, walk, err := guideService(lib, h).writeGuide(ctx, m, book, p.row(book), "")
+	return slices.Concat(hint, walk), err
+}
+
+// SolveApart is the Checker's own final answers to a problem, from what its
+// guide is written from and never the guide: so it can run beside it.
+func SolveApart(ctx context.Context, m FindModel, lib Library, book Book, p GuideProblem) (string, error) {
+	return guideService(lib, GuideHooks{}).solveAgain(ctx, m, book, p.row(book))
+}
+
+// CheckGuide compares a written guide's final answers with the Checker's
+// (solved). Where they differ the guide is written again once, told which
+// parts to check, and where they still differ a note after the answer says
+// so. It gives the guide back as it was when they agree.
+func CheckGuide(ctx context.Context, m FindModel, lib Library, book Book, p GuideProblem, h GuideHooks, blocks []doc.Block, solved string) ([]doc.Block, error) {
+	hint, walk := doc.SplitGuide(blocks)
+	hint, walk, err := guideService(lib, h).settleAnswers(ctx, m, book, p.row(book), hint, walk, solved)
+	return slices.Concat(hint, walk), err
 }

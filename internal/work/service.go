@@ -16,6 +16,7 @@ import (
 	"github.com/jackt/pset/internal/action"
 	"github.com/jackt/pset/internal/change"
 	"github.com/jackt/pset/internal/db"
+	"github.com/jackt/pset/internal/document"
 	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/probnum"
 	"github.com/jackt/pset/internal/runner"
@@ -37,6 +38,11 @@ type Config struct {
 	// Seconds is the time spent on each question (internal/study); nil
 	// leaves Seconds out.
 	Seconds func(ctx context.Context, ids []string) (map[string]int, error)
+	// Documents keeps the guides; needed with a Runner.
+	Documents *document.Service
+	// Preferences are how the student wants guides written in a course
+	// (its memory); nil is none.
+	Preferences func(ctx context.Context, courseID string) ([]string, error)
 }
 
 // Service keeps the student's sets and their questions, on the store
@@ -143,6 +149,18 @@ func New(c Config) *Service {
 		Run: s.addBoxed,
 		Try: func(sd action.Seed) QuestionBox {
 			return QuestionBox{SetID: sd.SetID, VersionID: sd.VersionID, Boxes: []Box{{Page: 95, X: 0.1, Y: 0.2, W: 0.8, H: 0.15, Kind: BoxKindText}}}
+		},
+	})
+	action.Add(a, action.Def[QuestionGuide]{
+		ID: "question.guide", Name: "Write the guide", Costs: true,
+		Run: s.guide,
+	})
+	action.Add(a, action.Def[CorrectReading]{
+		ID: "reading.correct", Name: "Correct the reading", Undoable: true,
+		Undone: "{name}'s reading is back as it was.", Redone: "Corrected {name}'s reading again.",
+		Run: s.correctReading,
+		Try: func(sd action.Seed) CorrectReading {
+			return CorrectReading{QuestionID: sd.QuestionID, Lines: []string{"Node A: top of $R_1$.", "2 A source from A to B."}}
 		},
 	})
 	action.Add(a, action.Def[RemoveQuestion]{

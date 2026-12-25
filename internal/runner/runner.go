@@ -402,8 +402,10 @@ func Stopped(ctx context.Context) bool { return errors.Is(context.Cause(ctx), er
 
 // Changed is called after a subject's inputs changed and committed (a note
 // edited, a reading corrected): every done step whose inputs no longer hash
-// the same goes out of date, or runs again if it is eager. So does a failed
-// one, its failure resolved as Try again resolves it: what it failed on
+// the same goes out of date, or runs again if it is eager. One out of date
+// whose inputs are what it was made from again (the edit undone) is done
+// again, with nothing spent. So does a failed one go out of date or run
+// again, its failure resolved as Try again resolves it: what it failed on
 // changed (a problem not found, its reference corrected). A step waiting on
 // the student (a key) stays waiting: its cause is not its inputs.
 func (r *Runner) Changed(ctx context.Context, kind change.Resource, id string) error {
@@ -412,7 +414,7 @@ func (r *Runner) Changed(ctx context.Context, kind change.Resource, id string) e
 		h                         *Handler
 	}
 	rows, err := r.store.DB.QueryContext(ctx, `SELECT id, name, input_hash, state, incident_id FROM steps
-		WHERE subject_kind = ? AND subject_id = ? AND state IN ('done', 'failed') ORDER BY position`, kind, id)
+		WHERE subject_kind = ? AND subject_id = ? AND state IN ('done', 'failed', 'out_of_date') ORDER BY position`, kind, id)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
@@ -439,7 +441,7 @@ func (r *Runner) Changed(ctx context.Context, kind change.Resource, id string) e
 		if err != nil {
 			return err
 		}
-		if hash != d.hash {
+		if (hash != d.hash) == (d.state != string(step.StateOutOfDate)) {
 			stale = append(stale, d)
 		}
 	}
@@ -448,12 +450,19 @@ func (r *Runner) Changed(ctx context.Context, kind change.Resource, id string) e
 	}
 	err = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
 		for _, d := range stale {
-			state := step.StateWaiting
-			if d.h.Lazy {
+			state, hash := step.StateWaiting, d.hash
+			switch {
+			case d.state == string(step.StateOutOfDate):
+				state = step.StateDone
+			case d.h.Lazy:
 				state = step.StateOutOfDate
+				if d.state == string(step.StateFailed) {
+					// It made nothing from those inputs to go back to.
+					hash = ""
+				}
 			}
-			res, err := tx.ExecContext(ctx, `UPDATE steps SET state = ?, attempts = 0, probes = 0, incident_id = '', retry_at = ''
-				WHERE id = ? AND state = ?`, state, d.id, d.state)
+			res, err := tx.ExecContext(ctx, `UPDATE steps SET state = ?, attempts = 0, probes = 0, incident_id = '', retry_at = '', input_hash = ?
+				WHERE id = ? AND state = ?`, state, hash, d.id, d.state)
 			if err != nil {
 				return errs.Database.Wrap(err)
 			}
@@ -843,6 +852,16 @@ func laterOf(err error) time.Duration {
 	return l.wait
 }
 
+// notAsked is a lazy step's "nothing to work on" (NotAsked).
+type notAsked struct{ reason string }
+
+func (n notAsked) Error() string { return "not asked: " + n.reason }
+
+// NotAsked is a lazy step's answer when what it works on is not there and
+// not on its way (a guide's check, the guide having failed): it goes back to
+// not asked, with no failure said, until it is asked for again.
+func NotAsked(reason string) error { return notAsked{reason} }
+
 // safely runs a handler, a panic being a failure rather than a dead server.
 func safely(ctx context.Context, h *Handler, run *Run) (err error) {
 	defer func() {
@@ -912,6 +931,11 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 		werr = r.end(ctx, run, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'retrying', ended_at = ?, retry_at = ?, attempts = max(attempts - 1, 0) WHERE id = ?`,
 				now, db.At(r.Now().Add(laterOf(err))), run.StepID)
+			return errs.Database.Of(err)
+		})
+	case errors.As(err, new(notAsked)):
+		werr = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'not_asked', ended_at = ?, attempts = 0 WHERE id = ?`, now, run.StepID)
 			return errs.Database.Of(err)
 		})
 	case cause == errShutdown || cause == errPaused: //nolint:errorlint // the runner's own sentinels, never wrapped

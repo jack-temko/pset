@@ -36,12 +36,21 @@ func (s *Service) crossCheck(ctx context.Context, m model, book Book, q row, hin
 		slog.Warn("guide: the answer check's solve", "question", q.ID, "err", err)
 		return hint, walk
 	}
-	differ, err := s.compareAnswers(ctx, m, q, answers, solved)
+	hint, walk, err = s.settleAnswers(ctx, m, book, q, hint, walk, solved)
+	if err != nil {
+		slog.Warn("guide: comparing the answers", "question", q.ID, "err", err)
+	}
+	return hint, walk
+}
+
+// settleAnswers is a guide after its final answers were compared with the
+// Checker's: as it was where they agree, else written again once, with a
+// note where they still differ. On an error the guide it gives is the best
+// it has.
+func (s *Service) settleAnswers(ctx context.Context, m model, book Book, q row, hint, walk []doc.Block, solved string) ([]doc.Block, []doc.Block, error) {
+	differ, err := s.compareAnswers(ctx, m, q, answerLines(walk), solved)
 	if err != nil || len(differ) == 0 {
-		if err != nil {
-			slog.Warn("guide: comparing the answers", "question", q.ID, "err", err)
-		}
-		return hint, walk
+		return hint, walk, err
 	}
 	slog.Info("guide: the answer check differs; writing it again", "question", q.ID, "parts", len(differ))
 
@@ -54,7 +63,11 @@ func (s *Service) crossCheck(ctx context.Context, m model, book Book, q row, hin
 	h2, w2, err := s.writeGuide(ctx, m, book, q, b.String())
 	if err != nil {
 		if ctx.Err() != nil {
-			return hint, walk
+			return hint, walk, nil
+		}
+		if s.guide != nil && passes(err) {
+			// The new backend's runner tries it again, or waits.
+			return hint, walk, err
 		}
 		slog.Warn("guide: writing it again after the answer check", "question", q.ID, "err", err)
 	} else {
@@ -64,10 +77,10 @@ func (s *Service) crossCheck(ctx context.Context, m model, book Book, q row, hin
 	s.setActivity(ctx, q.ID, "Checking the answer…")
 	differ, err = s.compareAnswers(ctx, m, q, answerLines(walk), solved)
 	if err != nil || len(differ) == 0 {
-		return hint, walk
+		return hint, walk, err
 	}
 	slog.Info("guide: the answer check still differs; flagged", "question", q.ID, "parts", len(differ))
-	return hint, flagParts(walk, differ)
+	return hint, flagParts(walk, differ), nil
 }
 
 // solveAgain is the Checker's own final answers to the problem, from what
@@ -147,6 +160,12 @@ func answerLines(walk []doc.Block) []string {
 // checkNote is what a guide says under an answer the check still
 // disagrees with.
 const checkNote = "An independent check got a different answer here; check this step."
+
+// CheckNote is whether a block is the check's own note.
+func CheckNote(b doc.Block) bool {
+	var n doc.NoteBlock
+	return json.Unmarshal(b, &n) == nil && n.Type == doc.TypeNote && doc.Plain(n.Text) == checkNote
+}
 
 // flagParts puts the check's note after the answer of each part that
 // still differs: the last answer when a part can't be matched by its

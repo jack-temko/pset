@@ -93,15 +93,15 @@ type Catalog struct {
 	store   *store.Store
 	mu      sync.RWMutex
 	defs    map[string]*def
-	touched func(context.Context, ...store.Thing) error
+	touched []func(context.Context, ...store.Thing) error
 }
 
-// OnTouched gives the catalog what to call after an action or an undo
-// commits, with every thing it changed: main gives it the runner's
-// Touched, so what is built from them runs again. Set once, before the
-// catalog runs anything.
+// OnTouched gives the catalog something to call after an action or an undo
+// commits, with every thing it changed: the runner's Touched, so what is
+// built from them runs again; the work's, so guides stay three ahead.
+// Called in the order given, all before the catalog runs anything.
 func (c *Catalog) OnTouched(fn func(context.Context, ...store.Thing) error) {
-	c.touched = fn
+	c.touched = append(c.touched, fn)
 }
 
 // touch tells OnTouched's function what a committed write changed: the
@@ -109,7 +109,7 @@ func (c *Catalog) OnTouched(fn func(context.Context, ...store.Thing) error) {
 // undo), and the thing it acted on. A failure is logged: the write
 // committed, and what it holds up only runs late.
 func (c *Catalog) touch(ctx context.Context, actionID string, kind change.Resource, id string) {
-	if c.touched == nil {
+	if len(c.touched) == 0 {
 		return
 	}
 	// The write committed: a request gone now still has its changes looked
@@ -141,7 +141,9 @@ func (c *Catalog) touch(ctx context.Context, actionID string, kind change.Resour
 		}
 	}
 	if len(things) > 0 {
-		cleanup.Log("action: look again at what a write changed", c.touched(ctx, things...))
+		for _, fn := range c.touched {
+			cleanup.Log("action: look again at what a write changed", fn(ctx, things...))
+		}
 	}
 }
 
