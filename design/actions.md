@@ -4,7 +4,11 @@
 
 Everything a student can do, as the catalog declares it. Each runs through `POST /api/actions/{action}`; the undoable ones are taken back by `POST /api/undo`. A key is corrected in the action's declaration, and this table follows.
 
+<<<<<<< HEAD
 38 actions.
+=======
+36 actions.
+>>>>>>> 962b5af (Guides: a rewrite that fails or is cut short leaves the guide before it)
 
 | Id | Name | Key | Needs | Undoable | Costs |
 |---|---|---|---|---|---|
@@ -32,6 +36,7 @@ Everything a student can do, as the catalog declares it. Each runs through `POST
 | `question.box` | Box a problem |  |  | yes |  |
 | `question.done` | Mark done |  |  | yes |  |
 | `question.edit` | Edit problem |  |  | yes |  |
+| `question.guide` | Write the guide |  |  |  | yes |
 | `question.move` | Move problem |  |  | yes |  |
 | `question.notes` | Edit notes |  |  | yes |  |
 | `question.point_out` | Show where it is |  |  | yes |  |
@@ -40,6 +45,7 @@ Everything a student can do, as the catalog declares it. Each runs through `POST
 | `read.dismiss` | Dismiss |  |  | yes |  |
 | `read.import` | Add the homework |  |  | yes |  |
 | `read.start` | Read an assignment |  |  |  |  |
+| `reading.correct` | Correct the reading |  |  | yes |  |
 | `set.add` | Add assignment |  |  | yes |  |
 | `set.due` | Change due date |  |  | yes |  |
 | `set.remove` | Remove assignment |  |  | yes |  |

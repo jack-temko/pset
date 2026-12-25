@@ -510,7 +510,8 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   follows from the find, and the writer may have it made again as it writes
   (`check_reading`). It reads the version the problem was found in, else the
   course's first textbook, else nothing but the problem. Cut short by a restart, it
-  carries on from its last tool round, unless the problem changed since.
+  carries on from its last tool round, unless the problem changed since. A rewrite
+  that fails puts the whole guide it was to replace back.
 - **The check** (`check` step): the guide asks for it as it starts, so the Checker's
   own solve runs beside the writing. Once the guide is written its final answers
   are compared. Where they differ the guide is written again once, off the page,

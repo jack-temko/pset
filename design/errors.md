@@ -176,6 +176,7 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `work.bad_due_date` | That isn't a date. |  |  |  | field | work |
 | `work.bad_pin_page` | Give a page number from 1, or none. |  |  |  | field | work |
 | `work.bad_reveal` | There's no help step called {stage}. |  |  |  | field | work |
+| `work.check_failed` | Couldn't check the answers for {name}. | The check that solves it apart didn't finish. The guide is there, unchecked. | Try again. | `retry` | inline | work |
 | `work.draft_too_long` | Keep each question under {max} characters. |  |  |  | field | work |
 | `work.edit_many_problems` | Name one problem here. Add the others as problems of their own. |  |  |  | field | work |
 | `work.no_drafts` | Write at least one question. |  |  |  | field | work |
@@ -185,6 +186,9 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `work.note_too_long` | Keep each note under {max} characters. |  |  |  | field | work |
 | `work.nothing_to_add` | There's nothing left to add or change in those. |  |  |  | field | work |
 | `work.pdf_unreadable` | That PDF couldn't be read. | PSet couldn't get any text or pages out of it. | Upload a clearer copy of the sheet. |  | inline | work |
+| `work.reading_empty` | Write at least one line. |  |  |  | field | work |
+| `work.reading_line_too_long` | Keep each line under {max} characters. |  |  |  | field | work |
+| `work.reading_too_long` | Keep it to {max} lines. |  |  |  | field | work |
 | `work.reply_unreadable` | Couldn't make out the assignment's homework. | The model's answer wasn't in a form PSet could read. | Try again. | `retry` | inline | work |
 | `work.title_empty` | Give it a title. |  |  |  | field | work |
 | `work.title_too_long` | Keep the title under {max} characters. |  |  |  | field | work |

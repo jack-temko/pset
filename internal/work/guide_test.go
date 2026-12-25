@@ -493,6 +493,59 @@ func TestAGuideThatFailsIsTriedAgain(t *testing.T) {
 	}
 }
 
+// A guide rewritten that comes to nothing, or is cut short, leaves the one
+// before it readable: whatever the new one said on the way.
+func TestAFailedRewriteKeepsTheOldGuide(t *testing.T) {
+	bad := llmtest.Reply{Status: 400, Text: `{"error": {"message": "bad request"}}`}
+	tool := func() llmtest.Reply {
+		var c llm.ToolCall
+		c.ID, c.Type = "c1", "function"
+		c.Function.Name, c.Function.Arguments = "compute", `{"expression":"2*3"}`
+		return llmtest.Reply{Text: aGuide("7 V"), ToolCalls: []llm.ToolCall{c}}
+	}
+	for name, rewrite := range map[string]func(req llm.ChatRequest) llmtest.Reply{
+		"it fails at once": func(llm.ChatRequest) llmtest.Reply { return bad },
+		"it fails after a tool call": func(req llm.ChatRequest) llmtest.Reply {
+			if len(req.Messages) == 2 {
+				return tool()
+			}
+			return bad
+		},
+		"it never has an answer": func(llm.ChatRequest) llmtest.Reply {
+			return llmtest.Reply{Text: `{"type":"hint","text":"Look again."}` + "\n"}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newFindEnv(t)
+			var mu sync.Mutex
+			again := false
+			e.model.Fallback(func(req llm.ChatRequest) llmtest.Reply {
+				mu.Lock()
+				defer mu.Unlock()
+				if again && !isSolve(req) && !isCompare(req) {
+					if isGuide(req) {
+						return rewrite(req)
+					}
+					return bad // a repair of what is missing
+				}
+				return finder(req)
+			})
+			_, qs := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2")
+			id := qs[0]
+			e.waitState(id, "check", "done")
+			mu.Lock()
+			again = true
+			mu.Unlock()
+			e.must("question.notes", QuestionNotes{ID: id, Notes: []string{"Only part (c)."}})
+			e.must("question.guide", QuestionGuide{ID: id, Rewrite: true})
+			e.waitState(id, "guide", "failed")
+			if d := e.guideOf(id); answerOf(d.Blocks) != "6 V" || blockTypes(d.Blocks) != "hint para answer" {
+				t.Fatalf("the old guide is now [%s] %s (%s)", blockTypes(d.Blocks), answerOf(d.Blocks), d.State)
+			}
+		})
+	}
+}
+
 // A check that can't run says the guide went unchecked, and leaves it.
 func TestACheckThatFailsLeavesTheGuide(t *testing.T) {
 	e := newFindEnv(t)

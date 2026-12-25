@@ -253,7 +253,7 @@ func (s *Service) guideStep(ctx context.Context, run *runner.Run) error {
 		return err
 	}
 	if b.versionID != "" {
-		if busy, err := s.reading(ctx, []string{b.versionID}); err != nil || busy {
+		if busy, err := s.reading(ctx, []string{b.versionID}, ""); err != nil || busy {
 			if err == nil {
 				err = runner.Later(readingWait, "Waiting for the textbook to be read in")
 			}
@@ -273,6 +273,12 @@ func (s *Service) guideStep(ctx context.Context, run *runner.Run) error {
 		if docID, err = document.Create(ctx, tx, change.ResourceQuestion, id); err != nil {
 			return err
 		}
+		if run.Attempt > 1 {
+			// Its solve is paid for, and asking starts the check's count
+			// of tries over: a guide that keeps failing asks once, and
+			// again only when it is done.
+			return nil
+		}
 		return s.askCheck(ctx, tx, id)
 	})
 	if err != nil {
@@ -285,12 +291,19 @@ func (s *Service) guideStep(ctx context.Context, run *runner.Run) error {
 		saved = guideRounds{Inputs: inputs}
 	}
 
+	before, _, err := s.c.Documents.Of(ctx, change.ResourceQuestion, id)
+	if err != nil {
+		return err
+	}
 	// The try being written; one before the first, to end the document by
 	// if the guide fails before a try is opened.
 	w := s.c.Documents.Write(ctx, docID, doc.Options{})
 	run.Activity("Writing the guide")
 	blocks, err := homework.WriteGuide(ctx, m, lib, book, b.problem, homework.GuideHooks{
 		Open: func(opt doc.Options) homework.GuideDocument {
+			// A try given up (no hint, no answer) is not what the next one
+			// falls back on: the guide before it is.
+			w.Reset()
 			w = s.c.Documents.Write(ctx, docID, opt)
 			return w
 		},
@@ -310,6 +323,11 @@ func (s *Service) guideStep(ctx context.Context, run *runner.Run) error {
 		return fmt.Errorf("stopped: %w", ctx.Err())
 	}
 	if err != nil {
+		if before.State == document.StateDone {
+			// The whole guide it was to replace is worth more than the
+			// part of this one there is.
+			w.Reset()
+		}
 		cleanup.Log("guide: end the document", w.Stop())
 		return err
 	}
@@ -363,9 +381,10 @@ func (s *Service) guideDone(ctx context.Context, questionID string) (bool, error
 		var state string
 		var under bool
 		// Not stepsUnder: a guide waiting for a key may wait for days, and
-		// this run would be held open with it. It asks for its check again
-		// when it runs.
-		err := s.c.Store.DB.QueryRowContext(ctx, `SELECT state, state IN ('running', 'retrying') OR (state = 'waiting' AND incident_id = '') FROM steps
+		// one let run again while the provider fails (probes) waits up to
+		// half an hour. This run would be held open with it; the guide asks
+		// for its check again when it is done.
+		err := s.c.Store.DB.QueryRowContext(ctx, `SELECT state, state = 'running' OR (state = 'retrying' AND probes = 0) OR (state = 'waiting' AND incident_id = '') FROM steps
 			WHERE subject_kind = 'question' AND subject_id = ? AND name = 'guide'`, questionID).Scan(&state, &under)
 		switch {
 		case err != nil:
