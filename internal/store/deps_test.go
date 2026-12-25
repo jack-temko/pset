@@ -33,6 +33,7 @@ var notLinks = map[string]string{
 	"steps.incident_id":    "the incident holding a step, while it is open; not a link",
 	"places.owner_id":      "a place goes with its owner: the purge sweeps places whose owner is gone",
 	"places.tab_id":        "a browser tab, not a row",
+	"memories.turn_id":     "the question it was saved in: a way back while that is there, and no reason to keep it",
 	"materials.version_id": "a material names its own version, inside it: no link outside it to keep or hide",
 }
 

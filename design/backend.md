@@ -334,6 +334,7 @@ GET  /api/materials/{id}/contents  its current version's contents as a tree of h
 GET  /api/versions/{id}/pages/{n}/image?w=   a page of a version (current or not) as a
                               JPEG, cached for good: a version never changes
 GET  /api/courses/{id}/sets   a course's sets, due soonest first, undated last
+GET  /api/courses/{id}/memories   how the student wants answers in it, newest first
 GET  /api/sets                every course's sets not turned in, for Home
 GET  /api/sets/{id}           a set's detail: its questions in order, their finds
                               and their figures' readings
@@ -461,6 +462,24 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   problem added, removed, brought back by Undo or found again ranks the set
   again (`Runner.Touched`). The score is the question's `difficulty`, 0 until ranked; a set
   made before ranking landed has no rank step.
+
+- **Memory** (`internal/remember`, track 6): how the student wants answers, a
+  sentence or two per memory, on a course. `memory.add`, `memory.edit` and
+  `memory.remove` are the student's; `memory.keep` takes one Ask saved off the
+  list's New side (`kept`), and editing it does too. Ask saves through the catalog
+  as well (`memory.save`, C4 of the actions grill; `Internal`, so the page neither
+  lists it nor can run it), so its row's Undo takes back what it did, a correction
+  (`replaces`) included, until the student keeps or edits that memory: then Undo
+  that first, as for any two changes to one thing. A corrected memory counts as the
+  newest. A memory from Ask names
+  its question (`turnId`) while that is there. A sentence the course already has
+  (case, spacing and punctuation aside) is refused under the field; Ask is told it
+  is already remembered. A New memory is followed at once: New only marks it for a
+  look. Prompts take the student's own first, then Ask's newest first, to 60 or
+  4,000 characters: `Preferences(ctx, courseID)`, or `Notebook(courseID)` as the
+  model's loop reads and writes them (`agent.Memory`). The old `internal/memory`
+  stays for the old screens until the cut-over. `GET /api/courses/{id}/memories`
+  is newest first.
 
 - **Time spent** (`internal/study`): the old activity on courses, in the store's
   `study` table (not logged; it goes with its course). Overlapping stretches count
