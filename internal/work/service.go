@@ -598,8 +598,8 @@ func (s *Service) editQuestion(ctx context.Context, do *action.Do, in QuestionEd
 			// A problem written out is not looked for anywhere.
 			pin = 0
 		}
-		var cur string
-		if err := tx.QueryRowContext(ctx, `SELECT json_array(text, label, find, pin_page) FROM questions WHERE id = ?`, in.ID).Scan(&cur); err != nil {
+		var cur, curText string
+		if err := tx.QueryRowContext(ctx, `SELECT json_array(text, label, find, pin_page), text FROM questions WHERE id = ?`, in.ID).Scan(&cur, &curText); err != nil {
 			return "", nil, errs.Database.Wrap(err)
 		}
 		var next string
@@ -611,8 +611,9 @@ func (s *Service) editQuestion(ctx context.Context, do *action.Do, in QuestionEd
 		}
 		set, args := "text = ?, label = ?, find = ?, pin_page = ?", []any{qs[0].text, qs[0].label, qs[0].find, pin}
 		// A reference carrying the professor's notes ("2.4 (only part c)")
-		// says them, as it does when added; otherwise the notes stay.
-		if len(qs[0].notes) > 0 {
+		// says them, as it does when added. Otherwise the notes stay, and so
+		// do the student's own when only the lookup or the pin changed.
+		if len(qs[0].notes) > 0 && qs[0].text != curText {
 			notes, err := json.Marshal(runLists(fitNotes(qs[0].notes)))
 			if err != nil {
 				return "", nil, errs.Data.Wrap(err)

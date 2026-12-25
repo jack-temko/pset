@@ -505,6 +505,14 @@ func TestAFailedImportIsNotWaitedFor(t *testing.T) {
 	if busy, err := e.svc.reading(bg, []string{"v1"}); busy || err != nil {
 		t.Fatalf("an import waiting on the student: reading %v, %v", busy, err)
 	}
+	// One waiting on the key is: the find would need it too, and "not
+	// found" would outlive the key's coming.
+	e.write(`INSERT INTO incidents (id, error, kind, born, first_at, last_at, clears) VALUES
+		('i2', '{}', 'waiting_on_you', 'step', 'now', 'now', 'key')`)
+	e.write(`UPDATE steps SET incident_id = 'i2' WHERE id = 'sv0'`)
+	if busy, err := e.svc.reading(bg, []string{"v1"}); !busy || err != nil {
+		t.Fatalf("an import waiting on the key: reading %v, %v", busy, err)
+	}
 	e.write(`UPDATE steps SET state = 'done', incident_id = '' WHERE id = 'sv0'`)
 	if busy, err := e.svc.reading(bg, []string{"v1"}); !busy || err != nil {
 		t.Fatalf("an import under way: reading %v, %v", busy, err)

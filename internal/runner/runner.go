@@ -745,6 +745,15 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 		})
 	default:
 		werr = r.fail(ctx, run, err)
+		if werr == nil && run.hash != "" {
+			// Its inputs may have changed while it ran, which Changed leaves
+			// to the running step; now that it failed, nothing else would run
+			// it again. One that failed before its inputs were read has no
+			// hash to compare, and would run for good.
+			if err := r.Touched(ctx, store.Thing{Kind: run.Kind, ID: run.SubjectID}); err != nil {
+				slog.Warn("runner: check a failed step's inputs", "step", run.StepID, "err", err)
+			}
+		}
 	}
 	return werr
 }

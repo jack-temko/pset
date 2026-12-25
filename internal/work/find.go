@@ -81,7 +81,49 @@ func findInput(ctx context.Context, d *sql.DB, id string) (string, error) {
 	return string(raw), errs.Data.Of(err)
 }
 
+// findStep finds a question's problem. One it can't find has no find: what
+// an earlier text, pin or box led to is not this problem, so it is never
+// left to show, print or build on.
 func (s *Service) findStep(ctx context.Context, run *runner.Run) error {
+	err := s.lookUp(ctx, run)
+	if err == nil || !endsStep(ctx, run, err) {
+		return err
+	}
+	if werr := run.Write(ctx, func(tx *sql.Tx) error { return dropFind(ctx, tx, run.SubjectID) }); werr != nil {
+		// Why it failed is still what the student is told.
+		slog.Warn("find: drop what was found before", "question", run.SubjectID, "err", werr)
+	}
+	return err
+}
+
+// endsStep says whether err fails the step, rather than have it run again:
+// later, when a try is left, or when what it waits on is back.
+func endsStep(ctx context.Context, run *runner.Run, err error) bool {
+	if ctx.Err() != nil || runner.IsLater(err) {
+		return false
+	}
+	kind, clears := errs.KindOf(err)
+	switch kind {
+	case errs.KindWaitingOnYou:
+		return false
+	case errs.KindPassing:
+		return clears == "" && run.Attempt >= runner.Tries
+	}
+	return true
+}
+
+// dropFind takes a question's find away, and the reading of its figures
+// (not one the student corrected).
+func dropFind(ctx context.Context, tx *sql.Tx, questionID string) error {
+	now := db.Now()
+	if _, err := tx.ExecContext(ctx, `UPDATE finds SET removed_at = ? WHERE question_id = ? AND removed_at = ''`, now, questionID); err != nil {
+		return errs.Database.Wrap(err)
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE readings SET removed_at = ? WHERE question_id = ? AND corrected = 0 AND removed_at = ''`, now, questionID)
+	return errs.Database.Of(err)
+}
+
+func (s *Service) lookUp(ctx context.Context, run *runner.Run) error {
 	q, err := s.loadQuestion(ctx, run.SubjectID)
 	if err != nil {
 		return err
@@ -89,10 +131,7 @@ func (s *Service) findStep(ctx context.Context, run *runner.Run) error {
 	if !q.find {
 		// Written out by the student: its text is its statement, and a find
 		// from when it was looked up goes (its reading with it).
-		return run.Write(ctx, func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(ctx, `UPDATE finds SET removed_at = ? WHERE question_id = ? AND removed_at = ''`, db.Now(), q.id)
-			return errs.Database.Of(err)
-		})
+		return run.Write(ctx, func(tx *sql.Tx) error { return dropFind(ctx, tx, q.id) })
 	}
 	if q.pin > 0 {
 		// The student said where it is: there, in the first textbook, or
@@ -301,14 +340,21 @@ const (
 	findingWait = 5 * time.Second
 )
 
-// stepsUnder is SQL for a step still under way: running, due again, or
-// waiting its turn (not waiting on the student, which may be for good).
-const stepsUnder = `(state IN ('running', 'retrying') OR (state = 'waiting' AND incident_id = ''))`
+// onModel is SQL for a step waiting for the model to answer again: a key,
+// credit, the provider. A find needs the model too, so it waits with it:
+// called not found now, it would stay so once the key is saved. Anything
+// else a step waits on (search's embeddings) may never come, and a find
+// does without it.
+const onModel = `(state = 'waiting' AND incident_id IN (SELECT i.id FROM incidents i WHERE i.clears IN ('key', 'credit', 'provider')))`
+
+// stepsUnder is SQL for a step still under way: running, due again, waiting
+// its turn or waiting for the model.
+const stepsUnder = `(state IN ('running', 'retrying') OR (state = 'waiting' AND incident_id = '') OR ` + onModel + `)`
 
 // reading says whether any of these versions is still being read in: a
-// step of its import running, due again, or waiting its turn. One whose
-// import failed, or that waits on the student (an incident), is looked in
-// as it is, so a find never waits for good.
+// step of its import running, due again, waiting its turn or waiting for the
+// model. One whose import failed, or waits on anything else, is looked in as
+// it is, so a find never waits on what may never come.
 func (s *Service) reading(ctx context.Context, versionIDs []string) (bool, error) {
 	ids, err := json.Marshal(versionIDs)
 	if err != nil {
@@ -317,7 +363,7 @@ func (s *Service) reading(ctx context.Context, versionIDs []string) (bool, error
 	var n int
 	err = s.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM json_each(?) j
 		WHERE NOT EXISTS (SELECT 1 FROM steps WHERE subject_kind = 'version' AND subject_id = j.value
-			AND (state = 'failed' OR incident_id != ''))
+			AND (state = 'failed' OR (incident_id != '' AND NOT `+onModel+`)))
 		AND EXISTS (SELECT 1 FROM steps WHERE subject_kind = 'version' AND subject_id = j.value
 			AND state IN ('waiting', 'running', 'retrying'))`, string(ids)).Scan(&n)
 	return n > 0, errs.Database.Of(err)
@@ -465,7 +511,9 @@ func (s *Service) earlier(ctx context.Context, id string) (found, bool, error) {
 		return found{}, false, errs.Database.Wrap(err)
 	}
 	switch {
-	case lookedUp && !have && finding:
+	case lookedUp && finding:
+		// Also when it has a find: it is being found again, so that one may
+		// be of another problem.
 		return found{}, false, runner.Later(findingWait, "Waiting for the earlier problem to be found")
 	case lookedUp && !have:
 		return found{}, false, nil

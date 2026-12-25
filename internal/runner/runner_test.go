@@ -440,6 +440,49 @@ func TestAChangedInputRerunsEagerAndStalesLazy(t *testing.T) {
 	}
 }
 
+// An input that changes while a step runs, too late for that run, is not
+// lost when the run fails: it runs again.
+func TestAnInputChangedDuringARunThatFailsRunsItAgain(t *testing.T) {
+	e := newEnv(t)
+	title := func(_ context.Context, d *sql.DB, id string) (string, error) {
+		var title string
+		err := d.QueryRow(`SELECT title FROM sets WHERE id = ?`, id).Scan(&title)
+		return title, err
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	var ran atomic.Int32
+	h := Handler{Name: stepA, Input: title, Run: func(ctx context.Context, run *Run) error {
+		read, err := title(ctx, e.s.DB, run.SubjectID)
+		if err != nil {
+			return err
+		}
+		if ran.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		if read != "right" {
+			return errs.Gone.New("thing", "problem")
+		}
+		return nil
+	}}
+	r := e.runner(nil, h)
+	start(t, r)
+	e.begin(r, "s1")
+	<-started
+	e.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE sets SET title = 'right' WHERE id = 's1'`)
+		return err
+	})
+	if err := r.Changed(bg, change.ResourceSet, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	e.wait("s1", stepA, step.StateDone)
+	if n := ran.Load(); n != 2 {
+		t.Fatalf("it ran %d times, want 2", n)
+	}
+}
+
 // A failed step whose input changed runs again by itself, its failure put
 // away; the same input leaves it failed, and one waiting on the student (a
 // key) keeps waiting, whatever its input.
