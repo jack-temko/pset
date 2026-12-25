@@ -101,9 +101,10 @@ func clean(text string) (string, error) {
 }
 
 // normalize is a sentence as duplicates are compared: case, spacing and the
-// punctuation it ends with aside. Symbols count: "Use C" is not "Use C++".
+// sentence punctuation it ends with aside. Symbols count: "Use C" is not
+// "Use C++", nor "Write n" "Write n!".
 func normalize(s string) string {
-	return strings.TrimRight(strings.Join(strings.Fields(strings.ToLower(s)), " "), ".,;:!?… ")
+	return strings.TrimRight(strings.Join(strings.Fields(strings.ToLower(s)), " "), ".,;: ")
 }
 
 // queryer is a database or a transaction.

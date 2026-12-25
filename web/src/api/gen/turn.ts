@@ -60,7 +60,9 @@ export interface Turn {
    */
   remembered: Remembered[];
   /**
-   * Steps is its one step, answer. Never null.
+   * Steps is its one step, answer. Never null. Whether the answer is whole
+   * is its document's state, not the step's: Stop pressed as it finished
+   * leaves the step stopped and the document done, and nothing was cut.
    */
   steps: Step[];
   /**

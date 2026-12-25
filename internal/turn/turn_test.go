@@ -498,6 +498,25 @@ func TestAQuestionWaitsForCredit(t *testing.T) {
 	}
 }
 
+// An answer the runner will only try later, to see whether the provider is
+// back, is in nobody's way: the next question goes, and Stop ends it.
+func TestAnAnswerSpacedOutIsNotInTheWay(t *testing.T) {
+	e := newEnv(t)
+	e.halt()
+	id := e.ask("Hi")
+	e.write(`UPDATE steps SET state = 'retrying', probes = 2, retry_at = ?, ended_at = '1' WHERE subject_id = ?`, db.At(time.Now().Add(time.Hour)), id)
+	e.start()
+	e.model.Script(llmtest.Reply{Text: answered})
+	e.settle(e.ask("And this?"), step.StateDone)
+	e.must("ask.stop", Stop{ID: id})
+	if _, d := e.settle(id, step.StateStopped); d.State != document.StateStopped {
+		t.Fatalf("stopped while it waited: the answer is %s", d.State)
+	}
+	e.model.Script(llmtest.Reply{Text: answered})
+	e.must("ask.retry", Retry{ID: id})
+	e.settle(id, step.StateDone)
+}
+
 // PSet closing part way is no stop: the answer is written again, whole.
 func TestAnAnswerCutShortByARestartIsWrittenAgain(t *testing.T) {
 	e := newEnv(t)

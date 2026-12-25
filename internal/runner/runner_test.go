@@ -1371,6 +1371,52 @@ func TestAStoppedStepStaysStoppedUntilAsked(t *testing.T) {
 }
 
 // A step stopped before it ever ran never runs.
+// One waiting for a condition, or spaced out until it is seen whether that is
+// back, is stopped as well: the condition holding again doesn't run it, and
+// its handler marks what it was making. Asked, its probes start over.
+func TestAStepWaitingOnAConditionIsStopped(t *testing.T) {
+	for _, state := range []string{"waiting", "retrying"} {
+		t.Run(state, func(t *testing.T) {
+			e := newEnv(t)
+			var ran, marked atomic.Int32
+			r := e.runner(nil, Handler{
+				Name:    stepA,
+				Run:     func(context.Context, *Run) error { ran.Add(1); return nil },
+				Stopped: func(context.Context, *sql.Tx, string) error { marked.Add(1); return nil },
+			})
+			e.begin(r, "s1")
+			e.write(func(tx *sql.Tx) error {
+				if _, err := tx.Exec(`INSERT INTO incidents (id, error, kind, clears, born, first_at, last_at) VALUES ('i1', '{}', 'waiting_on_you', 'credit', 'step', '1', '1')`); err != nil {
+					return err
+				}
+				_, err := tx.Exec(`UPDATE steps SET state = ?1, incident_id = CASE ?1 WHEN 'waiting' THEN 'i1' ELSE '' END, probes = 3, ended_at = '1',
+					retry_at = CASE ?1 WHEN 'retrying' THEN ?2 ELSE '' END`, state, db.At(time.Now().Add(20*time.Millisecond)))
+				return err
+			})
+			e.write(func(tx *sql.Tx) error {
+				_, err := r.Stop(bg, tx, change.ResourceSet, "s1", stepA)
+				return err
+			})
+			start(t, r)
+			if err := r.Holds(bg, "credit"); err != nil {
+				t.Fatal(err)
+			}
+			time.Sleep(60 * time.Millisecond)
+			r.Wake()
+			time.Sleep(30 * time.Millisecond)
+			if got := e.step("s1", stepA); got.state != step.StateStopped || ran.Load() != 0 || marked.Load() != 1 {
+				t.Fatalf("it is %s, ran %d, marked %d", got.state, ran.Load(), marked.Load())
+			}
+			e.write(func(tx *sql.Tx) error { return r.Ask(bg, tx, change.ResourceSet, "s1", stepA, PriorityOpened) })
+			if n := e.count(`SELECT probes FROM steps`); n != 0 {
+				t.Errorf("asked again with %d probes used", n)
+			}
+			r.Wake()
+			e.wait("s1", stepA, step.StateDone)
+		})
+	}
+}
+
 func TestAWaitingStepIsStoppedBeforeItRuns(t *testing.T) {
 	e := newEnv(t)
 	var ran atomic.Bool
