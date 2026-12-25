@@ -132,6 +132,8 @@ func TestAMemorysTextIsChecked(t *testing.T) {
 	// Symbols tell two apart.
 	e.must("memory.add", Add{CourseID: "c1", Text: "Use C"})
 	e.must("memory.add", Add{CourseID: "c1", Text: "Use C++"})
+	e.must("memory.add", Add{CourseID: "c1", Text: "Write n"})
+	e.must("memory.add", Add{CourseID: "c1", Text: "Write n!"})
 	e.must("memory.add", Add{CourseID: "c1", Text: "Round to 3 places"})
 	e.must("memory.add", Add{CourseID: "c1", Text: "Round to -3 places"})
 	// Its own words over again are no duplicate of itself.

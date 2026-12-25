@@ -158,13 +158,14 @@ func (a *answer) write(ctx context.Context) error {
 		Mode: doc.Ask, Pages: book.Pages, PageCount: book.PageCount,
 		Model: client.MechanicalWrapped(s.c.ChatModel, a.run.Request),
 	})
+	a.w.With(func(tx *sql.Tx) error { return a.writeTools(context.WithoutCancel(ctx), tx) })
 	loop.Delta = func(text string) {
 		a.w.Feed(text)
-		a.replaced(ctx)
+		a.kept = a.kept && a.w.Holds()
 	}
 	err = loop.Run(ctx, msgs)
 	a.w.Finish()
-	a.replaced(ctx)
+	a.kept = a.kept && a.w.Holds()
 	if err == nil && a.kept {
 		// Nothing that can be read: the earlier answer stands, not answered
 		// again.
@@ -188,15 +189,6 @@ func (a *answer) begin(ctx context.Context, versionID string) error {
 		return err
 	}
 	return a.saveTools(ctx)
-}
-
-// replaced drops an earlier run's tools and book once this run's first block
-// has taken the place of its answer.
-func (a *answer) replaced(ctx context.Context) {
-	if a.kept && !a.w.Holds() {
-		a.kept = false
-		cleanup.Log("ask: save what replaced an earlier answer", a.saveTools(ctx))
-	}
 }
 
 // toolNames is each tool of the loop as the page names it (ToolUse.Tool).
@@ -249,15 +241,17 @@ func (a *answer) saveTools(ctx context.Context) error {
 	if a.kept {
 		return nil
 	}
+	ctx = context.WithoutCancel(ctx)
+	return a.run.Write(ctx, func(tx *sql.Tx) error { return a.writeTools(ctx, tx) })
+}
+
+func (a *answer) writeTools(ctx context.Context, tx *sql.Tx) error {
 	raw, err := json.Marshal(a.t.Tools)
 	if err != nil {
 		return errs.Data.Wrap(err)
 	}
-	ctx = context.WithoutCancel(ctx)
-	return a.run.Write(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE turns SET version_id = ?, tools = ? WHERE id = ?`, a.t.VersionID, string(raw), a.t.ID)
-		return errs.Database.Of(err)
-	})
+	_, err = tx.ExecContext(ctx, `UPDATE turns SET version_id = ?, tools = ? WHERE id = ?`, a.t.VersionID, string(raw), a.t.ID)
+	return errs.Database.Of(err)
 }
 
 // messages is the conversation before this question, and the question with

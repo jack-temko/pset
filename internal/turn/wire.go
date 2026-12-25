@@ -34,7 +34,9 @@ type Turn struct {
 	// Remembered is each preference Ask saved while answering, shown as a
 	// quiet row with Undo and Edit. Never null.
 	Remembered []Remembered `json:"remembered"`
-	// Steps is its one step, answer. Never null.
+	// Steps is its one step, answer. Never null. Whether the answer is whole
+	// is its document's state, not the step's: Stop pressed as it finished
+	// leaves the step stopped and the document done, and nothing was cut.
 	Steps []step.Step `json:"steps"`
 	// CreatedAt is when it was asked (RFC 3339), for the day dividers.
 	CreatedAt string `json:"createdAt"`
