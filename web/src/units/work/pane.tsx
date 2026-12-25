@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { MoreMenu, type MenuItem } from '@/units/menu';
 import { Button } from '@/units/button';
-import { Problem, type Fix } from '@/units/problem';
+import { Problem, type Fix, type ProblemCan } from '@/units/problem';
 import {
   HELP_KINDS,
   type ProblemData,
@@ -15,30 +15,19 @@ import { timeLeft } from '@/units/set-line/dates';
 import { Summary } from '@/units/summary';
 import { Tag } from '@/units/tag';
 import { sessionMemory, summaryKey, type Memory } from './memory';
+import { dayKey } from '@/units/heatmap/day';
+import { AddProblems, EditNote, EditSet } from './forms';
 import {
   doneCount,
-  UNDO_MS,
   nextToDo,
+  type NewProblem,
   type SetMenuItem,
   type WorkSet,
 } from './sets';
 
-const SET_MENU: readonly MenuItem<SetMenuItem>[] = [
-  { id: 'add', label: 'Add problems' },
-  { id: 'box', label: 'Box one on the page' },
-  { id: 'edit', label: 'Edit' },
-  { id: 'print', label: 'Print worksheet' },
-  { id: 'delete', label: 'Delete', danger: true },
-];
-
 /** The least height of the pane, so a short thing that stands alone has room
  *  to be centred in. The workspace gives the real pane its own height. */
 const PANE_MIN = 560;
-
-interface Notice {
-  text: string;
-  undo: () => void;
-}
 
 export interface WorkProps {
   set: WorkSet;
@@ -52,110 +41,128 @@ export interface WorkProps {
   memory?: Memory;
   /** The day "Due soon" counts from (the design page and tests). */
   today?: Date;
+  /** What the screen can do for a problem; without it, everything. */
+  can?: ProblemCan;
   /** The page link: turn the material to this page and outline the problem's
    *  box (P11). */
   onOpenPage?: (page: number, problemId: string) => void;
-  /** Ask about this: open Ask with the problem as its chip (P6). */
+  /** Ask about this: open Ask with the problem as its chip (P6). Without it
+   *  there is no such button. */
   onAsk?: (problemId: string) => void;
   onBackToCourse?: () => void;
-  /** The menu item picked, and for "Box one on the page" the problem you
-   *  are on. */
-  onSetMenu?: (item: SetMenuItem, problemId?: string) => void;
+  /** A problem marked done, or not. */
+  onMark?: (problemId: string, done: boolean) => void;
+  onRemove?: (problemId: string) => void;
+  /** One place earlier (-1) or later (1). */
+  onMove?: (problemId: string, by: -1 | 1) => void;
+  /** The professor's note, one instruction a line. */
+  onNote?: (problemId: string, lines: readonly string[]) => void;
+  /** The rest of a problem's menu. */
   onProblemMenu?: (item: ProblemMenuItem, problemId: string) => void;
   onFix?: (fix: Fix, problemId: string) => void;
-  /** Its marks changed: the problems (done, removed), when it was finished and
-   *  when it was turned in. The workspace keeps them, so the pane can be
-   *  closed or moved and come back as it was. */
-  onChange?: (marks: Marks) => void;
+  onAdd?: (problems: readonly NewProblem[]) => void;
+  /** Its name and its due date ("2026-10-15", or empty). */
+  onEdit?: (next: { name: string; due: string }) => void;
+  onTurnIn?: (turnedIn: boolean) => void;
+  onDelete?: () => void;
+  onPrint?: () => void;
+  /** Box a problem on the page; without it the menu has no such item. */
+  onBox?: (problemId: string | undefined) => void;
+  /** The problem on screen changed; none on the summary. */
+  onProblem?: (problemId: string | undefined) => void;
 }
 
-/** What the pane changes of its set while it is open. */
-export type Marks = Pick<WorkSet, 'problems' | 'finishedAt' | 'turnedInAt'>;
+type Open = 'add' | 'edit' | 'note';
 
 /** The pane for one problem set: the set line, a strip of every problem,
- *  the one you are on, and at the end a finish card (P1, P5, P12). It keeps
- *  its own marks while it is open and tells the workspace what to open
- *  through its callbacks. */
+ *  the one you are on, and at the end a finish card (P1, P5, P12). It draws
+ *  the set it is given and says what the student did; only where they are
+ *  in it is its own. */
 export function Loaded({
   set,
   startAt,
   startSummary,
   memory = sessionMemory,
   today,
+  can,
   onOpenPage,
   onAsk,
   onBackToCourse,
-  onSetMenu,
+  onMark,
+  onRemove,
+  onMove,
+  onNote,
   onProblemMenu,
   onFix,
-  onChange,
+  onAdd,
+  onEdit,
+  onTurnIn,
+  onDelete,
+  onPrint,
+  onBox,
+  onProblem,
 }: WorkProps) {
-  const [problems, setProblems] = useState(set.problems);
+  const { problems, turnedInAt } = set;
   const [current, setCurrent] = useState(() => {
     const wanted = startAt ?? memory.get(set.id);
-    const there = set.problems.find((p) => p.id === wanted);
+    const there = problems.find((p) => p.id === wanted);
     return (
-      there?.id ??
-      set.problems.find((p) => !p.done)?.id ??
-      (set.problems.length > 0 ? set.problems[0].id : '')
+      there?.id ?? problems.find((p) => !p.done)?.id ?? problems.at(0)?.id ?? ''
     );
   });
   const [seen, setSeen] = useState<ReadonlySet<string>>(
     () => new Set(current ? [current] : []),
   );
-  const [summary, setSummary] = useState(() => {
+  const [wantsSummary, setSummary] = useState(() => {
     if (startSummary !== undefined) return startSummary;
     if (startAt !== undefined) return false;
     const kept = memory.get(summaryKey(set.id));
     if (kept !== undefined) return kept === '1';
     return (
-      set.turnedInAt !== undefined ||
-      (set.problems.length > 0 && set.problems.every((p) => p.done))
+      turnedInAt !== undefined ||
+      (problems.length > 0 && problems.every((p) => p.done))
     );
   });
+  const summary = wantsSummary && problems.length > 0;
   useEffect(() => {
     memory.set(summaryKey(set.id), summary ? '1' : '0');
   }, [memory, set.id, summary]);
-  const [turnedInAt, setTurnedInAt] = useState(set.turnedInAt);
-  const [finishedAt, setFinishedAt] = useState(set.finishedAt);
   const turnedIn = turnedInAt !== undefined;
-  const now = today ?? new Date();
-  const changed = useRef(onChange);
-  useEffect(() => {
-    changed.current = onChange;
-  });
-  const first = useRef(true);
-  useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
-    changed.current?.({ problems, finishedAt, turnedInAt });
-  }, [problems, finishedAt, turnedInAt]);
   const [asking, setAsking] = useState(false);
-  const [notice, setNotice] = useState<Notice | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
-
-  useEffect(
-    () => () => {
-      clearTimeout(timer.current);
-    },
-    [],
-  );
-
-  const show = (n: Notice) => {
-    clearTimeout(timer.current);
-    setNotice(n);
-    timer.current = setTimeout(() => {
-      setNotice(null);
-    }, UNDO_MS);
+  const [open, setOpen] = useState<Open>();
+  const close = () => {
+    setOpen(undefined);
   };
+
+  // The problem on screen can go (removed here, or in another tab): the one
+  // that took its place is shown. `at` is where it was.
+  const [at, setAt] = useState(() =>
+    Math.max(
+      0,
+      problems.findIndex((p) => p.id === current),
+    ),
+  );
+  const found = problems.findIndex((p) => p.id === current);
+  const index = found >= 0 ? found : Math.min(at, problems.length - 1);
+  if (found >= 0 && found !== at) setAt(found);
+  const here = problems.at(index);
+  const hereId = here?.id;
+  useEffect(() => {
+    if (hereId !== undefined) memory.set(set.id, hereId);
+  }, [memory, set.id, hereId]);
+  const tell = useRef(onProblem);
+  useEffect(() => {
+    tell.current = onProblem;
+  });
+  useEffect(() => {
+    tell.current?.(summary ? undefined : hereId);
+  }, [summary, hereId]);
 
   const go = (id: string) => {
     setCurrent(id);
     setSeen((s) => new Set(s).add(id));
     setSummary(false);
-    memory.set(set.id, id);
+    close();
   };
 
   const chipOf = (p: ProblemData): Chip => {
@@ -167,7 +174,10 @@ export function Loaded({
       return { ...base, state: 'working', word: 'Finding the problem' };
     if (p.found.status === 'queued')
       return { ...base, state: 'queued', word: 'Queued' };
-    if (HELP_KINDS.some((k) => p.help[k].status === 'writing'))
+    if (p.found.status === 'waits')
+      return { ...base, state: 'queued', word: 'Waiting' };
+    const { help } = p;
+    if (help && HELP_KINDS.some((k) => help[k].status === 'writing'))
       return { ...base, state: 'working', word: 'Writing the guide' };
     if (p.started || seen.has(p.id))
       return { ...base, state: 'started', word: 'Started' };
@@ -176,16 +186,12 @@ export function Loaded({
 
   const done = doneCount(problems);
   const all = problems.length > 0 && done === problems.length;
-  const here = problems.find((p) => p.id === current);
-  const index = problems.findIndex((p) => p.id === current);
   const after = here ? nextToDo(problems, here.id) : undefined;
 
   const mark = (id: string, value: boolean) => {
-    const next = problems.map((p) => (p.id === id ? { ...p, done: value } : p));
-    setProblems(next);
-    const finished = value && next.every((p) => p.done);
-    setSummary(finished);
-    setFinishedAt(finished ? now : undefined);
+    onMark?.(id, value);
+    // The last one done goes to the summary (work-d11).
+    setSummary(value && problems.every((p) => p.done || p.id === id));
   };
 
   const next = () => {
@@ -193,60 +199,64 @@ export function Loaded({
     else setSummary(true);
   };
 
-  const remove = (id: string) => {
-    const at = problems.findIndex((p) => p.id === id);
-    const gone = problems[at];
-    const rest = problems.filter((p) => p.id !== id);
-    setProblems(rest);
-    if (rest.length > 0) go(rest[Math.min(at, rest.length - 1)].id);
-    setSummary(rest.length > 0 && rest.every((p) => p.done));
-    show({
-      text: `Removed ${gone.label}`,
-      undo: () => {
-        setProblems([...rest.slice(0, at), gone, ...rest.slice(at)]);
-        go(gone.id);
-        setNotice(null);
-      },
-    });
-  };
-
   const turnIn = () => {
     setAsking(false);
-    setTurnedInAt(now);
-    onSetMenu?.('turn-in');
+    onTurnIn?.(true);
   };
   const wantTurnIn = () => {
     if (done < problems.length) setAsking(true);
     else turnIn();
   };
   const takeBack = () => {
-    setTurnedInAt(undefined);
     setAsking(false);
-    onSetMenu?.('take-back');
+    onTurnIn?.(false);
   };
 
   const menu: readonly MenuItem<SetMenuItem>[] = [
-    ...SET_MENU.slice(0, 4),
+    { id: 'add', label: 'Add problems' },
+    ...(onBox ? [{ id: 'box' as const, label: 'Box one on the page' }] : []),
+    { id: 'edit', label: 'Edit' },
+    { id: 'print', label: 'Print worksheet' },
     turnedIn
       ? { id: 'take-back', label: 'Take back' }
       : { id: 'turn-in', label: 'Turn in' },
-    SET_MENU[4],
+    { id: 'delete', label: 'Remove', danger: true },
   ];
 
   const onSetItem = (item: SetMenuItem) => {
-    if (item === 'turn-in') wantTurnIn();
-    else if (item === 'take-back') takeBack();
-    else if (item === 'delete') {
-      onSetMenu?.('delete');
-      show({
-        text: `Deleted ${set.name}`,
-        undo: () => {
-          onSetMenu?.('undo-delete');
-          setNotice(null);
-        },
-      });
-    } else onSetMenu?.(item, here?.id);
+    switch (item) {
+      case 'add':
+      case 'edit':
+        setOpen(item);
+        break;
+      case 'box':
+        onBox?.(here?.id);
+        break;
+      case 'print':
+        onPrint?.();
+        break;
+      case 'turn-in':
+        wantTurnIn();
+        break;
+      case 'take-back':
+        takeBack();
+        break;
+      case 'delete':
+        onDelete?.();
+        break;
+    }
   };
+
+  const adding = open === 'add' && (
+    <AddProblems
+      onAdd={(made) => {
+        close();
+        setSummary(false);
+        onAdd?.(made);
+      }}
+      onCancel={close}
+    />
+  );
 
   // A problem being found or not found keeps the loaded layout (problem-d9);
   // only the summary and an empty assignment stand alone, centred.
@@ -319,10 +329,23 @@ export function Loaded({
         </div>
       )}
 
+      {open === 'edit' && (
+        <EditSet
+          name={set.name}
+          due={set.due ? dayKey(set.due) : ''}
+          onSave={(n) => {
+            close();
+            onEdit?.(n);
+          }}
+          onCancel={close}
+        />
+      )}
+      {problems.length > 0 && adding}
+
       {problems.length > 0 && (
         <ProblemStrip
           chips={problems.map(chipOf)}
-          current={summary ? undefined : current}
+          current={summary ? undefined : hereId}
           summary={summary}
           allDone={all}
           onJump={go}
@@ -335,16 +358,18 @@ export function Loaded({
       <div
         className={`flex min-w-0 flex-1 flex-col ${stands ? 'justify-center' : ''}`}
       >
-        {problems.length === 0 ? (
+        {problems.length === 0 && adding ? (
+          adding
+        ) : problems.length === 0 ? (
           <div className="mx-auto flex max-w-[520px] flex-col items-center gap-3 text-center">
             <h2 className="ds-heading text-(--ds-fg)">No problems yet</h2>
             <p className="ds-body text-(--ds-fg-muted)">
-              Add the problems of this set to start working.
+              Add the problems of this assignment to start working.
             </p>
             <Button
               variant="primary"
               onPress={() => {
-                onSetMenu?.('add');
+                setOpen('add');
               }}
             >
               Add problems
@@ -360,7 +385,7 @@ export function Loaded({
               minutes: p.minutes ?? 0,
             }))}
             due={set.due}
-            finished={finishedAt}
+            finished={set.finishedAt}
             turnedIn={turnedInAt}
             onTurnIn={wantTurnIn}
             onTakeBack={takeBack}
@@ -373,37 +398,47 @@ export function Loaded({
               key={here.id}
               problem={here}
               index={index + 1}
+              can={can}
+              editing={
+                open === 'note' ? (
+                  <EditNote
+                    value={
+                      here.noteText ??
+                      (here.note ?? []).map((n) => n.t ?? '').join('')
+                    }
+                    onSave={(lines) => {
+                      close();
+                      onNote?.(here.id, lines);
+                    }}
+                    onCancel={close}
+                  />
+                ) : undefined
+              }
               onDone={(v) => {
                 mark(here.id, v);
               }}
-              onAsk={() => {
-                onAsk?.(here.id);
-              }}
+              onAsk={
+                onAsk &&
+                (() => {
+                  onAsk(here.id);
+                })
+              }
               onOpenPage={() => {
-                onOpenPage?.(here.page, here.id);
+                if (here.page !== undefined) onOpenPage?.(here.page, here.id);
               }}
               onNext={next}
               onMenu={(item) => {
-                if (item === 'remove') remove(here.id);
-                onProblemMenu?.(item, here.id);
+                if (item === 'remove') onRemove?.(here.id);
+                else if (item === 'notes') setOpen('note');
+                else if (item === 'move-up') onMove?.(here.id, -1);
+                else if (item === 'move-down') onMove?.(here.id, 1);
+                else onProblemMenu?.(item, here.id);
               }}
               onFix={(fix) => {
                 onFix?.(fix, here.id);
               }}
             />
           )
-        )}
-      </div>
-
-      <div className="sticky bottom-4 h-0">
-        {notice && (
-          <div
-            role="status"
-            className="ds-body absolute bottom-0 left-1/2 flex -translate-x-1/2 items-center gap-3 rounded-(--ds-radius-control) border border-(--ds-border) bg-(--ds-bg-raised) py-1 pr-1 pl-4 whitespace-nowrap text-(--ds-fg)"
-          >
-            <span>{notice.text} ·</span>
-            <Button onPress={notice.undo}>Undo</Button>
-          </div>
         )}
       </div>
     </div>

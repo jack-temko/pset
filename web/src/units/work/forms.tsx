@@ -1,0 +1,194 @@
+import { useState, type ReactNode } from 'react';
+
+import { Button } from '@/units/button';
+import { SegmentedControl } from '@/units/segmented-control';
+import { TextField } from '@/units/text-field';
+
+import { newProblems, type NewProblem } from './sets';
+
+/** A small form in the pane, in the place of what it changes: its fields,
+ *  then what it does and Cancel. */
+function Form({
+  title,
+  action,
+  notReady,
+  onSubmit,
+  onCancel,
+  children,
+}: {
+  title: string;
+  action: string;
+  /** Why it can't be sent yet. */
+  notReady?: string;
+  onSubmit: () => void;
+  onCancel: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <form
+      aria-label={title}
+      className="min-w-0 space-y-4 rounded-(--ds-radius-control) border border-(--ds-border) p-4"
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (notReady === undefined) onSubmit();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') onCancel();
+      }}
+    >
+      <h2 className="ds-body font-medium text-(--ds-fg)">{title}</h2>
+      {children}
+      <div className="flex gap-2">
+        <Button variant="primary" type="submit" notReady={notReady}>
+          {action}
+        </Button>
+        <Button onPress={onCancel}>Cancel</Button>
+      </div>
+    </form>
+  );
+}
+
+const AREA =
+  'ds-body block w-full resize-y rounded-(--ds-radius-control) border border-(--ds-border) bg-(--ds-bg) px-3 py-2 text-(--ds-fg) placeholder:text-(--ds-fg-muted)';
+
+/** Adds problems at the end: named by the textbook's own numbers, to be
+ *  looked up, or one written out in full (work-d24). */
+export function AddProblems({
+  onAdd,
+  onCancel,
+}: {
+  onAdd: (problems: readonly NewProblem[]) => void;
+  onCancel: () => void;
+}) {
+  const [how, setHow] = useState('book');
+  const [text, setText] = useState('');
+  const made = newProblems(text, how === 'book');
+  return (
+    <Form
+      title="Add problems"
+      action="Add"
+      notReady={made.length === 0 ? 'Type at least one problem' : undefined}
+      onSubmit={() => {
+        onAdd(made);
+      }}
+      onCancel={onCancel}
+    >
+      <SegmentedControl
+        label="Where they are from"
+        value={how}
+        onChange={setHow}
+        options={[
+          { id: 'book', label: 'From the textbook' },
+          { id: 'own', label: 'Written out' },
+        ]}
+      />
+      <textarea
+        aria-label="Problems"
+        autoFocus
+        rows={4}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+        }}
+        placeholder={
+          how === 'book'
+            ? '3.1: 1, 4, 7 (do c)\n3.2: 12'
+            : 'Type or paste the whole problem'
+        }
+        className={AREA}
+      />
+      <p className="ds-small text-(--ds-fg-muted)">
+        {how === 'book'
+          ? 'The section, then its problems. One section a line; PSet looks each one up.'
+          : 'One problem at a time. It is worked as you wrote it.'}
+      </p>
+    </Form>
+  );
+}
+
+/** The professor's instructions for a problem, one a line. */
+export function EditNote({
+  value,
+  onSave,
+  onCancel,
+}: {
+  value: string;
+  onSave: (lines: readonly string[]) => void;
+  onCancel: () => void;
+}) {
+  const [text, setText] = useState(value);
+  return (
+    <Form
+      title="Note from your professor"
+      action="Save"
+      onSubmit={() => {
+        onSave(
+          text
+            .split('\n')
+            .map((l) => l.trim())
+            .filter((l) => l !== ''),
+        );
+      }}
+      onCancel={onCancel}
+    >
+      <textarea
+        aria-label="Note, one instruction a line"
+        autoFocus
+        rows={3}
+        value={text}
+        onChange={(e) => {
+          setText(e.target.value);
+        }}
+        placeholder={'Do part c only\nNo PSpice'}
+        className={AREA}
+      />
+    </Form>
+  );
+}
+
+/** An assignment's name and due date. */
+export function EditSet({
+  name,
+  due,
+  onSave,
+  onCancel,
+}: {
+  name: string;
+  /** "2026-10-15", or empty. */
+  due: string;
+  onSave: (next: { name: string; due: string }) => void;
+  onCancel: () => void;
+}) {
+  const [title, setTitle] = useState(name);
+  const [date, setDate] = useState(due);
+  return (
+    <Form
+      title="Edit this assignment"
+      action="Save"
+      notReady={title.trim() === '' ? 'It needs a name' : undefined}
+      onSubmit={() => {
+        onSave({ name: title.trim(), due: date });
+      }}
+      onCancel={onCancel}
+    >
+      <TextField
+        label="Name"
+        value={title}
+        onChange={setTitle}
+        note={false}
+        autoFocus
+      />
+      <label className="ds-small block text-(--ds-fg-muted)">
+        Due date
+        <input
+          type="date"
+          value={date}
+          onChange={(e) => {
+            setDate(e.target.value);
+          }}
+          className="ds-body mt-1 block h-(--ds-control) rounded-(--ds-radius-control) border border-(--ds-border) bg-(--ds-bg) px-3 text-(--ds-fg) [color-scheme:dark]"
+        />
+      </label>
+    </Form>
+  );
+}

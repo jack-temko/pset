@@ -1,0 +1,172 @@
+import { assets } from '@/api/client';
+import type { Run } from '@/api/gen/doc';
+import type { Incident } from '@/api/gen/incident';
+import type { Box, Find, Question, Reading, Set } from '@/api/gen/work';
+import type { Rect } from '@/units/material/types';
+import type { Found, ProblemData } from '@/units/problem/types';
+import type { WorkSet } from '@/units/work/sets';
+import { pageMemory, type Memory } from '@/units/work/memory';
+
+import { dueOf, minutesLeftOf } from './home';
+import { currentPlace, keepPlace } from './places';
+
+/** The work pane against the server: a set's questions, finds and readings
+ *  as the problems it draws. */
+
+/** Where finding a problem stands, from its find step. A problem written out
+ *  has none and is there already. */
+export function foundOf(
+  q: Question,
+  find: Find | undefined,
+  incidents: readonly Incident[],
+): Found {
+  const step = q.steps.find((s) => s.name === 'find');
+  if (step === undefined) return { status: 'ready' };
+  const why = incidents.find((i) => i.id === step.incidentId);
+  switch (step.state) {
+    case 'failed':
+      return {
+        status: 'failed',
+        tries: step.attempts,
+        tried: why?.error.why === undefined ? [] : [why.error.why],
+      };
+    case 'waiting':
+    case 'not_asked':
+      return step.incidentId === undefined
+        ? { status: 'queued' }
+        : {
+            status: 'waits',
+            what: why?.error.what ?? 'Something it needs isn’t there yet.',
+          };
+    case 'running':
+    case 'retrying':
+      return { status: 'finding', seconds: step.typicalSeconds };
+    default:
+      // Done, and its find is on its way to this page.
+      return find === undefined ? { status: 'finding' } : { status: 'ready' };
+  }
+}
+
+/** Runs as they are typed: math goes back between its marks. */
+export const typed = (runs: readonly Run[]): string =>
+  runs.map((r) => (r.m === undefined ? (r.t ?? '') : `\\(${r.m}\\)`)).join('');
+
+/** Lines of runs as one, each on its own line. */
+const lines = (all: readonly Run[][]): Run[] =>
+  all.flatMap((l, i) => (i === 0 ? l : [{ t: '\n' }, ...l]));
+
+export function problemOf(
+  q: Question,
+  find: Find | undefined,
+  reading: Reading | undefined,
+  incidents: readonly Incident[],
+  /** A page of a material as its book numbers it. */
+  pageText: (materialId: string, pdf: number) => string,
+): ProblemData {
+  const at =
+    find?.materialId !== undefined && find.page !== undefined
+      ? {
+          page: find.page,
+          pageText: pageText(find.materialId, find.page),
+        }
+      : {};
+  return {
+    id: q.id,
+    label: q.label,
+    // Nothing on the server names a problem in words.
+    title: '',
+    ...at,
+    note: q.notes.length > 0 ? lines(q.notes) : undefined,
+    noteText: q.notes.map(typed).join('\n'),
+    statement:
+      find !== undefined && find.statement.length > 0
+        ? find.statement
+        : [{ t: q.text }],
+    figures: (find?.figures ?? []).map((f, i) => ({
+      id: `${find?.id ?? ''}-${String(i)}`,
+      caption: f.label === '' ? `Figure ${String(i + 1)}` : f.label,
+      // A find found again keeps its id and draws other figures: its seq
+      // makes the picture ask again.
+      src: assets.url(
+        `/api/finds/${find?.id ?? ''}/figures/${String(i)}?seq=${String(find?.seq ?? 0)}`,
+      ),
+    })),
+    parts: [],
+    reading: reading && { lines: reading.lines, doubts: reading.doubts },
+    found: foundOf(q, find, incidents),
+    done: q.done,
+    started: (q.seconds ?? 0) > 0 || q.revealed.length > 0,
+    minutes: Math.round((q.seconds ?? 0) / 60),
+  };
+}
+
+export function workSet(
+  s: Set,
+  questions: readonly Question[],
+  finds: readonly Find[],
+  readings: readonly Reading[],
+  incidents: readonly Incident[],
+  pageText: (materialId: string, pdf: number) => string,
+): WorkSet {
+  return {
+    id: s.id,
+    name: s.title,
+    due: dueOf(s),
+    minutesLeft: minutesLeftOf(s),
+    turnedInAt: s.turnedInAt === undefined ? undefined : new Date(s.turnedInAt),
+    problems: [...questions]
+      .sort((a, b) => a.position - b.position)
+      .map((q) =>
+        problemOf(
+          q,
+          finds.find((f) => f.questionId === q.id),
+          readings.find((r) => r.questionId === q.id),
+          incidents,
+          pageText,
+        ),
+      ),
+  };
+}
+
+/** The one box round a problem's boxes on its page, for the page link's
+ *  outline: its words and its figures together. */
+export function boxAround(
+  boxes: readonly Box[],
+  page: number,
+): Rect | undefined {
+  const on = boxes.filter((b) => b.page === page);
+  if (on.length === 0) return undefined;
+  const x = Math.min(...on.map((b) => b.x));
+  const y = Math.min(...on.map((b) => b.y));
+  return {
+    x,
+    y,
+    w: Math.max(...on.map((b) => b.x + b.w)) - x,
+    h: Math.max(...on.map((b) => b.y + b.h)) - y,
+  };
+}
+
+/** Where the student is in a set: the problem is kept on the server for the
+ *  next visit, the summary only while the page is open. The set's places
+ *  must have been read by the time the pane asks. */
+export function problemMemory(here = pageMemory()): Memory {
+  return {
+    get: (key) =>
+      here.get(key) ??
+      (key.includes('#')
+        ? undefined
+        : currentPlace({ ownerKind: 'set', ownerId: key, kind: 'problem' })
+            ?.questionId),
+    set: (key, value) => {
+      if (here.get(key) === value) return;
+      here.set(key, value);
+      if (key.includes('#')) return;
+      keepPlace({
+        ownerKind: 'set',
+        ownerId: key,
+        kind: 'problem',
+        questionId: value,
+      });
+    },
+  };
+}

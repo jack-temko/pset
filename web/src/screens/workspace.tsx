@@ -3,7 +3,7 @@ import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { get } from '@/api/client';
 import type { Material } from '@/api/gen/material';
-import type { Detail } from '@/api/gen/work';
+import type { Detail, Find } from '@/api/gen/work';
 import { useLiveData } from '@/data/live';
 import { currentPlace, readPlaces } from '@/data/places';
 import { useRead } from '@/data/read';
@@ -16,6 +16,8 @@ import {
   useThing,
   useThings,
 } from '@/data/resources';
+import { useStudyTime, type Doing } from '@/data/time';
+import { boxAround, problemMemory } from '@/data/work';
 import {
   bookOf,
   keepSides,
@@ -27,7 +29,7 @@ import {
 } from '@/data/workspace';
 import { ErrorNotice } from '@/units/error-notice';
 import type { Memory } from '@/units/material/memory';
-import { pageLabel } from '@/units/material/types';
+import { pageLabel, type Rect } from '@/units/material/types';
 import type { MenuGroup } from '@/units/menu';
 import { TopBar } from '@/units/top-bar';
 import * as m from '@/units/workspace/model';
@@ -36,6 +38,7 @@ import { Shell } from '@/units/workspace/shell';
 import { Frame } from './frame';
 import { courseHref, HOME, SETTINGS } from './hrefs';
 import { MaterialTab } from './material';
+import { WorkTab } from './work';
 
 const sidesPlace = (courseId: string) =>
   ({ ownerKind: 'course', ownerId: courseId, kind: 'sides' }) as const;
@@ -230,6 +233,64 @@ function Open({
     return made;
   };
 
+  const [work] = useState(problemMemory);
+
+  /** The box a page link outlines, in the tab it turned; spent after 2 s, so
+   *  a tab closed and opened again doesn't flash. */
+  const [flash, setFlash] = useState<{
+    tab: string;
+    page: number;
+    box: Rect;
+    n: number;
+  }>();
+  const flashN = flash?.n;
+  useEffect(() => {
+    if (flashN === undefined) return;
+    const t = setTimeout(() => {
+      setFlash(undefined);
+    }, 2000);
+    return () => {
+      clearTimeout(t);
+    };
+  }, [flashN]);
+  const links = useRef(0);
+  const openFind = (side: m.Side, find: Find) => {
+    const { materialId: ref, page } = find;
+    if (ref === undefined || page === undefined) return;
+    const next = m.follow(st, side, ref, page);
+    setState(next);
+    const tab = m
+      .showing(next)
+      .find((t) => t.kind === 'material' && t.ref === ref && t.page === page);
+    // The box is on the version it was found on: another one's page may hold
+    // something else there.
+    const box =
+      matOf(ref)?.versionId === find.versionId
+        ? boxAround(find.boxes, page)
+        : undefined;
+    if (tab && box) {
+      setFlash({ tab: tab.id, page, box, n: ++links.current });
+    }
+  };
+
+  // Study time goes to what the student last touched: a problem in the
+  // work, or reading in a material.
+  const touched = useRef<m.Side>(undefined);
+  const problem = useRef(new Map<string, string | undefined>());
+  useStudyTime(courseId, (): Doing | undefined => {
+    const tab =
+      (touched.current === undefined
+        ? undefined
+        : m.openTab(st, touched.current)) ??
+      m.showing(st).find((t) => t.kind === 'set') ??
+      m.showing(st).at(0);
+    if (tab === undefined) return undefined;
+    if (tab.kind === 'ask') return { kind: 'asking' };
+    return tab.kind === 'material'
+      ? { kind: 'reading' }
+      : { kind: 'homework', questionId: problem.current.get(tab.ref) };
+  });
+
   const tabs = ([0, 1] as const).flatMap((s) => st.sides[s]);
   const openIds = [
     ...new Set(tabs.filter((t) => t.kind === 'material').map((t) => t.ref)),
@@ -307,20 +368,56 @@ function Open({
         onAdd={onAdd}
         homeHref={HOME}
         settingsHref={SETTINGS}
-        body={(_side, tab) =>
-          tab.kind === 'material' ? (
-            <MaterialTab
-              key={tab.id}
-              id={tab.ref}
-              tabId={tab.id}
-              memory={memoryOf(tab.ref)}
-              page={tab.page}
-              onPage={(page) => {
-                setState((s) => m.setPage(s, tab.id, page));
-              }}
-            />
-          ) : null
-        }
+        body={(side, tab) => (
+          <div
+            className="h-full"
+            onPointerDownCapture={() => {
+              touched.current = side;
+            }}
+            onKeyDownCapture={() => {
+              touched.current = side;
+            }}
+            onWheelCapture={() => {
+              touched.current = side;
+            }}
+          >
+            {tab.kind === 'material' ? (
+              <MaterialTab
+                key={tab.id}
+                id={tab.ref}
+                tabId={tab.id}
+                memory={memoryOf(tab.ref)}
+                page={tab.page}
+                flash={flash?.tab === tab.id ? flash : undefined}
+                onPage={(page) => {
+                  setState((s) => m.setPage(s, tab.id, page));
+                }}
+              />
+            ) : tab.kind === 'set' ? (
+              <WorkTab
+                key={tab.ref}
+                id={tab.ref}
+                memory={work}
+                pageText={(ref, pdf) => {
+                  const mat = matOf(ref);
+                  return mat === undefined
+                    ? `PDF ${String(pdf)}`
+                    : pageLabel(bookOf(mat), pdf);
+                }}
+                onOpenFind={(find) => {
+                  openFind(side, find);
+                }}
+                onProblem={(q) => {
+                  problem.current.set(tab.ref, q);
+                }}
+                onBackToCourse={() => void navigate(courseHref(courseId))}
+                onRemoved={() => {
+                  setState((s) => m.close(s, tab.id));
+                }}
+              />
+            ) : null}
+          </div>
+        )}
       />
     </div>
   );

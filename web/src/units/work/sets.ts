@@ -15,8 +15,7 @@ export interface WorkSet {
   turnedInAt?: Date;
 }
 
-/** The items of the set menu (P: set menu). `undo-delete` is the Undo on
- *  "Deleted". */
+/** The items of the set menu (P: set menu). */
 export type SetMenuItem =
   | 'add'
   | 'box'
@@ -24,8 +23,7 @@ export type SetMenuItem =
   | 'print'
   | 'turn-in'
   | 'take-back'
-  | 'delete'
-  | 'undo-delete';
+  | 'delete';
 
 /** How many problems are marked done. A part a note skips is not a problem,
  *  so it never counts. */
@@ -42,5 +40,18 @@ export function nextToDo(
   return problems.slice(at + 1).find((p) => !p.done)?.id;
 }
 
-/** How long "Removed 4.62 · Undo" stays: 10 s, as every Undo (work-d22). */
-export const UNDO_MS = 10_000;
+/** A problem as the student typed it: a reference to look up in the
+ *  textbooks, or one written out in full. */
+export interface NewProblem {
+  text: string;
+  find: boolean;
+}
+
+/** What typing in "Add problems" makes: from the textbook, a line each (a
+ *  line may name several); written out, one problem. */
+export function newProblems(typed: string, find: boolean): NewProblem[] {
+  const texts = find ? typed.split('\n') : [typed];
+  return texts.flatMap((t) =>
+    t.trim() === '' ? [] : [{ text: t.trim(), find }],
+  );
+}
