@@ -406,7 +406,9 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   nothing else is tried. The two rules call no model. While a textbook is still
   being read in, or an earlier problem it names is still being found, the step
   waits and looks again (`runner.Later`: no try counted, no failure said), also
-  when what it waits for is itself waiting on the key, credit or the provider;
+  when what it waits for is itself waiting on the key, credit or the provider. A
+  reference no textbook places also waits for any material still being read in that
+  may turn out a textbook (known once its numbering is read);
   an earlier problem looked up and not found is not built on. A find that fails
   leaves the problem with no find and no reading (one the student corrected
   stays): what an earlier text or pin led to is not shown for it. The looking

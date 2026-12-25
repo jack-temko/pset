@@ -493,6 +493,36 @@ func TestAFindWaitsForATextbookBeingRead(t *testing.T) {
 	}
 }
 
+// A material just added is not known to be a textbook until its numbering is
+// read: a problem no textbook places waits for it, unless the student
+// shelved it, and one a textbook places does not.
+func TestAFindWaitsForAMaterialThatMayBeATextbook(t *testing.T) {
+	e := newFindEnv(t)
+	set, _ := e.set("Problem set 1", "2026-11-01")
+	e.write(`INSERT INTO materials (id, course_id, version_id, added_at) VALUES ('m2', 'c1', 'v2', '2')`)
+	e.write(`INSERT INTO versions (id, material_id, title, added_at) VALUES ('v2', 'm2', 'New', '2')`)
+	e.write(`INSERT INTO steps (id, subject_kind, subject_id, name, position, state, retry_at, created_at)
+		VALUES ('s2', 'version', 'v2', 'contents', 2, 'retrying', '9999', 'now')`)
+	q := question{id: "q", setID: set, courseID: "c1", text: "Find the voltage", find: true}
+	if err := e.svc.unshelved(bg, q); !runner.IsLater(err) {
+		t.Fatalf("with a new material being read: %v, want to wait", err)
+	}
+	e.write(`UPDATE versions SET textbook = 0 WHERE id = 'v1'`)
+	if _, ok, err := e.svc.inTextbooks(bg, nil, q); ok || !runner.IsLater(err) {
+		t.Fatalf("with no textbook yet: %v %v, want to wait", ok, err)
+	}
+	e.write(`UPDATE materials SET textbook_set = 1 WHERE id = 'm2'`)
+	if err := e.svc.unshelved(bg, q); err != nil {
+		t.Fatalf("a material the student shelved is waited for: %v", err)
+	}
+	e.write(`UPDATE materials SET textbook_set = 0 WHERE id = 'm2'`)
+	e.write(`UPDATE versions SET textbook = 1 WHERE id = 'v1'`)
+	_, qs := e.set("Problem set 2", "2026-11-02", "Problem 2.4")
+	if got := e.settle(qs[0]); got != "done" {
+		t.Fatalf("a problem its textbook places ended %s", got)
+	}
+}
+
 // A textbook whose import failed is looked in as it is: a find never
 // waits for good.
 func TestAFailedImportIsNotWaitedFor(t *testing.T) {

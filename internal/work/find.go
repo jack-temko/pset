@@ -286,8 +286,11 @@ func scanIDs(rows *sql.Rows) ([]string, error) {
 // searched for in each. The page the student pointed to is in the first.
 func (s *Service) inTextbooks(ctx context.Context, run *runner.Run, q question) (found, bool, error) {
 	ids, err := s.textbooks(ctx, q)
-	if err != nil || len(ids) == 0 {
+	if err != nil {
 		return found{}, false, err
+	}
+	if len(ids) == 0 {
+		return found{}, false, s.unshelved(ctx, q)
 	}
 	// A textbook still being read in has pages and search on the way: look
 	// once it is read, rather than call it not there. One whose import
@@ -322,6 +325,10 @@ func (s *Service) inTextbooks(ctx context.Context, run *runner.Run, q question) 
 		placed = placed || homework.Placeable(b, p.Text)
 	}
 	if !placed {
+		// Before anything is spent: the book it is in may be one just added.
+		if err := s.unshelved(ctx, q); err != nil {
+			return found{}, false, err
+		}
 		run.Activity("Reading the reference")
 		rewrite, err := homework.RewriteReference(ctx, m, books[0], p)
 		if err != nil {
@@ -348,6 +355,28 @@ func (s *Service) inTextbooks(ctx context.Context, run *runner.Run, q question) 
 		}
 	}
 	return found{}, false, last
+}
+
+// unshelved is Later while a material of the course is being read in that
+// may turn out a textbook: a new one is only known to be when its
+// numbering is read, and a problem added right after it would otherwise be
+// called not found, for good. One the student shelved is what they said.
+func (s *Service) unshelved(ctx context.Context, q question) error {
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT v.id FROM materials m JOIN versions v ON v.id = m.version_id
+		WHERE m.course_id = ? AND m.removed_at = '' AND m.textbook_set = 0 AND v.textbook = 0
+		AND NOT EXISTS (SELECT 1 FROM sets t WHERE t.sheet_id = m.id)`, q.courseID)
+	if err != nil {
+		return errs.Database.Wrap(err)
+	}
+	ids, err := scanIDs(rows)
+	if err != nil {
+		return err
+	}
+	busy, err := s.reading(ctx, ids)
+	if err == nil && busy {
+		err = runner.Later(readingWait, "Waiting for the course's materials to be read in")
+	}
+	return err
 }
 
 // readingWait and findingWait are how long a find waits before looking
