@@ -31,6 +31,7 @@ import (
 	"github.com/jackt/pset/internal/runner"
 	"github.com/jackt/pset/internal/step"
 	"github.com/jackt/pset/internal/store"
+	"github.com/jackt/pset/internal/webpage"
 )
 
 // Config is what the service is built from.
@@ -52,6 +53,9 @@ type Config struct {
 	// material searchable by its words alone.
 	Embed      func(ctx context.Context, texts []string) ([][]float32, error)
 	EmbedModel string
+	// Web opens the web addresses materials come from; its zero value is
+	// the app's, and a test's opens the test's own server.
+	Web webpage.Fetcher
 }
 
 // Service keeps a course's materials: adding one, reading it in, and its
@@ -81,6 +85,13 @@ func New(c Config) *Service {
 		Undone: "{name} is back to the version before.", Redone: "Put the new version of {name} back.",
 		Run: s.newVersion,
 		Try: func(sd action.Seed) NewVersion { return NewVersion{ID: sd.MaterialID, UploadID: sd.UploadID} },
+	})
+	action.Add(c.Actions, action.Def[Check]{
+		ID: "material.check", Name: "Check again", Undoable: true, Costs: true,
+		Needs:  []condition.ID{condition.IDPDFReader},
+		Undone: "{name} is back to the version before.", Redone: "Put the new version of {name} back.",
+		Run: s.check,
+		Try: func(sd action.Seed) Check { return Check{ID: sd.WebMaterialID} },
 	})
 	action.Add(c.Actions, action.Def[Rename]{
 		ID: "material.rename", Name: "Rename material", Undoable: true,
@@ -199,15 +210,21 @@ func (h *sniffer) Write(p []byte) (int, error) {
 
 func (h *sniffer) isPDF() bool { return strings.Contains(string(h.b), "%PDF-") }
 
-// add makes the staged upload a material of the course and starts reading
-// it in. The file moves to the materials folder first, and back if the
-// write fails.
+// add makes the staged upload, or the web address, a material of the course
+// and starts reading it in. The file moves to the materials folder first,
+// and back if the write fails. An address the course already has is checked
+// again instead (D4).
 func (s *Service) add(ctx context.Context, do *action.Do, in Add) error {
-	up, err := s.Adopt(in.UploadID)
+	up, err := s.Bring(ctx, in.UploadID, in.URL)
 	if err != nil {
 		return err
 	}
-	err = do.Write(ctx, change.ResourceMaterial, up.ID, func(tx *sql.Tx) error {
+	id, err := up.becomes(ctx, s.c.Store.DB, in.CourseID)
+	if err != nil {
+		up.Settle(err)
+		return err
+	}
+	err = do.Write(ctx, change.ResourceMaterial, id, func(tx *sql.Tx) error {
 		_, err := up.Insert(ctx, tx, in.CourseID, false)
 		return err
 	})
@@ -215,60 +232,69 @@ func (s *Service) add(ctx context.Context, do *action.Do, in Add) error {
 	return err
 }
 
-// newVersion makes a staged upload the material's current version, in the
-// student's action: the version it replaces is marked removed, so it stays
-// for whatever was found on it and Undo puts it back (ideas/material-
-// sources-grill.md, D7). The same file as the current version changes
-// nothing.
+// newVersion makes a staged upload the material's current version.
 func (s *Service) newVersion(ctx context.Context, do *action.Do, in NewVersion) error {
 	up, err := s.Adopt(in.UploadID)
 	if err != nil {
 		return err
 	}
-	err = do.Write(ctx, change.ResourceMaterial, in.ID, func(tx *sql.Tx) error {
-		var old, hash, courseID string
-		err := tx.QueryRowContext(ctx, `SELECT m.version_id, v.file_hash, m.course_id FROM materials m JOIN versions v ON v.id = m.version_id
-			WHERE m.id = ? AND `+store.Visible(change.ResourceMaterial, "m.id"), in.ID).Scan(&old, &hash, &courseID)
-		switch {
-		case errors.Is(err, sql.ErrNoRows):
-			return errs.Gone.New("thing", "material")
-		case err != nil:
-			return errs.Database.Wrap(err)
-		case hash == up.st.Hash:
-			up.reused = true
-			return action.ErrUnchanged
-		}
-		// Another material in the course already is this file: the same
-		// refusal as adding it twice.
-		var other, title string
-		err = tx.QueryRowContext(ctx, `SELECT m.id, `+store.MaterialTitle+` FROM materials m JOIN versions v ON v.id = m.version_id
-			WHERE m.course_id = ? AND m.id != ? AND v.file_hash = ? AND m.removed_at = ''`, courseID, in.ID, up.st.Hash).Scan(&other, &title)
-		switch {
-		case err == nil:
-			return duplicate.New("title", title).About(other)
-		case !errors.Is(err, sql.ErrNoRows):
-			return errs.Database.Wrap(err)
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE versions SET removed_at = ? WHERE id = ?`, db.Now(), old); err != nil {
-			return errs.Database.Wrap(err)
-		}
-		return up.insertVersion(ctx, tx, in.ID, old)
-	})
+	err = do.Write(ctx, change.ResourceMaterial, in.ID, func(tx *sql.Tx) error { return up.Replace(ctx, tx, in.ID) })
 	up.Settle(err)
 	return err
 }
 
-// Adopted is an upload moved in as a version's file, waiting for its rows:
-// Insert it inside the write that makes the material, then Settle.
+// Replace makes the file the material's current version, inside the
+// student's action: the version it replaces is marked removed, so it stays
+// for whatever was found on it and Undo puts it back (ideas/material-
+// sources-grill.md, D7). The same file as the current version changes
+// nothing: action.ErrUnchanged.
+func (a *Adopted) Replace(ctx context.Context, tx *sql.Tx, materialID string) error {
+	a.reused = false
+	var old, hash, courseID string
+	err := tx.QueryRowContext(ctx, `SELECT m.version_id, v.file_hash, m.course_id FROM materials m JOIN versions v ON v.id = m.version_id
+		WHERE m.id = ? AND `+store.Visible(change.ResourceMaterial, "m.id"), materialID).Scan(&old, &hash, &courseID)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
+		return errs.Gone.New("thing", "material")
+	case err != nil:
+		return errs.Database.Wrap(err)
+	case hash == a.st.Hash:
+		a.reused = true
+		return action.ErrUnchanged
+	}
+	// Another material in the course already is this file: the same
+	// refusal as adding it twice.
+	var other, title string
+	err = tx.QueryRowContext(ctx, `SELECT m.id, `+store.MaterialTitle+` FROM materials m JOIN versions v ON v.id = m.version_id
+		WHERE m.course_id = ? AND m.id != ? AND v.file_hash = ? AND m.removed_at = ''`, courseID, materialID, a.st.Hash).Scan(&other, &title)
+	switch {
+	case err == nil:
+		return duplicate.New("title", title).About(other)
+	case !errors.Is(err, sql.ErrNoRows):
+		return errs.Database.Wrap(err)
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE versions SET removed_at = ? WHERE id = ?`, db.Now(), old); err != nil {
+		return errs.Database.Wrap(err)
+	}
+	return a.insertVersion(ctx, tx, materialID, old)
+}
+
+// Adopted is a file brought in, an upload's or a web address's, waiting for
+// its rows: Insert it inside the write that makes the material, or Replace
+// a material's version with it, then Settle.
 type Adopted struct {
 	// ID is the material it becomes.
 	ID string
 	// VersionID is the version it is the file of.
 	VersionID string
 	s         *Service
-	upload    string
-	st        staging
-	reused    bool
+	// upload is the staged upload it was; empty for a web address's.
+	upload string
+	st     staging
+	// title is what to call it until it is read in; url the address it came
+	// from, if it did; format what it was (versions.format).
+	title, url, format string
+	reused             bool
 }
 
 // Adopt moves a staged upload in as a new material's file, before the write
@@ -285,6 +311,7 @@ func (s *Service) Adopt(uploadID string) (*Adopted, error) {
 	if err := json.Unmarshal(raw, &a.st); err != nil {
 		return nil, errs.Data.Wrap(err)
 	}
+	a.title, a.format = library.FilenameTitle(a.st.Name), formatPDF
 	if err := os.MkdirAll(s.filesDir(), 0o700); err != nil {
 		return nil, errs.Disk.Wrap(err)
 	}
@@ -302,7 +329,9 @@ func (s *Service) Adopt(uploadID string) (*Adopted, error) {
 // The same file already in the course is refused as a duplicate, unless
 // reuse (a sheet): then that material is the one (a sheet uploaded again),
 // and its id is returned in place of the new one; a new sheet is pinned
-// under Materials.
+// under Materials. A web address the course already has is that material,
+// moved to what the address gives now (D4); when that is what it had, it is
+// a duplicate too.
 func (a *Adopted) Insert(ctx context.Context, tx *sql.Tx, courseID string, reuse bool) (string, error) {
 	a.reused = false
 	var course bool
@@ -312,13 +341,23 @@ func (a *Adopted) Insert(ctx context.Context, tx *sql.Tx, courseID string, reuse
 	if !course {
 		return "", errs.Gone.New("thing", "course")
 	}
+	if known, err := a.known(ctx, tx, courseID); err != nil {
+		return "", err
+	} else if known != "" {
+		err := a.Replace(ctx, tx, known)
+		if !errors.Is(err, action.ErrUnchanged) {
+			return known, err
+		}
+	}
 	var have, title string
 	err := tx.QueryRowContext(ctx, `SELECT m.id, `+store.MaterialTitle+` FROM materials m JOIN versions v ON v.id = m.version_id
 		WHERE m.course_id = ? AND v.file_hash = ? AND m.removed_at = ''`, courseID, a.st.Hash).Scan(&have, &title)
 	switch {
 	case err == nil && reuse:
 		a.reused = true
-		return have, nil
+		// The same sheet, now with an address: it can be checked again.
+		_, err := tx.ExecContext(ctx, `UPDATE materials SET url = ? WHERE id = ? AND url = '' AND ? != ''`, a.url, have, a.url)
+		return have, errs.Database.Of(err)
 	case err == nil:
 		return "", duplicate.New("title", title).About(have)
 	case !errors.Is(err, sql.ErrNoRows):
@@ -329,8 +368,8 @@ func (a *Adopted) Insert(ctx context.Context, tx *sql.Tx, courseID string, reuse
 	// The material names its version from the start, in the row it is
 	// created with: an Undo of the add hides it and leaves the name, so a
 	// removed material stays readable.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO materials (id, course_id, version_id, textbook_set, added_at) VALUES (?, ?, ?, ?, ?)`,
-		a.ID, courseID, a.VersionID, reuse, db.Now()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO materials (id, course_id, version_id, url, textbook_set, added_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		a.ID, courseID, a.VersionID, a.url, reuse, db.Now()); err != nil {
 		return "", errs.Database.Wrap(err)
 	}
 	return a.ID, a.insertVersion(ctx, tx, a.ID, "")
@@ -342,9 +381,9 @@ func (a *Adopted) Insert(ctx context.Context, tx *sql.Tx, courseID string, reuse
 // replaces until its own detection runs.
 func (a *Adopted) insertVersion(ctx context.Context, tx *sql.Tx, materialID, replaces string) error {
 	// Named for its file until its pages say better.
-	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (id, material_id, file_hash, title, textbook, problems, added_at)
-		SELECT ?1, ?2, ?3, ?4, coalesce(max(textbook), 0), coalesce(max(problems), 'null'), ?5 FROM versions WHERE id = ?6`,
-		a.VersionID, materialID, a.st.Hash, library.FilenameTitle(a.st.Name), db.Now(), replaces); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (id, material_id, file_hash, title, format, textbook, problems, added_at)
+		SELECT ?1, ?2, ?3, ?4, ?5, coalesce(max(textbook), 0), coalesce(max(problems), 'null'), ?6 FROM versions WHERE id = ?7`,
+		a.VersionID, materialID, a.st.Hash, a.title, a.format, db.Now(), replaces); err != nil {
 		return errs.Database.Wrap(err)
 	}
 	if replaces != "" {
@@ -358,20 +397,30 @@ func (a *Adopted) insertVersion(ctx context.Context, tx *sql.Tx, materialID, rep
 	return a.s.c.Runner.Start(ctx, tx, change.ResourceVersion, a.VersionID)
 }
 
-// Name is the upload's own file name.
-func (a *Adopted) Name() string { return a.st.Name }
+// Name is what it came as: the upload's own file name, or the web address.
+func (a *Adopted) Name() string {
+	if a.url != "" {
+		return a.url
+	}
+	return a.st.Name
+}
 
 // Settle finishes after the write: a failed write puts the upload back to
 // add again, a file already there drops the copy, and a new one is read in.
 func (a *Adopted) Settle(err error) {
 	switch {
+	case err != nil && a.upload == "":
+		cleanup.Remove(a.s.path(a.VersionID))
+		return
 	case err != nil:
 		cleanup.Log("material: put an upload back", os.Rename(a.s.path(a.VersionID), a.s.staged(a.upload)))
 		return
 	case a.reused:
 		cleanup.Remove(a.s.path(a.VersionID))
 	}
-	cleanup.Remove(a.s.stagedMeta(a.upload))
+	if a.upload != "" {
+		cleanup.Remove(a.s.stagedMeta(a.upload))
+	}
 	if a.s.c.Runner != nil {
 		a.s.c.Runner.Wake()
 	}
@@ -454,13 +503,14 @@ type row struct {
 	// named is the version's own title, what the material shows unless
 	// renamed.
 	named     string
+	format    string
 	pagesRead int
 }
 
 // columns read a material m with a version v; the seq is the higher of the
 // two, as a version's change echoes to its material.
 const columns = `m.id, max(m.seq, v.seq), m.course_id, ` + store.MaterialTitle + `, v.id, v.page_count, v.aspect, v.page_runs, v.problems, ` + store.MaterialTextbook + `,
-	v.pages_read, m.added_at, m.removed_at, v.kind, v.page_width, v.title`
+	v.pages_read, m.added_at, m.removed_at, v.kind, v.page_width, v.title, v.format, m.url`
 
 // withVersion joins each material to its current version.
 const withVersion = ` FROM materials m JOIN versions v ON v.id = m.version_id`
@@ -469,9 +519,13 @@ func scanRow(sc interface{ Scan(...any) error }) (row, error) {
 	var r row
 	var runs, problems string
 	err := sc.Scan(&r.ID, &r.Seq, &r.CourseID, &r.Title, &r.VersionID, &r.PageCount, &r.Aspect, &runs, &problems, &r.Textbook,
-		&r.pagesRead, &r.AddedAt, &r.RemovedAt, &r.Kind, &r.PageWidth, &r.named)
+		&r.pagesRead, &r.AddedAt, &r.RemovedAt, &r.Kind, &r.PageWidth, &r.named, &r.format, &r.URL)
 	if err != nil {
 		return row{}, err
+	}
+	r.Origin = OriginUpload
+	if r.URL != "" {
+		r.Origin = OriginWeb
 	}
 	r.PageRuns = []pagenum.Run{}
 	if err := json.Unmarshal([]byte(runs), &r.PageRuns); err != nil {

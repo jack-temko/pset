@@ -31,6 +31,7 @@ import (
 	"github.com/jackt/pset/internal/step"
 	"github.com/jackt/pset/internal/store"
 	"github.com/jackt/pset/internal/testx"
+	"github.com/jackt/pset/internal/webpage"
 )
 
 var bg = context.Background()
@@ -98,6 +99,7 @@ func newEnv(t *testing.T) *env {
 	e.svc = New(Config{
 		Store: s, Actions: e.c, Runner: e.r, DataDir: dir, Tools: tools,
 		ChatModel: "fake-chat", Embed: embed.Embed, EmbedModel: "fake-embed",
+		Web: webpage.Fetcher{Private: true},
 	})
 	return e
 }

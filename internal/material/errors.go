@@ -31,6 +31,14 @@ var (
 		Fix:    "Choose the file again.",
 		Status: http.StatusNotFound,
 	})
+	noAddress = errs.Define(errs.Entry{
+		ID:     "material.no_address",
+		Kind:   errs.KindCant,
+		What:   "{title} has no web address to check.",
+		Why:    "It was uploaded, not added from the web.",
+		Fix:    "Upload a new version instead.",
+		Status: http.StatusConflict,
+	})
 	titleEmpty = errs.Define(errs.Entry{
 		ID:    "material.title_empty",
 		Kind:  errs.KindYourInput,

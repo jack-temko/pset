@@ -243,6 +243,13 @@ sheets; then web pages as text materials.
   HTML; D8); a check that finds nothing usable changes nothing (D9); the review
   compares with what each set last accepted from its sheet (D10); HTML keeps its
   table headers (D11). Refresh only when the student asks.
+- **Web pages as materials** (2026-12-25, branch `web-page-materials`): D8, D9 and
+  D11. `read.start` and `material.add` take a `url`; `material.check {id}` checks a
+  web material again; `read.check {sheetId, uploadId?, setId?}` checks a sheet again
+  (its address, or a new upload of it) and reads what changed, in one undoable
+  action. `read.start` is undoable now, since it may move a sheet to a new version.
+  The fetch, its limits and the text are `internal/webpage`. The review against what
+  each set accepted (D10) is the next branch, `sheet-review`.
 - **Decided for 5b** (Jack, 2026-12-02): a problem that builds on an earlier one is
   found by rules, then search, with no model call: a label no textbook has
   ("3.12") matches an earlier set's problem with it, newest first; text naming a

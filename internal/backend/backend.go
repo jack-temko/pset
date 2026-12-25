@@ -20,6 +20,7 @@ import (
 	"github.com/jackt/pset/internal/spend"
 	"github.com/jackt/pset/internal/store"
 	"github.com/jackt/pset/internal/study"
+	"github.com/jackt/pset/internal/webpage"
 	"github.com/jackt/pset/internal/work"
 )
 
@@ -36,6 +37,9 @@ type Options struct {
 	// alone.
 	Embed      func(ctx context.Context, texts []string) ([][]float32, error)
 	EmbedModel string
+	// Web opens the web addresses materials come from; its zero value is the
+	// app's.
+	Web webpage.Fetcher
 	// Ollama is what health checks the search model on; nil checks none.
 	Ollama health.Ollama
 	// LookPath finds a program, for health; exec.LookPath when nil.
@@ -76,7 +80,7 @@ func New(s *store.Store, o Options) *Backend {
 		Courses: course.New(s, c),
 		Materials: material.New(material.Config{
 			Store: s, Actions: c, Runner: o.Runner, DataDir: o.DataDir, Tools: o.Tools,
-			ChatModel: o.ChatModel, Embed: o.Embed, EmbedModel: o.EmbedModel,
+			ChatModel: o.ChatModel, Embed: o.Embed, EmbedModel: o.EmbedModel, Web: o.Web,
 		}),
 		Incidents: incident.New(s, c, o.Runner),
 		Places:    place.New(s),

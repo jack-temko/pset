@@ -63,6 +63,9 @@ type Seed struct {
 	// under Textbooks is a real change; UploadID a PDF staged and not yet
 	// added.
 	MaterialID, UploadID string
+	// WebMaterialID is a material from a web address that gives something
+	// new now.
+	WebMaterialID string
 	// IncidentID is an open incident, a step's own.
 	IncidentID string
 	// SetID is a set in the course, QuestionID a question in it, with a

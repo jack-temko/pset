@@ -19,7 +19,9 @@ import (
 	"github.com/jackt/pset/internal/change"
 	"github.com/jackt/pset/internal/cleanup"
 	"github.com/jackt/pset/internal/db"
+	"github.com/jackt/pset/internal/httpx"
 	"github.com/jackt/pset/internal/store"
+	"github.com/jackt/pset/internal/webpage"
 )
 
 // world is a fresh store with one of everything the catalog's actions act
@@ -31,7 +33,11 @@ func world(t *testing.T) (*store.Store, *action.Catalog, action.Seed) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanup.Close(s.DB) })
-	seed := action.Seed{CourseID: "c1", MaterialID: "m1", IncidentID: "INC001", SetID: "s1", QuestionID: "q1", ReadID: "rd1", VersionID: "v1", MemoryID: "y1"}
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		httpx.Write(w, []byte("<h1>Homework</h1><p>2.1 #4, 7 and 12, due Friday, on paper, in class.</p>"))
+	}))
+	t.Cleanup(page.Close)
+	seed := action.Seed{CourseID: "c1", MaterialID: "m1", WebMaterialID: "m2", IncidentID: "INC001", SetID: "s1", QuestionID: "q1", ReadID: "rd1", VersionID: "v1", MemoryID: "y1"}
 	if err := s.Write(context.Background(), change.ActorPSet, "", func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO courses (id, name, created_at) VALUES (?, 'ECE 210', ?)`, seed.CourseID, db.Now()); err != nil {
 			return err
@@ -42,6 +48,14 @@ func world(t *testing.T) (*store.Store, *action.Catalog, action.Seed) {
 		}
 		if _, err := tx.Exec(`INSERT INTO versions (id, material_id, file_hash, title, page_count, added_at) VALUES ('v1', ?, 'h1', 'Oppenheim', 200, ?)`,
 			seed.MaterialID, db.Now()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO materials (id, course_id, version_id, url, added_at) VALUES (?, ?, 'v2', ?, ?)`,
+			seed.WebMaterialID, seed.CourseID, page.URL, db.Now()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO versions (id, material_id, file_hash, title, format, added_at) VALUES ('v2', ?, 'h2', 'Homework', 'html', ?)`,
+			seed.WebMaterialID, db.Now()); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(`INSERT INTO sets (id, course_id, title, created_at) VALUES (?, ?, 'Problem set 4', ?)`,
@@ -67,7 +81,7 @@ func world(t *testing.T) (*store.Store, *action.Catalog, action.Seed) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	b := New(s, Options{DataDir: t.TempDir()})
+	b := New(s, Options{DataDir: t.TempDir(), Web: webpage.Fetcher{Private: true}})
 	f, err := os.Open(filepath.Join("..", "..", "testdata", "sample-digital.pdf"))
 	if err != nil {
 		t.Fatal(err)
@@ -300,7 +314,7 @@ func TestARemovalCountsAndUndoSaysWhatStillHides(t *testing.T) {
 		return done
 	}
 	removedCourse := run("course.remove", map[string]string{"id": seed.CourseID})
-	if want := []action.Took{{Kind: change.ResourceMaterial, N: 1}, {Kind: change.ResourceSet, N: 1}, {Kind: change.ResourceMemory, N: 1}}; !reflect.DeepEqual(removedCourse.Took, want) {
+	if want := []action.Took{{Kind: change.ResourceMaterial, N: 2}, {Kind: change.ResourceSet, N: 1}, {Kind: change.ResourceMemory, N: 1}}; !reflect.DeepEqual(removedCourse.Took, want) {
 		t.Fatalf("removing the course took %+v, want %+v", removedCourse.Took, want)
 	}
 	if _, err := c.Undo(ctx, removedCourse.Action, false); err != nil {
@@ -312,8 +326,8 @@ func TestARemovalCountsAndUndoSaysWhatStillHides(t *testing.T) {
 	if len(removedMaterial.Took) != 0 {
 		t.Fatalf("a material took %+v", removedMaterial.Took)
 	}
-	if again := run("course.remove", map[string]string{"id": seed.CourseID}); !reflect.DeepEqual(again.Took, []action.Took{{Kind: change.ResourceSet, N: 1}, {Kind: change.ResourceMemory, N: 1}}) {
-		t.Fatalf("a course whose material is removed on its own took %+v, want its set and memory alone", again.Took)
+	if again := run("course.remove", map[string]string{"id": seed.CourseID}); !reflect.DeepEqual(again.Took, []action.Took{{Kind: change.ResourceMaterial, N: 1}, {Kind: change.ResourceSet, N: 1}, {Kind: change.ResourceMemory, N: 1}}) {
+		t.Fatalf("a course whose material is removed on its own took %+v, want its other material, its set and memory", again.Took)
 	}
 	u, err := c.Undo(ctx, removedMaterial.Action, false)
 	if err != nil {

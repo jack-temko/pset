@@ -6,6 +6,17 @@ import (
 	"github.com/jackt/pset/internal/step"
 )
 
+// Origin is where a material came from.
+type Origin string
+
+const (
+	// OriginUpload is a file the student uploaded.
+	OriginUpload Origin = "upload"
+	// OriginWeb is a web address, which can be checked again
+	// (material.check).
+	OriginWeb Origin = "web"
+)
+
 // Material is a document with pages in one course, as the course screen
 // lists it and the material pane shows it. Page numbers on the wire are PDF
 // pages; PageRuns turns them into printed ones.
@@ -19,6 +30,11 @@ type Material struct {
 	// Title is its name as the student sees it: the file's own title, until
 	// the student renames it.
 	Title string `json:"title"`
+	// Origin is where it came from. A web page has pages like any other
+	// material; only its address, and checking it again, set it apart.
+	Origin Origin `json:"origin"`
+	// URL is the web address it came from; absent for an upload.
+	URL string `json:"url,omitempty"`
 	// VersionID is its current version: the file its pages, contents and
 	// steps are of. Its page images are served by version, so a newer version
 	// never shows under an old find (GET /api/versions/{id}/pages/{n}/image).
@@ -108,11 +124,20 @@ type Upload struct {
 
 // The material actions' inputs (internal/action).
 type (
-	// Add adds a staged upload to a course as a material, and starts
-	// reading it in.
+	// Add adds a staged upload, or a web address (a page or a PDF), to a
+	// course as a material, and starts reading it in: one of UploadID and
+	// URL. An address the course already has is that material, moved to what
+	// the address gives now.
 	Add struct {
 		CourseID string `json:"courseId"`
-		UploadID string `json:"uploadId"`
+		UploadID string `json:"uploadId,omitempty"`
+		URL      string `json:"url,omitempty"`
+	}
+	// Check opens a web material's address again, and makes what it gives
+	// now the material's current version. When nothing changed, nothing does,
+	// and the reply names nothing.
+	Check struct {
+		ID string `json:"id"`
 	}
 	// NewVersion makes a staged upload the material's current version: a
 	// corrected sheet or a new edition. What was found on the version before

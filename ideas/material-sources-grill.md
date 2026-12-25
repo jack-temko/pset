@@ -69,6 +69,15 @@ Separate blob and source tables, content-addressed storage, text-quote anchors a
 
 ## Reversals
 
+- **The wire, as built** (2026-12-25): `material.refresh {id, uploadId?}` is two
+  actions, since they are two buttons with their own words: `material.version {id,
+  uploadId}` (built with D7) and `material.check {id}`. A sheet has `read.check
+  {sheetId, uploadId?, setId?}`, which adds the version and its review in one write,
+  so one Undo takes both back.
+- **The `Source` interface** (D1) is a function that brings a file in
+  (`material.Bring`), from an upload or an address: with D8's split there is nothing
+  else for each origin to answer.
+
 ## Disagreements
 
 ## Frontier

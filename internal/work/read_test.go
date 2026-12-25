@@ -22,6 +22,7 @@ import (
 	"github.com/jackt/pset/internal/runner"
 	"github.com/jackt/pset/internal/step"
 	"github.com/jackt/pset/internal/store"
+	"github.com/jackt/pset/internal/webpage"
 )
 
 // sheetReply is the model's reading of a sheet: two dates, a textbook line
@@ -77,7 +78,7 @@ func newIdleReadEnv(t *testing.T) *readEnv {
 		return llmtest.Reply{Text: "{}"}
 	})
 	e.r = runner.New(s, runner.Options{Key: func(context.Context) (string, error) { return "test", nil }, BaseURL: e.model.URL, DataDir: dir})
-	e.mats = material.New(material.Config{Store: s, Actions: e.c, Runner: e.r, DataDir: dir, Tools: library.LiveTools(), ChatModel: "fake-chat"})
+	e.mats = material.New(material.Config{Store: s, Actions: e.c, Runner: e.r, DataDir: dir, Tools: library.LiveTools(), ChatModel: "fake-chat", Web: webpage.Fetcher{Private: true}})
 	e.svc = New(Config{Store: s, Actions: e.c, Runner: e.r, Materials: e.mats})
 	style := `{"form":"section","where":"chapter"}`
 	e.write(`INSERT INTO courses (id, name, created_at) VALUES ('c1', 'MATH 285', ?)`, db.Now())
@@ -152,8 +153,8 @@ func (e *readEnv) waitRead(id string) Read {
 func TestASheetIsKeptAndReadOut(t *testing.T) {
 	e := newReadEnv(t)
 	done := e.must("read.start", StartRead{CourseID: "c1", UploadID: e.upload()})
-	if done.Action != "" {
-		t.Fatal("starting a read can be undone; it is dismissed instead")
+	if done.Action == "" {
+		t.Fatal("starting a read gave nothing to undo")
 	}
 	r := e.waitRead(done.ID)
 	if r.SheetID == "" || r.Source != "assignment-3.pdf" || r.Assignment == nil {
