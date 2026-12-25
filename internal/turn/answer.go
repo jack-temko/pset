@@ -188,9 +188,9 @@ func (a *answer) step(ctx context.Context, label string, running bool) {
 }
 
 func (a *answer) remembered(ctx context.Context, m remember.Memory, action string) {
-	r := Remembered{MemoryID: m.ID, Text: m.Text, Action: action}
-	// Corrected again in the same answer, it is one row, which takes back
-	// the last of the two.
+	r := Remembered{MemoryID: m.ID, Text: m.Text, Forgotten: m.RemovedAt != "", Action: action}
+	// Corrected or forgotten again in the same answer, it is one row, which
+	// takes back the last of the two.
 	if i := slices.IndexFunc(a.t.Remembered, func(old Remembered) bool { return old.MemoryID == m.ID }); i >= 0 {
 		a.t.Remembered[i] = r
 	} else {
