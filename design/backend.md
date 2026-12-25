@@ -813,7 +813,9 @@ its three newest assignments with their problems, the newest four Ask questions,
 and the model calls of what it holds, so usage dialogs and lines show; no
 memories, activity, sheets being read, saved places, incidents, log or API key.
 What it leaves out it marks removed long ago and hands to the store's own purge,
-so nothing is left behind of what went. `make test-library` makes it from his
+so nothing is left behind of what went. Steps that were not done are left stopped,
+so a copy opened with a key calls no model until asked. A library with no courses
+is refused. `make test-library` makes it from his
 library, which it only reads; `make seed` copies it into `.dev/data` (PDFs and
 renders hardlinked), and `try.sh start` does the same for an empty worktree.
 
