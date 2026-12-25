@@ -71,3 +71,42 @@ func TestAnEditIsChecked(t *testing.T) {
 		t.Fatal("an edit that changes nothing can be undone")
 	}
 }
+
+// A problem not found is found once its reference is corrected, its
+// failure put away; undone, it is looked for as it was, and fails again.
+func TestCorrectingAProblemNotFoundFindsIt(t *testing.T) {
+	e := newFindEnv(t)
+	setID, qs := e.set("HW 1", "1", "Boil the kettle problem")
+	if got := e.settle(qs[0]); got != "failed" {
+		t.Fatalf("the kettle find ended %s", got)
+	}
+	fixed := e.must("question.edit", QuestionEdit{ID: qs[0], Text: "Problem 2.4", Find: true})
+	if got := e.settle(qs[0]); got != "done" {
+		t.Fatalf("after the edit the find ended %s", got)
+	}
+	var open int
+	if err := e.s.DB.QueryRow(`SELECT count(*) FROM incidents WHERE state = 'open'`).Scan(&open); err != nil || open != 0 {
+		t.Fatalf("%d incidents still open (%v)", open, err)
+	}
+	if f := e.find(setID, qs[0]); f.VersionID != "v1" {
+		t.Fatalf("the find: %+v", f)
+	}
+	if _, err := e.c.Undo(bg, fixed.Action, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.settle(qs[0]); got != "failed" {
+		t.Fatalf("after the undo the find ended %s", got)
+	}
+}
+
+// A reference's notes come with it when it is edited in.
+func TestAnEditedReferenceKeepsItsNotes(t *testing.T) {
+	e := newFindEnv(t)
+	setID, qs := e.set("HW 1", "1", "Problem 2.4")
+	e.settle(qs[0])
+	e.must("question.edit", QuestionEdit{ID: qs[0], Text: "2.4 (only part c)", Find: true})
+	d, err := e.svc.Detail(bg, setID)
+	if err != nil || len(d.Questions[0].Notes) != 1 {
+		t.Fatalf("notes %+v (%v)", d.Questions[0].Notes, err)
+	}
+}

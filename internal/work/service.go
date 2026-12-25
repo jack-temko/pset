@@ -609,7 +609,17 @@ func (s *Service) editQuestion(ctx context.Context, do *action.Do, in QuestionEd
 		if cur == next {
 			return "", nil, nil
 		}
-		return "text = ?, label = ?, find = ?, pin_page = ?", []any{qs[0].text, qs[0].label, qs[0].find, pin}, nil
+		set, args := "text = ?, label = ?, find = ?, pin_page = ?", []any{qs[0].text, qs[0].label, qs[0].find, pin}
+		// A reference carrying the professor's notes ("2.4 (only part c)")
+		// says them, as it does when added; otherwise the notes stay.
+		if len(qs[0].notes) > 0 {
+			notes, err := json.Marshal(runLists(fitNotes(qs[0].notes)))
+			if err != nil {
+				return "", nil, errs.Data.Wrap(err)
+			}
+			set, args = set+", notes = ?", append(args, string(notes))
+		}
+		return set, args, nil
 	})
 }
 
