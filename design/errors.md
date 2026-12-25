@@ -4,7 +4,7 @@
 
 Every error PSet can show. An id is stable; the words are read from the catalog when shown. How to add one, and how a chain of errors is composed, is in `design/backend.md`, Errors.
 
-179 entries.
+181 entries.
 
 | Id | What | Why | Fix | Action | Scope | Owner |
 |---|---|---|---|---|---|---|
@@ -31,6 +31,8 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `condition.scan_reader` | PSet can't read scanned pages on this computer. | Tesseract, the program PSet reads scans with, isn't installed. | Install Tesseract (Settings shows how), then try again. | `open_settings` | inline | condition |
 | `course.name_empty` | Give the course a name. |  |  |  | field | course |
 | `course.name_too_long` | Keep it under {max} characters. |  |  |  | field | course |
+| `day.bad_since` | Say which day to start from, as YYYY-MM-DD. |  |  |  | field | day |
+| `day.bad_zone` | There's no time zone called {zone}. |  |  |  | field | day |
 | `embed.failed` | Ollama couldn't build the book's search. | Ollama answered with an error. It may be out of memory or missing its model. | Settings, under Health, says how to check it, then try again. | `open_settings` | inline | llm |
 | `embed.model_missing` | Ollama doesn't have {model} yet. | PSet searches your materials with it, and Ollama hasn't downloaded it. | Download it from Settings, under Health (about 270 MB). | `open_settings` | inline | health |
 | `embed.unreachable` | PSet couldn't reach Ollama. | Ollama searches your books, and it isn't running or isn't answering. | Settings, under Health, says how to start it. | `open_settings` | inline | llm |

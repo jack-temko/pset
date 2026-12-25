@@ -25,6 +25,8 @@ export type ErrorId =
   | "condition.scan_reader"
   | "course.name_empty"
   | "course.name_too_long"
+  | "day.bad_since"
+  | "day.bad_zone"
   | "embed.failed"
   | "embed.model_missing"
   | "embed.unreachable"
@@ -364,6 +366,18 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     scope: "field",
     status: 422,
     owner: "course",
+  },
+  "day.bad_since": {
+    what: "Say which day to start from, as YYYY-MM-DD.",
+    scope: "field",
+    status: 422,
+    owner: "day",
+  },
+  "day.bad_zone": {
+    what: "There's no time zone called {zone}.",
+    scope: "field",
+    status: 422,
+    owner: "day",
   },
   "embed.failed": {
     what: "Ollama couldn't build the book's search.",

@@ -53,6 +53,11 @@ export interface Set {
    */
   done: number /* int */;
   /**
+   * FinishedAt is when the last problem was marked done (RFC 3339); absent
+   * while one is not, or there are none.
+   */
+  finishedAt?: string;
+  /**
    * Bar is one entry per question, in order, for the set's progress bar.
    * Never null.
    */
