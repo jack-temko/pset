@@ -32,6 +32,8 @@ step makes lives in its own table.
 - **Out of date.** `Changed(subject)` re-hashes its done steps: an eager step
   whose inputs changed runs again, a lazy one goes `out_of_date` until asked. A
   step that finishes checks again, in case its inputs moved while it ran.
+  What read its last output is put back just before it is done, so a step after
+  both never starts on one made from what is gone.
   `Touched(things...)` is `Changed` for each thing and every thing that owns it,
   by the store's dependency map (`Store.Owners`: a question, its set, its
   course), each once: what is built from what a thing owns (a set's ranking,
