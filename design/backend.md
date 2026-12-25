@@ -445,8 +445,10 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   the document at each finished block, as PSet, so the log carries it too. A
   save is per block, never per word, which is what a page that missed the stream
   reads. A block event at an index ends the document there: what the page holds
-  from that index on is from an earlier try. A document written again keeps its
-  old blocks until the new one's first is whole, and keeps them if none comes.
+  from that index on is from an earlier try. When one is
+  written again, the blocks already saved stay, and nothing new is sent, until the
+  new document has a whole block that could be read (not one kept as its source),
+  and a round given up, or an end before that, leaves or puts back what was there.
   Its model rounds are saved with it until it is done, never sent to the page.
 
 - **Editing a problem** (`question.edit`, track 5b): its text, whether it is

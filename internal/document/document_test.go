@@ -20,6 +20,7 @@ import (
 	"github.com/jackt/pset/internal/doc"
 	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/store"
+	"github.com/jackt/pset/internal/testx"
 )
 
 type env struct {
@@ -206,12 +207,109 @@ func TestAGuideWrittenAgainReplacesTheOldOnceThereIsSomething(t *testing.T) {
 	e.is(id, StateWriting, "hint")
 	// What a round said before it reached for a tool is not the guide.
 	w.Reset()
-	e.is(id, StateWriting, "")
+	e.is(id, StateDone, "hint para answer")
 	w.Feed(hint + answer)
 	if err := w.Stop(); err != nil {
 		t.Fatal(err)
 	}
 	e.is(id, StateStopped, "hint answer")
+}
+
+// A rewrite that ends with nothing worth keeping leaves the old guide as it
+// was, and sends the page nothing of its own; one with a block that could be
+// read replaces it.
+func TestAnOldGuideStaysUntilThereIsSomethingToReplaceIt(t *testing.T) {
+	const cut = `{"type":"hint","text":"Sta`
+	for name, c := range map[string]struct {
+		write  func(t *testing.T, w *Writer, cancel func())
+		state  State
+		blocks string
+		silent bool
+	}{
+		"cut inside its first block": {func(_ *testing.T, w *Writer, cancel func()) {
+			w.Feed(cut)
+			cancel()
+			w.Finish()
+		}, StateDone, "hint para answer", true},
+		"stopped after a first block that can't be read": {func(t *testing.T, w *Writer, _ func()) {
+			w.Feed(cut)
+			w.Finish()
+			testx.Check(t, w.Stop())
+		}, StateDone, "hint para answer", true},
+		"a hint, then a tool call that fails": {func(t *testing.T, w *Writer, _ func()) {
+			w.Feed(hint)
+			w.Reset()
+			testx.Check(t, w.Stop())
+		}, StateDone, "hint para answer", false},
+		"done with nothing": {func(t *testing.T, w *Writer, _ func()) {
+			testx.Check(t, w.Done())
+		}, StateDone, "hint para answer", true},
+		"done with only its source": {func(t *testing.T, w *Writer, _ func()) {
+			w.Feed(cut)
+			w.Finish()
+			testx.Check(t, w.Done())
+		}, StateDone, "hint para answer", true},
+		"a hint, a tool call, then a whole guide": {func(t *testing.T, w *Writer, _ func()) {
+			w.Feed(hint)
+			w.Reset()
+			w.Feed(hint + answer)
+			testx.Check(t, w.Done())
+		}, StateDone, "hint answer", false},
+		"cut inside its second block": {func(_ *testing.T, w *Writer, cancel func()) {
+			w.Feed(hint + cut)
+			cancel()
+			w.Finish()
+		}, StateWriting, "hint raw", false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := newEnv(t)
+			id := e.create(change.ResourceQuestion, "q1")
+			w := e.Write(context.Background(), id, doc.Options{Mode: doc.Guide})
+			w.Feed(hint + para + answer)
+			testx.Check(t, w.Done())
+			testx.Check(t, e.Set(context.Background(), id, StateDone, w.Blocks(), []int{1}))
+			testx.Check(t, e.SaveRounds(context.Background(), id, []string{"looked up page 4"}))
+			seq := e.get(id).Seq
+
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			c.write(t, e.Write(ctx, id, doc.Options{Mode: doc.Guide}), cancel)
+			e.is(id, c.state, c.blocks)
+			d := e.get(id)
+			if kept := c.blocks == "hint para answer"; kept != (len(d.Corrected) == 1) {
+				t.Fatalf("corrected %v", d.Corrected)
+			}
+			if c.silent && d.Seq != seq {
+				t.Fatalf("the document changed, from %d to %d", seq, d.Seq)
+			}
+		})
+	}
+}
+
+// What a rewrite says before it has a block to show is not sent: the page
+// still shows the old guide. Its rounds outlast a Reset.
+func TestARewriteIsSentFromItsFirstWholeBlock(t *testing.T) {
+	e := newEnv(t)
+	id := e.create(change.ResourceQuestion, "q1")
+	w := e.Write(context.Background(), id, doc.Options{Mode: doc.Guide})
+	w.Feed(hint + para + answer)
+	testx.Check(t, w.Done())
+	next := e.page()
+	w = e.Write(context.Background(), id, doc.Options{Mode: doc.Guide})
+	w.Feed(hint)
+	testx.Check(t, e.SaveRounds(context.Background(), id, []string{"looked up page 4"}))
+	w.Reset()
+	var rounds []string
+	if err := e.Rounds(context.Background(), id, &rounds); err != nil || len(rounds) != 1 {
+		t.Fatalf("after a Reset the rounds are %v (%v)", rounds, err)
+	}
+	w.Feed(para)
+	w.Feed(answer)
+	// The first block said to be started is the second: the first came whole.
+	var at change.BlockStart
+	if err := json.Unmarshal(next(change.EventBlockStart), &at); err != nil || at.Index != 1 || at.Type != "answer" {
+		t.Fatalf("the first block started is %+v (%v)", at, err)
+	}
 }
 
 // A document that failed before a word of it is stopped, not being written
