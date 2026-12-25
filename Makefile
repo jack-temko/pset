@@ -12,7 +12,7 @@ gen:
 	go run ./tools/errcatalog
 	go run ./tools/actioncatalog
 
-# The test library: a read-only snapshot of Jack's books and a sample of his
+# The test library: a read-only snapshot of Jack's courses and a sample of his
 # homework at ~/.local/share/pset-test-library, with no key. `make test-library`
 # refreshes it (Jack runs it, or an agent with his OK); `make seed` copies it
 # into this worktree's .dev/data, which must not have a library yet.

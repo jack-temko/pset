@@ -4,6 +4,9 @@
 
 Done. The spec is in `design/backend.md` (Settings and data, "The test library").
 
+On the new store since 2026-12-25: it now snapshots `store.db` and `materials/`,
+by course. Below is the plan as first built, on the old database.
+
 ## Information
 
 **Why.** Agents testing PSet (`try.sh`, `make jumps`, `make dev` in a worktree) start

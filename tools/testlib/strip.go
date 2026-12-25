@@ -11,30 +11,30 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 
+	"github.com/jackt/pset/internal/change"
 	"github.com/jackt/pset/internal/cleanup"
+	"github.com/jackt/pset/internal/store"
 )
 
-// setsPerBook is how many homework sets the snapshot keeps for each book.
-const setsPerBook = 3
+// setsPerCourse and turnsPerCourse are how many of each course's assignments
+// and Ask questions the snapshot keeps, the newest.
+const (
+	setsPerCourse  = 3
+	turnsPerCourse = 4
+)
 
-// dropped are the tables the snapshot empties. A table a later migration
-// removed is skipped, so the list may name more than a given library has.
-var dropped = []string{
-	"assignment_reads", "memories", "study", "heartbeats", "forgotten", "jobs",
-}
+// dropped are the tables the snapshot empties.
+var dropped = []string{"memories", "reads", "study", "places", "incidents", "actions", "changes", "change_ctx"}
 
 // kept are the tables the snapshot keeps (pages_fts and its shadow tables
 // with them). Check refuses any table in neither list, so a table a new
 // migration adds stops the snapshot until someone decides what to do with it.
 var kept = []string{
-	"books", "pages", "sections", "embeddings", "homework", "questions", "question_images",
-	"settings", "schema_migrations", "turns", "calls",
+	"courses", "materials", "versions", "pages", "embeddings", "sections", "sets", "questions", "finds", "readings",
+	"documents", "turns", "images", "conditions", "steps", "calls", "settings", "schema_migrations",
 }
-
-// turnsPerBook is how many Ask turns the snapshot keeps for each book: two
-// exchanges, enough for an answer with a usage line.
-const turnsPerBook = 4
 
 func isKept(name string) bool {
 	if strings.HasPrefix(name, "pages_fts") || strings.HasPrefix(name, "sqlite_") {
@@ -58,56 +58,64 @@ type queryer interface {
 	QueryRowContext(context.Context, string, ...any) *sql.Row
 }
 
-func hasTable(ctx context.Context, q queryer, name string) (bool, error) {
-	var n int
-	err := q.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = ?`, name).Scan(&n)
-	return n > 0, err
+// longAgo is when the snapshot says the things it drops were removed, so
+// the store's own purge takes them and all that is theirs.
+const longAgo = "2000-01-01T00:00:00.000000000Z"
+
+// pastNewest selects the ids of a table's rows past the newest n of each course.
+func pastNewest(table string, n int) string {
+	return fmt.Sprintf(`SELECT id FROM (
+		SELECT id, row_number() OVER (PARTITION BY course_id ORDER BY created_at DESC, id DESC) AS n FROM %s WHERE removed_at = ''
+	) WHERE n > %d`, table, n)
 }
 
-// inFlight are the states of a question a job is working on. The jobs are
-// not in the snapshot, so such a question would never finish.
-var inFlight = `('locating', 'reading', 'writing')`
-
 // Strip removes from an open copy of a library everything the test library
-// does not keep: the dropped tables, every homework set past the newest three
-// of its book, all but the newest four Ask turns of a book, the calls of
-// whatever else is gone, and every secret in settings. Questions caught
-// mid-step in a kept set go back to waiting, as the app puts them back on
-// shutdown. Foreign keys must be on, so a removed set takes its questions with
-// it. It returns the secret values it removed, for Check to look for; never
+// does not keep: the dropped tables, every assignment past the newest three
+// of its course, all but its newest four Ask questions, whatever the student
+// had removed, and every secret in settings. It marks them removed long ago
+// and runs the store's own purge, so what goes with a thing (its problems,
+// finds, guides, steps and calls) is what goes with it in the app. A step
+// that was not done starts over, as the incident it waited on is not kept.
+// It returns the secret values it removed, for Check to look for; never
 // print them.
 func Strip(ctx context.Context, d *sql.DB) ([]string, error) {
+	s := store.New(d)
+	marks := []string{
+		`UPDATE sets SET removed_at = '` + longAgo + `' WHERE id IN (` + pastNewest("sets", setsPerCourse) + `)`,
+		`UPDATE turns SET removed_at = '` + longAgo + `' WHERE id IN (` + pastNewest("turns", turnsPerCourse) + `)`,
+		`UPDATE memories SET removed_at = '` + longAgo + `'`,
+		`UPDATE reads SET removed_at = '` + longAgo + `'`,
+		`UPDATE places SET value = '{}'`,
+		`UPDATE incidents SET state = 'dismissed', resolved_at = '` + longAgo + `'`,
+		`UPDATE steps SET state = 'waiting', incident_id = '', attempts = 0, retry_at = '' WHERE state NOT IN ('done', 'out_of_date', 'not_asked')`,
+	}
+	for _, t := range []string{"courses", "materials", "sets", "questions", "finds", "readings", "turns"} {
+		marks = append(marks, `UPDATE `+t+` SET removed_at = '`+longAgo+`' WHERE removed_at != ''`)
+	}
+	if err := s.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+		for _, q := range marks {
+			if _, err := tx.ExecContext(ctx, q); err != nil {
+				return fmt.Errorf("%s: %w", q, err)
+			}
+		}
+		return nil
+	}); err != nil {
+		return nil, fmt.Errorf("mark what is not kept: %w", err)
+	}
+	if err := s.Purge(ctx, time.Now()); err != nil {
+		return nil, fmt.Errorf("purge: %w", err)
+	}
 	tx, err := d.BeginTx(ctx, nil)
 	if err != nil {
 		return nil, err
 	}
 	defer cleanup.Rollback(tx)
-	for _, t := range dropped {
-		ok, err := hasTable(ctx, tx, t)
-		if err != nil {
-			return nil, err
-		}
-		if !ok {
-			continue
-		}
+	// Kept by no thing, so the purge leaves them: time spent, and the log,
+	// which holds the words of what is gone.
+	for _, t := range []string{"study", "actions", "changes"} {
 		if _, err := tx.ExecContext(ctx, "DELETE FROM "+t); err != nil {
 			return nil, fmt.Errorf("empty %s: %w", t, err)
 		}
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM homework WHERE id NOT IN (`+keptSets+`)`); err != nil {
-		return nil, fmt.Errorf("drop old sets: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM turns WHERE id NOT IN (`+keptTurns+`)`); err != nil {
-		return nil, fmt.Errorf("drop old turns: %w", err)
-	}
-	if _, err := tx.ExecContext(ctx, `DELETE FROM calls WHERE NOT (`+callHeld+`)`); err != nil {
-		return nil, fmt.Errorf("drop calls: %w", err)
-	}
-	// What the app's waiting() does: found means located, else pending.
-	if _, err := tx.ExecContext(ctx, `UPDATE questions SET activity = '',
-		state = CASE WHEN page IS NOT NULL THEN 'located' ELSE 'pending' END
-		WHERE state IN `+inFlight); err != nil {
-		return nil, fmt.Errorf("reset questions: %w", err)
 	}
 	secrets, err := stripSecrets(ctx, tx)
 	if err != nil {
@@ -119,24 +127,6 @@ func Strip(ctx context.Context, d *sql.DB) ([]string, error) {
 	_, err = d.ExecContext(ctx, `VACUUM`)
 	return secrets, err
 }
-
-// keptSets selects the ids of the sets to keep: per book, the newest three.
-var keptSets = fmt.Sprintf(`SELECT id FROM (
-	SELECT id, row_number() OVER (PARTITION BY book_id ORDER BY created_at DESC, id DESC) AS n FROM homework
-) WHERE n <= %d`, setsPerBook)
-
-// keptTurns selects the ids of the turns to keep: per book, the newest four.
-var keptTurns = fmt.Sprintf(`SELECT id FROM (
-	SELECT id, row_number() OVER (PARTITION BY book_id ORDER BY created_at DESC, id DESC) AS n FROM turns
-) WHERE n <= %d`, turnsPerBook)
-
-// callHeld is true for a calls row whose subject the snapshot holds: a
-// question, set, turn or book it keeps. Any other subject (an assignment
-// read, a type this list does not know) is not held.
-const callHeld = `(subject_type = 'question' AND subject_id IN (SELECT id FROM questions))
-	OR (subject_type = 'set' AND subject_id IN (SELECT id FROM homework))
-	OR (subject_type = 'turn' AND subject_id IN (SELECT id FROM turns))
-	OR (subject_type = 'book' AND subject_id IN (SELECT id FROM books))`
 
 // secretWords mark a settings field as a secret by its name, wherever it
 // sits in a row (chat, embeddings or profile) and however deep, so an older
@@ -273,13 +263,12 @@ func stripSecrets(ctx context.Context, tx *sql.Tx) ([]string, error) {
 }
 
 // Check verifies a stripped library: d is its open database, file the path of
-// that database and dir the folder holding books/. It fails on a table the
-// snapshot has no decision about, a secret-named field left in settings, a row
-// in a dropped table, a book with more than three sets or four turns, a call
-// without its subject, a question without its set, a book without its PDF, and
-// any of the removed secrets (or a key-shaped "sk-" string) in the database
-// file's bytes. d must have no WAL pending, or
-// the file scan misses what is in it.
+// that database and dir the folder holding materials/. It fails on a table
+// the snapshot has no decision about, a secret-named field left in settings,
+// a row in a dropped table, a course with more than three assignments or four
+// questions, a step mid-way, a material's version without its PDF, and any of
+// the removed secrets (or a key-shaped "sk-" string) in the database file's
+// bytes. d must have no WAL pending, or the file scan misses what is in it.
 func Check(ctx context.Context, d *sql.DB, dir, file string, secrets []string) error {
 	var errs []error
 	fail := func(format string, a ...any) { errs = append(errs, fmt.Errorf(format, a...)) }
@@ -316,67 +305,44 @@ func Check(ctx context.Context, d *sql.DB, dir, file string, secrets []string) e
 		}
 	}
 
-	var n int
-	for _, t := range dropped {
-		ok, err := hasTable(ctx, d, t)
-		if err != nil {
-			return err
-		}
-		if !ok {
-			continue
-		}
-		if err := d.QueryRowContext(ctx, "SELECT count(*) FROM "+t).Scan(&n); err != nil {
+	none := func(q, format string, args ...any) error {
+		var n int
+		if err := d.QueryRowContext(ctx, q).Scan(&n); err != nil {
 			return err
 		}
 		if n > 0 {
-			fail("%s has %d rows", t, n)
+			fail("%d "+format, append([]any{n}, args...)...)
+		}
+		return nil
+	}
+	for _, t := range dropped {
+		if err := none("SELECT count(*) FROM "+t, "rows in %s", t); err != nil {
+			return err
 		}
 	}
-	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT book_id FROM homework GROUP BY book_id HAVING count(*) > ?)`, setsPerBook).Scan(&n); err != nil {
+	for t, most := range map[string]int{"sets": setsPerCourse, "turns": turnsPerCourse} {
+		if err := none("SELECT count(*) FROM ("+pastNewest(t, most)+")", "%s past the newest %d of their course", t, most); err != nil {
+			return err
+		}
+	}
+	if err := none(`SELECT count(*) FROM steps WHERE state IN ('running', 'retrying', 'failed') OR incident_id != ''`, "steps are mid-way"); err != nil {
 		return err
 	}
-	if n > 0 {
-		fail("%d books have more than %d sets", n, setsPerBook)
-	}
-	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM questions WHERE homework_id NOT IN (SELECT id FROM homework)`).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		fail("%d questions have no set", n)
-	}
-	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM questions WHERE state IN `+inFlight).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		fail("%d questions are mid-step", n)
-	}
-	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM calls WHERE NOT (`+callHeld+`)`).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		fail("%d calls point at a subject the snapshot does not hold", n)
-	}
-	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM (SELECT book_id FROM turns GROUP BY book_id HAVING count(*) > ?)`, turnsPerBook).Scan(&n); err != nil {
-		return err
-	}
-	if n > 0 {
-		fail("%d books have more than %d turns", n, turnsPerBook)
-	}
-	brows, err := d.QueryContext(ctx, `SELECT id FROM books`)
+	vrows, err := d.QueryContext(ctx, `SELECT id FROM versions`)
 	if err != nil {
 		return err
 	}
-	for brows.Next() {
+	for vrows.Next() {
 		var id string
-		if err := brows.Scan(&id); err != nil {
-			cleanup.Close(brows)
+		if err := vrows.Scan(&id); err != nil {
+			cleanup.Close(vrows)
 			return err
 		}
-		if _, err := os.Stat(filepath.Join(dir, "books", id+".pdf")); err != nil {
-			fail("book %s has no PDF", id)
+		if _, err := os.Stat(filepath.Join(dir, "materials", id+".pdf")); err != nil {
+			fail("version %s has no PDF", id)
 		}
 	}
-	cleanup.Close(brows)
+	cleanup.Close(vrows)
 
 	raw, err := os.ReadFile(file)
 	if err != nil {
