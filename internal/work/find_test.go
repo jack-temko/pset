@@ -3,13 +3,16 @@ package work
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -76,6 +79,14 @@ var blankPage = sync.OnceValue(func() []byte {
 
 func (shelf) PageJPEG(context.Context, string, int, int) ([]byte, error) { return blankPage(), nil }
 
+// readFails makes the figures' readings fail, as a request the provider
+// refuses does.
+var readFails atomic.Bool
+
+// rankAnswer is how the ranking is answered: 0 well, 1 unreadably, 2
+// with the account out of credit.
+var rankAnswer atomic.Int32
+
 // finder answers like the old finder's well-behaved models: the Finder
 // finds any problem but one about kettles on the first image it's shown,
 // and the Reader writes it out.
@@ -91,9 +102,34 @@ func finder(req llm.ChatRequest) llmtest.Reply {
 		if m := regexp.MustCompile(`\d+\.\d+`).FindString(user[0].Text); m != "" {
 			label = m
 		}
-		return llmtest.Reply{Text: `{"image": 1, "label": "` + label + `", "question_rect": {"x": 0.1, "y": 0.2, "w": 0.8, "h": 0.2}}`}
+		figures := ""
+		if strings.Contains(user[0].Text, "Figure") {
+			figures = `, "figures": [{"label": "Figure 2.7", "rect": {"x": 0.1, "y": 0.5, "w": 0.4, "h": 0.3}}]`
+		}
+		return llmtest.Reply{Text: `{"image": 1, "label": "` + label + `", "question_rect": {"x": 0.1, "y": 0.2, "w": 0.8, "h": 0.2}` + figures + `}`}
 	case strings.Contains(sys, "You write out one homework problem"):
 		return llmtest.Reply{Text: "Find the voltage across $R_2$."}
+	case strings.Contains(sys, "You read the figures"):
+		if readFails.Load() {
+			return llmtest.Reply{Status: 400, Text: `{"error": {"message": "bad request"}}`}
+		}
+		return llmtest.Reply{Text: "- Node A: top of $R_1$.\n- 2 A current source from B to A."}
+	case strings.Contains(sys, "You rate how hard each question"):
+		switch rankAnswer.Load() {
+		case 1:
+			return llmtest.Reply{Text: "I can't rank these."}
+		case 2:
+			return llmtest.Reply{Status: 402, Text: `{"error": {"message": "insufficient credits"}}`}
+		}
+		// The first easiest, each after it one harder.
+		var scores []string
+		for _, m := range regexp.MustCompile(`(?m)^(\d+)\. `).FindAllStringSubmatch(req.Messages[1].Content.Text(), -1) {
+			n, _ := strconv.Atoi(m[1])
+			scores = append(scores, fmt.Sprintf(`{"n": %d, "d": %d}`, n, min(n, 5)))
+		}
+		return llmtest.Reply{Text: `{"scores": [` + strings.Join(scores, ", ") + `]}`}
+	case strings.Contains(sys, "several readings"):
+		return llmtest.Reply{Text: "- Node A: top of $R_1$.\n- 2 A current source from A to B.\n\nDiffered:\n- The source's direction: B to A, or A to B."}
 	}
 	return llmtest.Reply{Text: "{}"}
 }
@@ -122,6 +158,7 @@ func newFindEnv(t *testing.T) *findEnv {
 		BaseURL: e.model.URL, DataDir: dir,
 	})
 	e.r.Backoff = []time.Duration{10 * time.Millisecond}
+	e.c.OnTouched(e.r.Touched)
 	e.svc = New(Config{Store: s, Actions: e.c, Runner: e.r, Materials: shelf{}, ChatModel: "fake-chat"})
 	e.write(`INSERT INTO courses (id, name, created_at) VALUES ('c1', 'ECE 210', ?)`, db.Now())
 	e.write(`INSERT INTO materials (id, course_id, version_id, added_at) VALUES ('m1', 'c1', 'v1', '1')`)
@@ -166,16 +203,22 @@ func (e *findEnv) set(title, created string, texts ...string) (string, []string)
 // settle waits for a question's find step to end, and says how.
 func (e *findEnv) settle(id string) string {
 	e.t.Helper()
+	return e.settleStep(id, "find")
+}
+
+// settleStep waits for one of a question's steps to end, and says how.
+func (e *findEnv) settleStep(id, name string) string {
+	e.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		var state string
-		err := e.s.DB.QueryRow(`SELECT state FROM steps WHERE subject_kind = 'question' AND subject_id = ? AND name = 'find'`, id).Scan(&state)
+		err := e.s.DB.QueryRow(`SELECT state FROM steps WHERE subject_kind = 'question' AND subject_id = ? AND name = ?`, id, name).Scan(&state)
 		if err == nil && (state == "done" || state == "failed") {
 			return state
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	e.t.Fatalf("the find of %s did not end", id)
+	e.t.Fatalf("the %s step of %s did not end", name, id)
 	return ""
 }
 
