@@ -464,7 +464,9 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   the old tutor's loop, prompt and model unchanged (`internal/agent`, exported from
   `internal/ask/craft.go`), its reply going through `document.Writer`; it has its own
   limit on the runner, so it never waits behind guides. It always starts from the
-  question: closing PSet part way writes it again.
+  question: closing PSet part way writes it again. What an earlier run wrote (its
+  blocks, its tools' lines, its book) stands until the new run's first block replaces
+  it, so a try that fails at once loses nothing.
   - The prompt has one textbook, cited as `[p. N]`: the one the problem asked about
     was found in, else the last question's, else the course's main one, kept on the
     turn as `versionId`, which its citations are pages of. When the course has other
@@ -537,10 +539,9 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   that first, as for any two changes to one thing. A corrected memory counts as the
   newest. A memory from Ask names
   its question (`turnId`) while that is there. A sentence the course already has
-  (case, spacing and punctuation aside) is refused under the field; Ask is told it
+  (case, spacing and end punctuation aside; symbols count, "Use C" is not "Use C++") is refused under the field; Ask is told it
   is already remembered. A New memory is followed at once: New only marks it for a
-  look. Prompts take the student's own first, then Ask's newest first, to 60 or
-  4,000 characters: `Preferences(ctx, courseID)`, or `Notebook(courseID)` as the
+  look. Prompts take all of the student's own, then Ask's, newest first, while the whole list is under 60 memories and 4,000 bytes: `Preferences(ctx, courseID)`, or `Notebook(courseID)` as the
   model's loop reads and writes them (`agent.Memory`). The old `internal/memory`
   stays for the old screens until the cut-over. `GET /api/courses/{id}/memories`
   is newest first.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"github.com/jackt/pset/internal/agent"
@@ -75,8 +76,13 @@ func resolve(ms []Memory, ref string) (Memory, error) {
 }
 
 // run runs one of the memory actions as the student, whose words told Ask
-// to.
+// to. Once begun it is seen through: an answer stopped as it commits still
+// learns what it did, so the row with its Undo is there.
 func (n *Notebook) run(ctx context.Context, id string, in any) (memoryID, action string, err error) {
+	if ctx.Err() != nil {
+		return "", "", fmt.Errorf("not begun: %w", ctx.Err())
+	}
+	ctx = context.WithoutCancel(ctx)
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return "", "", errs.Unexpected.Wrap(err)
@@ -107,7 +113,8 @@ func (n *Notebook) Remember(ctx context.Context, _ string, in agent.NewNote) (ag
 	if err != nil {
 		return agent.Note{}, "", err
 	}
-	if ms, err = list(ctx, n.s.store.DB, n.courseID); err != nil {
+	// It is saved: a stop from here on doesn't lose which it was.
+	if ms, err = list(context.WithoutCancel(ctx), n.s.store.DB, n.courseID); err != nil {
 		return agent.Note{}, "", err
 	}
 	if id == "" {

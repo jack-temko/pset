@@ -293,13 +293,14 @@ func TestWhatIsSentIsChecked(t *testing.T) {
 		in        Send
 		id, field string // id blank: something it names is gone
 	}{
-		"blank":           {Send{CourseID: "c1", Question: "  "}, "ask.empty_question", "question"},
-		"long":            {Send{CourseID: "c1", Question: strings.Repeat("x", 8001)}, "ask.question_too_long", "question"},
-		"long selection":  {Send{CourseID: "c1", Question: "x", About: &About{Text: strings.Repeat("x", 40001)}}, "ask.selection_too_long", "about"},
-		"many pictures":   {Send{CourseID: "c1", Images: make([]string, maxImages+1)}, "turn.too_many_images", "images"},
-		"no such course":  {Send{CourseID: "nope", Question: "x"}, "", ""},
-		"no such problem": {Send{CourseID: "c1", Question: "x", About: &About{QuestionID: "nope"}}, "", ""},
-		"no such picture": {Send{CourseID: "c1", Question: "x", Images: []string{"nope"}}, "", ""},
+		"blank":                    {Send{CourseID: "c1", Question: "  "}, "ask.empty_question", "question"},
+		"long":                     {Send{CourseID: "c1", Question: strings.Repeat("x", 8001)}, "ask.question_too_long", "question"},
+		"long selection":           {Send{CourseID: "c1", Question: "x", About: &About{Text: strings.Repeat("x", 40001)}}, "ask.selection_too_long", "about"},
+		"many pictures":            {Send{CourseID: "c1", Images: make([]string, maxImages+1)}, "turn.too_many_images", "images"},
+		"no such course":           {Send{CourseID: "nope", Question: "x"}, "", ""},
+		"another course's problem": {Send{CourseID: "c2", Question: "x", About: &About{QuestionID: "q1"}}, "", ""},
+		"no such problem":          {Send{CourseID: "c1", Question: "x", About: &About{QuestionID: "nope"}}, "", ""},
+		"no such picture":          {Send{CourseID: "c1", Question: "x", Images: []string{"nope"}}, "", ""},
 	} {
 		_, err := e.do("ask.send", c.in)
 		if c.id == "" {
@@ -400,6 +401,75 @@ func TestAFailedAnswerIsTriedAgain(t *testing.T) {
 	}
 	if again := e.must("ask.retry", Retry{ID: id}); again.Kind != "" {
 		t.Fatalf("a finished answer was asked again: %+v", again)
+	}
+}
+
+// Answering again loses nothing until it has something better: a try that
+// fails before its first block leaves the earlier answer, its tools and its
+// book as they were.
+func TestATryThatFailsKeepsTheEarlierAnswer(t *testing.T) {
+	e := newEnv(t)
+	first := llmtest.Reply{Text: `{"type":"para","text":"First."}` + "\n", ToolCalls: []llm.ToolCall{call("c1", "compute", `{"expression":"1+1"}`)}}
+	e.model.Script(first, llmtest.Reply{Status: 400, Text: "bad request"})
+	id := e.ask("Hi")
+	before, was := e.settle(id, step.StateFailed)
+	same := func(when string) {
+		t.Helper()
+		got, d := e.settle(id, step.StateFailed)
+		if d.State != document.StateStopped || !reflect.DeepEqual(d.Blocks, was.Blocks) || !reflect.DeepEqual(got.Tools, before.Tools) || got.VersionID != before.VersionID {
+			t.Fatalf("%s: %s, blocks %s, tools %+v, want what it had", when, d.State, d.Blocks, got.Tools)
+		}
+	}
+	// Another book is the course's now; it fails at once, then after a tool.
+	e.material("m0", "v0", true)
+	e.write(`UPDATE materials SET removed_at = ? WHERE id = 'm1'`, db.Now())
+	e.model.Script(llmtest.Reply{Status: 400, Text: "bad request"})
+	e.must("ask.retry", Retry{ID: id})
+	e.until("it failed again", func() bool { return e.count(`SELECT count(*) FROM incidents`) == 2 })
+	same("failed at once")
+	e.model.Script(llmtest.Reply{ToolCalls: []llm.ToolCall{call("c1", "compute", `{"expression":"2+2"}`)}}, llmtest.Reply{Status: 400, Text: "bad request"})
+	e.must("ask.retry", Retry{ID: id})
+	e.until("it failed a third time", func() bool { return e.count(`SELECT count(*) FROM incidents`) == 3 })
+	same("failed after a tool")
+	// One that writes replaces all three.
+	e.model.Script(llmtest.Reply{ToolCalls: []llm.ToolCall{call("c1", "compute", `{"expression":"3+3"}`)}}, llmtest.Reply{Text: answered})
+	e.must("ask.retry", Retry{ID: id})
+	got, d := e.settle(id, step.StateDone)
+	if len(d.Blocks) != 2 || len(got.Tools) != 1 || got.Tools[0].Label != "Computed 3+3 = 6" || got.VersionID != "v0" {
+		t.Fatalf("answered again: %d blocks, tools %+v, book %s", len(d.Blocks), got.Tools, got.VersionID)
+	}
+}
+
+// The runner's own tries keep it too: the provider dropping the answer after
+// a paragraph, then every try before a word, ends with the paragraph there.
+func TestAutomaticTriesKeepWhatWasWritten(t *testing.T) {
+	e := newEnv(t)
+	e.model.Script(llmtest.Reply{Text: `{"type":"para","text":"First."}` + "\n", ToolCalls: []llm.ToolCall{call("c1", "compute", `{"expression":"1+1"}`)}})
+	e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Reasoning: "Hm.", Cut: true} })
+	id := e.ask("Hi")
+	e.until("its tries run out", func() bool {
+		s := e.turn(id).Steps[0]
+		return s.Attempts == runner.Tries && s.IncidentID != ""
+	})
+	if got, d := e.turn(id), e.answer(id); d.State != document.StateStopped || len(d.Blocks) != 1 || len(got.Tools) != 1 {
+		t.Fatalf("waiting: %s, %d blocks, tools %+v", d.State, len(d.Blocks), got.Tools)
+	}
+}
+
+// Stopped, and PSet closed before the run had ended (a crash): the answer
+// is stopped after a restart, not being written for good.
+func TestAStopACrashCutShortIsSettledAtStart(t *testing.T) {
+	e := newEnv(t)
+	e.halt()
+	id := e.ask("Hi")
+	e.write(`UPDATE steps SET state = 'stopped', ended_at = '' WHERE subject_id = ?`, id)
+	// Its run is still ending: neither done nor to be asked again yet.
+	if _, err := e.do("ask.retry", Retry{ID: id}); err == nil || errs.Resolve(err).ID != "turn.still_answering" {
+		t.Fatalf("answered again while it was still stopping: %v", err)
+	}
+	e.start()
+	if _, d := e.settle(id, step.StateStopped); d.State != document.StateStopped {
+		t.Fatalf("after a restart the answer is %s", d.State)
 	}
 }
 
