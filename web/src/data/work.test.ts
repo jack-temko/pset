@@ -88,9 +88,12 @@ describe('where finding a problem stands', () => {
   });
 
   it('is there from the start for a problem written out', () => {
-    expect(
-      foundOf(question({ find: false, steps: [] }), undefined, []),
-    ).toEqual({ status: 'ready' });
+    // The step may be there and end at once: nothing was looked up.
+    for (const steps of [[], [step({})]]) {
+      expect(foundOf(question({ find: false, steps }), undefined, [])).toEqual({
+        status: 'ready',
+      });
+    }
   });
 });
 
