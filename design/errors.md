@@ -4,7 +4,7 @@
 
 Every error PSet can show. An id is stable; the words are read from the catalog when shown. How to add one, and how a chain of errors is composed, is in `design/backend.md`, Errors.
 
-184 entries.
+186 entries.
 
 | Id | What | Why | Fix | Action | Scope | Owner |
 |---|---|---|---|---|---|---|
@@ -178,8 +178,10 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `webpage.too_many_redirects` | That page wouldn't open. | It kept sending PSet on to another address, which usually means it is behind a login. | Save the page as a PDF and upload it. |  | inline | webpage |
 | `webpage.unreachable` | Couldn't reach that page. | The address didn't answer, or the internet connection is down. | Check the address and the connection, then try again. | `retry` | inline | webpage |
 | `work.bad_due_date` | That isn't a date. |  |  |  | field | work |
+| `work.bad_pin_page` | Give a page number from 1, or none. |  |  |  | field | work |
 | `work.bad_reveal` | There's no help step called {stage}. |  |  |  | field | work |
 | `work.draft_too_long` | Keep each question under {max} characters. |  |  |  | field | work |
+| `work.edit_many_problems` | Name one problem here. Add the others as problems of their own. |  |  |  | field | work |
 | `work.no_drafts` | Write at least one question. |  |  |  | field | work |
 | `work.no_groups` | Pick at least one due date to add. |  |  |  | field | work |
 | `work.no_homework_found` | Didn't find any homework in it. | The model read it and found no problems to do. | If the homework is there, upload just the pages with it. |  | inline | work |

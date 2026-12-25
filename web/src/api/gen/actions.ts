@@ -21,6 +21,7 @@ export type ActionId =
   | "material.version"
   | "question.add"
   | "question.done"
+  | "question.edit"
   | "question.move"
   | "question.notes"
   | "question.remove"
@@ -143,6 +144,13 @@ export const ACTIONS: Record<ActionId, Entry> = {
     undoable: true,
     costs: false,
   },
+  "question.edit": {
+    id: "question.edit",
+    name: "Edit problem",
+    needs: [],
+    undoable: true,
+    costs: false,
+  },
   "question.move": {
     id: "question.move",
     name: "Move problem",
@@ -260,6 +268,7 @@ export interface ActionInputs {
   "material.version": material.NewVersion;
   "question.add": work.AddQuestions;
   "question.done": work.QuestionMark;
+  "question.edit": work.QuestionEdit;
   "question.move": work.QuestionMove;
   "question.notes": work.QuestionNotes;
   "question.remove": work.RemoveQuestion;

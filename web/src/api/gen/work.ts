@@ -734,6 +734,18 @@ export interface QuestionNotes {
   notes: string[];
 }
 /**
+ * QuestionEdit changes what a question is: its text, whether it is
+ * looked up in the course's materials (Find) or written out in full,
+ * and the page the student says it is on (0 for none). A change to any
+ * of them finds the problem again. A reference must name one problem.
+ */
+export interface QuestionEdit {
+  id: string;
+  text: string;
+  find: boolean;
+  pinPage: number /* int */;
+}
+/**
  * RemoveQuestion removes a question.
  */
 export interface RemoveQuestion {
