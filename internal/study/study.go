@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackt/pset/internal/action"
 	"github.com/jackt/pset/internal/cleanup"
+	"github.com/jackt/pset/internal/day"
 	"github.com/jackt/pset/internal/db"
 	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/httpx"
@@ -90,7 +91,7 @@ func (s *Service) Save(ctx context.Context, st Stretch) error {
 // on one course) count once: each total is the length of their union. A
 // removed course's time is left out.
 func (s *Service) Week(ctx context.Context, since time.Time) (Week, error) {
-	w := Week{ByCourse: []CourseMinutes{}}
+	var w Week
 	rows, err := s.s.DB.QueryContext(ctx, `SELECT st.course_id, st.kind, st.started, st.ended FROM study st
 		JOIN courses c ON c.id = st.course_id AND c.removed_at = ''
 		WHERE st.ended > ?`, db.At(since))
@@ -100,7 +101,7 @@ func (s *Service) Week(ctx context.Context, since time.Time) (Week, error) {
 	defer cleanup.Close(rows)
 	var all []span
 	byKind := map[Kind][]span{}
-	byCourse := map[string][]span{}
+	courses := map[string][]span{}
 	for rows.Next() {
 		var course, from, to string
 		var k Kind
@@ -117,25 +118,32 @@ func (s *Service) Week(ctx context.Context, since time.Time) (Week, error) {
 		}
 		all = append(all, sp)
 		byKind[k] = append(byKind[k], sp)
-		byCourse[course] = append(byCourse[course], sp)
+		courses[course] = append(courses[course], sp)
 	}
 	if err := rows.Err(); err != nil {
 		return Week{}, errs.Database.Wrap(err)
 	}
 	w.Total = minutes(all)
 	w.Homework, w.Reading, w.Asking = minutes(byKind[KindHomework]), minutes(byKind[KindReading]), minutes(byKind[KindAsking])
-	for course, spans := range byCourse {
+	w.ByCourse = byCourse(courses)
+	return w, nil
+}
+
+// byCourse is each course's minutes, the most first, none with no minutes.
+func byCourse(courses map[string][]span) []CourseMinutes {
+	out := []CourseMinutes{}
+	for course, spans := range courses {
 		if m := minutes(spans); m > 0 {
-			w.ByCourse = append(w.ByCourse, CourseMinutes{CourseID: course, Minutes: m})
+			out = append(out, CourseMinutes{CourseID: course, Minutes: m})
 		}
 	}
-	sort.Slice(w.ByCourse, func(i, j int) bool {
-		if w.ByCourse[i].Minutes != w.ByCourse[j].Minutes {
-			return w.ByCourse[i].Minutes > w.ByCourse[j].Minutes
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].Minutes != out[j].Minutes {
+			return out[i].Minutes > out[j].Minutes
 		}
-		return w.ByCourse[i].CourseID < w.ByCourse[j].CourseID
+		return out[i].CourseID < out[j].CourseID
 	})
-	return w, nil
+	return out
 }
 
 // QuestionSeconds is the time spent on each of the questions, in seconds:
@@ -229,7 +237,7 @@ func maxTime(a, b time.Time) time.Time {
 	return b
 }
 
-// Routes mounts saving a stretch and the week; forgetting it all is an
+// Routes mounts saving a stretch, the week and the days; forgetting it all is an
 // action.
 func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/time", httpx.Take(func(r *http.Request, st Stretch) error {
@@ -247,5 +255,12 @@ func (s *Service) Routes(mux *http.ServeMux) {
 			return Week{}, badSince.New().OnField("since")
 		}
 		return s.Week(r.Context(), since)
+	}))
+	mux.HandleFunc("GET /api/time/days", httpx.Reply(func(r *http.Request) (Days, error) {
+		on, err := day.Query(r.URL.Query(), s.now())
+		if err != nil {
+			return Days{}, err
+		}
+		return s.Days(r.Context(), on, r.URL.Query().Get("courseId"))
 	}))
 }

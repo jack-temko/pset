@@ -129,6 +129,22 @@ func New(c Config) *Service {
 			return QuestionEdit{ID: sd.QuestionID, Text: "3.1 #7", Find: true, PinPage: 95}
 		},
 	})
+	action.Add(a, action.Def[QuestionPointOut]{
+		ID: "question.point_out", Name: "Show where it is", Undoable: true,
+		Undone: "{name} is as it was before you showed where it is.", Redone: "Showed where {name} is again.",
+		Run: s.pointOut,
+		Try: func(sd action.Seed) QuestionPointOut {
+			return QuestionPointOut{ID: sd.QuestionID, VersionID: sd.VersionID, Boxes: []Box{{Page: 95, X: 0.1, Y: 0.2, W: 0.8, H: 0.15, Kind: BoxKindText}}}
+		},
+	})
+	action.Add(a, action.Def[QuestionBox]{
+		ID: "question.box", Name: "Box a problem", Undoable: true,
+		Undone: "Took back the problem boxed in {name}.", Redone: "Boxed the problem in {name} again.",
+		Run: s.addBoxed,
+		Try: func(sd action.Seed) QuestionBox {
+			return QuestionBox{SetID: sd.SetID, VersionID: sd.VersionID, Boxes: []Box{{Page: 95, X: 0.1, Y: 0.2, W: 0.8, H: 0.15, Kind: BoxKindText}}}
+		},
+	})
 	action.Add(a, action.Def[RemoveQuestion]{
 		ID: "question.remove", Name: "Remove problem", Undoable: true, Removes: true,
 		Undone: "Brought back {name}.", Redone: "Removed {name} again.",
@@ -599,17 +615,19 @@ func (s *Service) editQuestion(ctx context.Context, do *action.Do, in QuestionEd
 			pin = 0
 		}
 		var cur, curText string
-		if err := tx.QueryRowContext(ctx, `SELECT json_array(text, label, find, pin_page), text FROM questions WHERE id = ?`, in.ID).Scan(&cur, &curText); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT json_array(text, label, find, pin_page, boxed_version_id), text FROM questions WHERE id = ?`, in.ID).Scan(&cur, &curText); err != nil {
 			return "", nil, errs.Database.Wrap(err)
 		}
 		var next string
-		if err := tx.QueryRowContext(ctx, `SELECT json_array(?, ?, ?, ?)`, qs[0].text, qs[0].label, qs[0].find, pin).Scan(&next); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT json_array(?, ?, ?, ?, '')`, qs[0].text, qs[0].label, qs[0].find, pin).Scan(&next); err != nil {
 			return "", nil, errs.Database.Wrap(err)
 		}
 		if cur == next {
 			return "", nil, nil
 		}
-		set, args := "text = ?, label = ?, find = ?, pin_page = ?", []any{qs[0].text, qs[0].label, qs[0].find, pin}
+		// Boxes the student drew showed where the problem was as it stood:
+		// edited, it is looked up.
+		set, args := "text = ?, label = ?, find = ?, pin_page = ?, boxed_version_id = '', boxes = '[]'", []any{qs[0].text, qs[0].label, qs[0].find, pin}
 		// A reference carrying the professor's notes ("2.4 (only part c)")
 		// says them, as it does when added. Otherwise the notes stay, and so
 		// do the student's own when only the lookup or the pin changed.
