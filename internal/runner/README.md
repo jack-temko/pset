@@ -32,6 +32,15 @@ step makes lives in its own table.
 - **Out of date.** `Changed(subject)` re-hashes its done steps: an eager step
   whose inputs changed runs again, a lazy one goes `out_of_date` until asked. A
   step that finishes checks again, in case its inputs moved while it ran.
+  `Touched(things...)` is `Changed` for each thing and every thing that owns it,
+  by the store's dependency map (`Store.Owners`: a question, its set, its
+  course), each once: what is built from what a thing owns (a set's ranking,
+  from its questions and their finds) runs again when one of them changes. A
+  step that finishes touches its subject; the action catalog touches what each
+  action and undo changed (`Catalog.OnTouched`, read from the change log).
+- **Not ready.** A step that returns `Later(wait, reason)` runs again after the
+  wait, with no try counted and no failure said; the reason is its activity
+  ("Waiting for the problems to be found").
 - **Model calls.** One client for the whole run (`Run.Client`), reading the key
   saved now. `Run.Request` keys each call to its step in the `calls` table: a
   step's usage is the sum of its calls, and they go with it.
