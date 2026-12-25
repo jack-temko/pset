@@ -239,3 +239,34 @@ func Worksheet(title, due string, ps []SheetProblem) ([]byte, error) {
 	}
 	return d.Bytes()
 }
+
+// FoundBox is a box the student drew around part of a problem: its page
+// and where on it, as fractions of the page, around its words or a figure.
+type FoundBox = Box
+
+// Box kinds, for FoundBox.
+const (
+	BoxText   = BoxKindText
+	BoxFigure = BoxKindFigure
+)
+
+// CheckBoxes says what is wrong with boxes drawn on a book of pageCount
+// pages: none, too many, off the book or the page, a kind it doesn't know,
+// or none around the problem's words. Errors are your input, on "boxes".
+func CheckBoxes(boxes []FoundBox, pageCount int) error {
+	return checkBoxes(boxes, pageCount)
+}
+
+// FromBoxes is a problem read off the boxes the student drew, as the old
+// boxing did: its words read in order from the text boxes by one Reader
+// call, its figures the figure boxes, its page the first text box's, its
+// label the reference they typed, else the number read. Boxes that can't
+// be read are homework.boxes_unreadable.
+func FromBoxes(ctx context.Context, m FindModel, lib Library, book Book, p Problem, boxes []FoundBox, activity func(string)) (Located, error) {
+	if activity == nil {
+		activity = func(string) {}
+	}
+	s := &Service{c: Config{Library: lib, Activity: activity}}
+	q := row{Question: Question{ID: p.ID, Text: p.Text, Label: p.Label, InBook: true, Boxes: boxes}, BookID: book.ID}
+	return s.fromBoxes(ctx, m, book, q)
+}
