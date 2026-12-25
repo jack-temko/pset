@@ -242,6 +242,7 @@ func (s *Service) retry(ctx context.Context, do *action.Do, in Retry) error {
 }
 
 func (s *Service) clear(ctx context.Context, do *action.Do, in Clear) error {
+	defer s.wake() // an answer being written pauses now, not a second on
 	return do.Write(ctx, change.ResourceCourse, in.CourseID, func(tx *sql.Tx) error {
 		if err := there(ctx, tx, change.ResourceCourse, in.CourseID, "course"); err != nil {
 			return err
