@@ -232,10 +232,15 @@ CREATE TABLE turns (
 );
 CREATE INDEX turns_course ON turns (course_id, created_at);
 
+-- kept is 0 while Ask saved it and the student has not kept or edited it yet;
+-- turn_id is the question it was saved in, for the way back to that chat.
 CREATE TABLE memories (
 	id         TEXT PRIMARY KEY,
 	course_id  TEXT NOT NULL REFERENCES courses (id) ON DELETE CASCADE,
 	text       TEXT NOT NULL,
+	source     TEXT NOT NULL DEFAULT 'you' CHECK (source IN ('you', 'ask')),
+	kept       INTEGER NOT NULL DEFAULT 1,
+	turn_id    TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	removed_at TEXT NOT NULL DEFAULT '',
 	seq        INTEGER NOT NULL DEFAULT 0
@@ -571,10 +576,11 @@ var (
 		{
 			Name: "memories", Kind: change.ResourceMemory,
 			CourseID: "{r}.course_id",
-			Student:  []string{"text", "removed_at"},
-			PSet:     []string{"course_id"},
+			Student:  []string{"text", "kept", "removed_at"},
+			PSet:     []string{"course_id", "source", "turn_id"},
 			Meta:     []string{"created_at", "seq"},
 			Removed:  "removed_at",
+			Wire:     map[string]Field{"kept": {"kept", truth}},
 		},
 		{
 			Name: "incidents", Kind: change.ResourceIncident,

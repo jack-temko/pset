@@ -68,6 +68,8 @@ type Seed struct {
 	ReadID string
 	// VersionID is the material's version, with pages to box on.
 	VersionID string
+	// MemoryID is a memory Ask saved in the course, not kept yet.
+	MemoryID string
 }
 
 // def is a declared action, its input no longer typed.
@@ -436,6 +438,7 @@ var names = map[change.Resource]string{
 	change.ResourceMaterial: `SELECT ` + store.MaterialTitle + ` FROM materials m JOIN versions v ON v.id = m.version_id WHERE m.id = ?`,
 	change.ResourceQuestion: `SELECT coalesce(nullif(label, ''), nullif(text, ''),
 		(SELECT nullif(label, '') FROM finds WHERE question_id = questions.id AND removed_at = ''), 'the boxed problem') FROM questions WHERE id = ?`,
+	change.ResourceMemory: `SELECT CASE WHEN length(text) > 60 THEN substr(replace(text, char(10), ' '), 1, 59) || '…' ELSE replace(text, char(10), ' ') END FROM memories WHERE id = ?`,
 }
 
 // Undo takes action back, or with newest the student's newest action not
