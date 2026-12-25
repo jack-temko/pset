@@ -161,8 +161,10 @@ export type ErrorId =
   | "update.unreadable_release"
   | "update.unsupported_system"
   | "work.bad_due_date"
+  | "work.bad_pin_page"
   | "work.bad_reveal"
   | "work.draft_too_long"
+  | "work.edit_many_problems"
   | "work.no_drafts"
   | "work.no_groups"
   | "work.no_homework_found"
@@ -1359,6 +1361,12 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     status: 422,
     owner: "work",
   },
+  "work.bad_pin_page": {
+    what: "Give a page number from 1, or none.",
+    scope: "field",
+    status: 422,
+    owner: "work",
+  },
   "work.bad_reveal": {
     what: "There's no help step called {stage}.",
     scope: "field",
@@ -1367,6 +1375,12 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
   },
   "work.draft_too_long": {
     what: "Keep each question under {max} characters.",
+    scope: "field",
+    status: 422,
+    owner: "work",
+  },
+  "work.edit_many_problems": {
+    what: "Name one problem here. Add the others as problems of their own.",
     scope: "field",
     status: 422,
     owner: "work",

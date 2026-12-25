@@ -424,6 +424,14 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   figures itself), and one the student corrected is never written over. Found
   again, a problem is read again (the step's input is its find).
 
+- **Editing a problem** (`question.edit`, track 5b): its text, whether it is
+  looked up or written out, and the page the student pins it to. The find's input
+  is those columns, so the edit finds it again with no step started by hand
+  (`Runner.Touched`); a problem written out drops its find and reading. Every
+  question has its steps from the start, a written-out one's ending at once, so an
+  edit never starts a step Undo couldn't take back. A reference must name one
+  problem.
+
 - **Worksheet** (`internal/work/worksheet.go`, track 5b): the old printable
   worksheet, a Letter sheet a problem with room to work: a problem found is its
   words cropped from the page (its boxes) with its figures, one on an earlier

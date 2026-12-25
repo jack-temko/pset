@@ -1,0 +1,73 @@
+package work
+
+import (
+	"testing"
+
+	"github.com/jackt/pset/internal/errs"
+)
+
+// Editing a problem finds it again: typed into a reference it is looked up;
+// back to typed, its find goes; undone, it is found again.
+func TestEditingAProblemFindsItAgain(t *testing.T) {
+	e := newFindEnv(t)
+	setID, _ := e.set("HW 1", "1")
+	e.must("question.add", AddQuestions{SetID: setID, Drafts: []Draft{{Text: "Sketch the circuit in Figure 2.7"}}})
+	id := e.questionIDs(setID)[0]
+	e.settleStep(id, "figures")
+
+	e.must("question.edit", QuestionEdit{ID: id, Text: "Problem 2.4, the circuit in Figure 2.7", Find: true})
+	if got := e.settle(id); got != "done" {
+		t.Fatalf("the find after the edit ended %s", got)
+	}
+	if f := e.find(setID, id); f.VersionID != "v1" || len(f.Figures) != 1 {
+		t.Fatalf("the find: %+v", f)
+	}
+	e.settleStep(id, "figures")
+
+	typed := e.must("question.edit", QuestionEdit{ID: id, Text: "Sketch it.", Find: false, PinPage: 95})
+	e.settle(id)
+	e.settleStep(id, "figures")
+	d, err := e.svc.Detail(bg, setID)
+	if err != nil || len(d.Finds) != 0 || len(d.Readings) != 0 {
+		t.Fatalf("written out, it still has %d finds and %d readings (%v)", len(d.Finds), len(d.Readings), err)
+	}
+	if d.Questions[0].PinPage != 0 {
+		t.Fatalf("a problem written out keeps its pin %d", d.Questions[0].PinPage)
+	}
+
+	if _, err := e.c.Undo(bg, typed.Action, false); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.settle(id); got != "done" {
+		t.Fatalf("the find after the undo ended %s", got)
+	}
+	if f := e.find(setID, id); f.VersionID != "v1" {
+		t.Fatalf("the find after the undo: %+v", f)
+	}
+}
+
+// A pin is where it is looked, and a reference names one problem.
+func TestAnEditIsChecked(t *testing.T) {
+	e := newFindEnv(t)
+	setID, qs := e.set("HW 1", "1", "Problem 2.4")
+	e.settle(qs[0])
+	cases := []struct {
+		in   QuestionEdit
+		want string
+	}{
+		{QuestionEdit{ID: qs[0], Text: "  "}, noDrafts.ID},
+		{QuestionEdit{ID: qs[0], Text: "2.1: 1, 4, 6", Find: true}, editManyProblems.ID},
+		{QuestionEdit{ID: qs[0], Text: "2.4", Find: true, PinPage: -1}, badPinPage.ID},
+	}
+	for _, c := range cases {
+		if _, err := e.run("question.edit", c.in); errs.Resolve(err).ID != c.want {
+			t.Errorf("%+v: %v, want %s", c.in, err, c.want)
+		}
+	}
+	// The same again changes nothing: nothing to undo.
+	q := e.questionIDs(setID)[0]
+	d, _ := e.svc.Detail(bg, setID)
+	if done := e.must("question.edit", QuestionEdit{ID: q, Text: d.Questions[0].Text, Find: true}); done.Action != "" {
+		t.Fatal("an edit that changes nothing can be undone")
+	}
+}
