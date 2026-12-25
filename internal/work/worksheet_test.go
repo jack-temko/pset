@@ -49,3 +49,25 @@ func TestAnEmptyOrRemovedSetPrintsNothing(t *testing.T) {
 		t.Fatalf("a removed set: %v", err)
 	}
 }
+
+// A problem not found prints as written, saying so; one whose material is
+// gone prints as its words, and the set still prints.
+func TestASheetPrintsWhatItCan(t *testing.T) {
+	e := newFindEnv(t)
+	setID, qs := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2 in Figure 2.7", "Boil the kettle problem")
+	e.settle(qs[0])
+	if got := e.settle(qs[1]); got != "failed" {
+		t.Fatalf("the kettle find ended %s", got)
+	}
+	b, err := e.svc.Worksheet(bg, setID)
+	if err != nil || !bytes.HasPrefix(b, []byte("%PDF")) {
+		t.Fatalf("with a problem not found: %v", err)
+	}
+	if !bytes.Contains(b, []byte("Not found in your materials yet")) {
+		t.Fatal("the problem not found is not marked")
+	}
+	e.write(`UPDATE finds SET version_id = 'gone' WHERE question_id = ?`, qs[0])
+	if _, err := e.svc.Worksheet(bg, setID); err != nil {
+		t.Fatalf("with its material gone: %v", err)
+	}
+}

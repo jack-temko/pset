@@ -428,7 +428,10 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   worksheet, a Letter sheet a problem with room to work: a problem found is its
   words cropped from the page (its boxes) with its figures, one on an earlier
   problem cropped from where that one was found; one not found is its statement,
-  else the student's words. Nothing revealed. Made on each request, not kept.
+  else the student's words, marked "Not found in your materials yet" when it was
+  to be looked up. One that can't be cropped (its material gone, a page that won't
+  render) prints as its words, so the rest still prints. Nothing revealed. Made on
+  each request, not kept.
 
 - **Ranking** (`internal/work/rank.go`, track 5b): a set's one step, `rank`,
   started when the set is added. It waits while any of its problems is still

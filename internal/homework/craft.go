@@ -179,6 +179,9 @@ type SheetProblem struct {
 	Words     [][]byte
 	Statement []doc.Run
 	Figures   [][]byte
+	// Note is said in grey under its label: why it is printed as it is
+	// ("Not found yet: as you wrote it").
+	Note string
 }
 
 // Worksheet is a set as a PDF to print, as the old worksheet laid it out:
@@ -202,6 +205,10 @@ func Worksheet(title, due string, ps []SheetProblem) ([]byte, error) {
 			sheet.Text(sheetW-margin-60, y+1.5, 8, false, 0.45, p.PageName)
 		}
 		y += 20
+		if p.Note != "" {
+			sheet.Text(margin, y, 9, false, 0.45, p.Note)
+			y += 16
+		}
 		if len(p.Words) == 0 {
 			y = wrap(sheet, y, 10.5, doc.Plain(p.Statement)) + 6
 		} else {

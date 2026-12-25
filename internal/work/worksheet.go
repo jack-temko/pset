@@ -2,9 +2,11 @@ package work
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 
 	"github.com/jackt/pset/internal/doc"
+	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/homework"
 	"github.com/jackt/pset/internal/httpx"
 	"github.com/jackt/pset/internal/pdf"
@@ -24,7 +26,6 @@ func (s *Service) Worksheet(ctx context.Context, setID string) ([]byte, error) {
 	for _, f := range d.Finds {
 		statements[f.QuestionID] = f.Statement
 	}
-	lib := s.c.Materials.Books()
 	var ps []homework.SheetProblem
 	for i, q := range d.Questions {
 		sp := homework.SheetProblem{Position: i + 1, Label: q.Label, Statement: statements[q.ID]}
@@ -36,28 +37,19 @@ func (s *Service) Worksheet(ctx context.Context, setID string) ([]byte, error) {
 			return nil, err
 		}
 		if ok {
-			book, err := lib.Book(ctx, p.versionID)
-			if err != nil {
-				return nil, err
-			}
-			sp.PageName = book.Pages.Name(p.page)
-			for _, b := range p.boxes {
-				if b.Kind != BoxKindText {
-					continue
-				}
-				img, err := homework.CropFigure(ctx, lib, p.versionID, b.Page, pdf.Rect{X: b.X, Y: b.Y, W: b.W, H: b.H}, homework.FigureWidth)
-				if err != nil {
+			// One problem that can't be cropped (its material removed, a
+			// page that won't render) prints as its words: the rest of the
+			// set still prints. A cause the student must fix fails it.
+			if err := s.crops(ctx, p, &sp); err != nil {
+				if kind, _ := errs.KindOf(err); ctx.Err() != nil || kind == errs.KindPassing || kind == errs.KindWaitingOnYou {
 					return nil, err
 				}
-				sp.Words = append(sp.Words, img)
+				slog.Warn("worksheet: printing a problem as its words", "question", q.ID, "err", err)
+				sp.PageName, sp.Words, sp.Figures = "", nil, nil
 			}
-			for _, f := range p.figures {
-				img, err := homework.CropFigure(ctx, lib, p.versionID, f.PageOf(p.page), f.Rect, homework.FigureWidth)
-				if err != nil {
-					return nil, err
-				}
-				sp.Figures = append(sp.Figures, img)
-			}
+		}
+		if q.Find && !ok && len(statements[q.ID]) == 0 {
+			sp.Note = "Not found in your materials yet: as you wrote it."
 		}
 		if sp.Label == "" && ok {
 			sp.Label = labelOf(d.Finds, q.ID)
@@ -65,6 +57,34 @@ func (s *Service) Worksheet(ctx context.Context, setID string) ([]byte, error) {
 		ps = append(ps, sp)
 	}
 	return homework.Worksheet(d.Set.Title, d.Set.Due, ps)
+}
+
+// crops are a found problem's words and figures, cropped from its page.
+func (s *Service) crops(ctx context.Context, p placed, sp *homework.SheetProblem) error {
+	lib := s.c.Materials.Books()
+	book, err := lib.Book(ctx, p.versionID)
+	if err != nil {
+		return err
+	}
+	sp.PageName = book.Pages.Name(p.page)
+	for _, b := range p.boxes {
+		if b.Kind != BoxKindText {
+			continue
+		}
+		img, err := homework.CropFigure(ctx, lib, p.versionID, b.Page, pdf.Rect{X: b.X, Y: b.Y, W: b.W, H: b.H}, homework.FigureWidth)
+		if err != nil {
+			return err
+		}
+		sp.Words = append(sp.Words, img)
+	}
+	for _, f := range p.figures {
+		img, err := homework.CropFigure(ctx, lib, p.versionID, f.PageOf(p.page), f.Rect, homework.FigureWidth)
+		if err != nil {
+			return err
+		}
+		sp.Figures = append(sp.Figures, img)
+	}
+	return nil
 }
 
 // labelOf is a question's find's printed label.
