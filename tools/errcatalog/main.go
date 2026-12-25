@@ -18,6 +18,7 @@ import (
 	_ "github.com/jackt/pset/internal/ask"
 	_ "github.com/jackt/pset/internal/condition"
 	_ "github.com/jackt/pset/internal/course"
+	_ "github.com/jackt/pset/internal/day"
 	_ "github.com/jackt/pset/internal/errlog"
 	"github.com/jackt/pset/internal/errs"
 	_ "github.com/jackt/pset/internal/events"
