@@ -81,8 +81,8 @@ export const NameRead = "read";
  */
 export const NameFind = "find";
 /**
- * NameFigures reads its figures into words; only for a problem with
- * figures.
+ * NameFigures reads its figures into words; done at once, with no
+ * calls, for a problem without any.
  */
 export const NameFigures = "figures";
 /**
