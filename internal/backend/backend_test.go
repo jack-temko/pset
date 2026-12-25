@@ -31,7 +31,7 @@ func world(t *testing.T) (*store.Store, *action.Catalog, action.Seed) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { cleanup.Close(s.DB) })
-	seed := action.Seed{CourseID: "c1", MaterialID: "m1", IncidentID: "INC001", SetID: "s1", QuestionID: "q1", ReadID: "rd1"}
+	seed := action.Seed{CourseID: "c1", MaterialID: "m1", IncidentID: "INC001", SetID: "s1", QuestionID: "q1", ReadID: "rd1", VersionID: "v1", MemoryID: "y1"}
 	if err := s.Write(context.Background(), change.ActorPSet, "", func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO courses (id, name, created_at) VALUES (?, 'ECE 210', ?)`, seed.CourseID, db.Now()); err != nil {
 			return err
@@ -40,7 +40,7 @@ func world(t *testing.T) (*store.Store, *action.Catalog, action.Seed) {
 			seed.MaterialID, seed.CourseID, db.Now()); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO versions (id, material_id, file_hash, title, added_at) VALUES ('v1', ?, 'h1', 'Oppenheim', ?)`,
+		if _, err := tx.Exec(`INSERT INTO versions (id, material_id, file_hash, title, page_count, added_at) VALUES ('v1', ?, 'h1', 'Oppenheim', 200, ?)`,
 			seed.MaterialID, db.Now()); err != nil {
 			return err
 		}
@@ -55,6 +55,10 @@ func world(t *testing.T) (*store.Store, *action.Catalog, action.Seed) {
 		}
 		if _, err := tx.Exec(`INSERT INTO reads (id, course_id, source, sheet_id, result, created_at) VALUES (?, ?, 'ps5.pdf', ?, '{"title":"PS 5","groups":[]}', ?)`,
 			seed.ReadID, seed.CourseID, seed.MaterialID, db.Now()); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`INSERT INTO memories (id, course_id, text, source, kept, created_at) VALUES (?, ?, 'Use V_0 for node voltages', 'ask', 0, ?)`,
+			seed.MemoryID, seed.CourseID, db.Now()); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO incidents (id, error, kind, born, first_at, last_at) VALUES (?, '{"id":"internal.unexpected"}', 'ours', 'step', ?, ?)`,
@@ -123,7 +127,7 @@ func visible(t *testing.T, s *store.Store) map[string][]map[string]any {
 // the action left it.
 func TestEveryUndoableActionUndoesAndRedoes(t *testing.T) {
 	_, all, _ := world(t)
-	for _, e := range all.Entries() {
+	for _, e := range all.All() {
 		if !e.Undoable {
 			t.Run(e.ID, func(t *testing.T) { cantBeUndone(t, e.ID) })
 			continue
@@ -196,7 +200,7 @@ func cantBeUndone(t *testing.T, id string) {
 func TestNoTwoActionsShareAKey(t *testing.T) {
 	_, c, _ := world(t)
 	seen := map[string]string{}
-	for _, e := range c.Entries() {
+	for _, e := range c.All() {
 		if e.Key == "" {
 			continue
 		}
@@ -296,7 +300,7 @@ func TestARemovalCountsAndUndoSaysWhatStillHides(t *testing.T) {
 		return done
 	}
 	removedCourse := run("course.remove", map[string]string{"id": seed.CourseID})
-	if want := []action.Took{{Kind: change.ResourceMaterial, N: 1}, {Kind: change.ResourceSet, N: 1}}; !reflect.DeepEqual(removedCourse.Took, want) {
+	if want := []action.Took{{Kind: change.ResourceMaterial, N: 1}, {Kind: change.ResourceSet, N: 1}, {Kind: change.ResourceMemory, N: 1}}; !reflect.DeepEqual(removedCourse.Took, want) {
 		t.Fatalf("removing the course took %+v, want %+v", removedCourse.Took, want)
 	}
 	if _, err := c.Undo(ctx, removedCourse.Action, false); err != nil {
@@ -308,8 +312,8 @@ func TestARemovalCountsAndUndoSaysWhatStillHides(t *testing.T) {
 	if len(removedMaterial.Took) != 0 {
 		t.Fatalf("a material took %+v", removedMaterial.Took)
 	}
-	if again := run("course.remove", map[string]string{"id": seed.CourseID}); !reflect.DeepEqual(again.Took, []action.Took{{Kind: change.ResourceSet, N: 1}}) {
-		t.Fatalf("a course whose material is removed on its own took %+v, want its set alone", again.Took)
+	if again := run("course.remove", map[string]string{"id": seed.CourseID}); !reflect.DeepEqual(again.Took, []action.Took{{Kind: change.ResourceSet, N: 1}, {Kind: change.ResourceMemory, N: 1}}) {
+		t.Fatalf("a course whose material is removed on its own took %+v, want its set and memory alone", again.Took)
 	}
 	u, err := c.Undo(ctx, removedMaterial.Action, false)
 	if err != nil {
