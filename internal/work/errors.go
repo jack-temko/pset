@@ -38,6 +38,18 @@ var (
 		What:  "Keep each question under {max} characters.",
 		Scope: errs.ScopeField,
 	})
+	editManyProblems = errs.Define(errs.Entry{
+		ID:    "work.edit_many_problems",
+		Kind:  errs.KindYourInput,
+		What:  "Name one problem here. Add the others as problems of their own.",
+		Scope: errs.ScopeField,
+	})
+	badPinPage = errs.Define(errs.Entry{
+		ID:    "work.bad_pin_page",
+		Kind:  errs.KindYourInput,
+		What:  "Give a page number from 1, or none.",
+		Scope: errs.ScopeField,
+	})
 	noDrafts = errs.Define(errs.Entry{
 		ID:    "work.no_drafts",
 		Kind:  errs.KindYourInput,
