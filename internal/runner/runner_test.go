@@ -1253,3 +1253,31 @@ func TestHaltedRunsWithNoStepRunning(t *testing.T) {
 	e.wait("s1", stepA, step.StateDone)
 	e.wait("s2", stepA, step.StateDone)
 }
+
+// A Halted given up on (the page closed) while steps are still stopping
+// leaves the runner as it was, however many are starting and ending.
+func TestHaltedGivenUpLeavesTheRunnerRunning(t *testing.T) {
+	const sets = 60
+	var ids []string
+	for i := range sets {
+		ids = append(ids, fmt.Sprintf("s%d", i))
+	}
+	e := newEnv(t, ids...)
+	var ran atomic.Int32
+	r := e.runner(map[string]int{"": 2}, ok(stepA, &ran))
+	start(t, r)
+	for _, id := range ids {
+		e.begin(r, id)
+	}
+	gone, cancel := context.WithCancel(bg)
+	cancel()
+	for e.count(`SELECT count(*) FROM steps WHERE state != 'done'`) > 0 {
+		// Either is right: given up on, or nothing was running.
+		if err := r.Halted(gone, func() error { return nil }); err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Halted(bg, func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+}

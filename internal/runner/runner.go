@@ -129,7 +129,9 @@ type Runner struct {
 	// failing, in tests, runs inside a failure's write, after it has
 	// decided to wait on a condition and before it commits.
 	failing func()
-	wg      sync.WaitGroup
+	// idle, while Halted waits, is closed when the last running step ends.
+	idle chan struct{}
+	wg   sync.WaitGroup
 }
 
 type running struct {
@@ -687,6 +689,10 @@ func (r *Runner) start(ctx context.Context, c candidate, h *Handler) error {
 		r.mu.Lock()
 		delete(r.running, c.id)
 		r.busy[h.Model]--
+		if r.idle != nil && len(r.running) == 0 {
+			close(r.idle)
+			r.idle = nil
+		}
 		r.mu.Unlock()
 		r.Wake()
 	}()
@@ -742,12 +748,19 @@ func (r *Runner) Halted(ctx context.Context, fn func() error) error {
 	for _, run := range r.running {
 		run.cancel(errHalted)
 	}
-	r.mu.Unlock()
 	ended := make(chan struct{})
-	go func() { r.wg.Wait(); close(ended) }()
+	if len(r.running) == 0 {
+		close(ended)
+	} else {
+		r.idle = ended
+	}
+	r.mu.Unlock()
 	select {
 	case <-ended:
 	case <-ctx.Done():
+		r.mu.Lock()
+		r.idle = nil
+		r.mu.Unlock()
 		return errs.Unexpected.Wrap(fmt.Errorf("runner: stop every step: %w", ctx.Err()))
 	}
 	err := fn()

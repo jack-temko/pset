@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/jackt/pset/internal/change"
@@ -72,10 +73,17 @@ func (s *Service) heal(ctx context.Context, ids ...condition.ID) {
 }
 
 // Service keeps the student's settings: the name, the keys and the health of what PSet needs.
-type Service struct{ c Config }
+type Service struct {
+	c Config
+	// mu is held as a key is written and as Reset empties the store, and
+	// resets counts the resets: a key still being tested as PSet is reset
+	// must not be saved into the fresh one.
+	mu     sync.Mutex
+	resets int
+}
 
 // New builds the service.
-func New(c Config) *Service { return &Service{c} }
+func New(c Config) *Service { return &Service{c: c} }
 
 // SetLibrary connects Reset's dry run once the library exists: the
 // library is built after settings, because it reads its connections here.
@@ -169,17 +177,31 @@ func (s *Service) Test(ctx context.Context, in KeyInput) (TestResult, error) {
 // Save tests a key, and writes it only if the test passes: what's stored
 // always worked when it was stored.
 func (s *Service) Save(ctx context.Context, in KeyInput) (SaveResult, error) {
+	s.mu.Lock()
+	began := s.resets
+	s.mu.Unlock()
 	r, err := s.Test(ctx, in)
 	if err != nil {
 		return SaveResult{}, err
 	}
-	if err := save(ctx, s.c.Store.DB, keyChat, chatRow{APIKey: strings.TrimSpace(in.APIKey)}); err != nil {
+	if err := s.write(ctx, began, chatRow{APIKey: strings.TrimSpace(in.APIKey)}); err != nil {
 		return SaveResult{}, err
 	}
 	// A key that passed its test is accepted and its account has credit.
 	s.heal(ctx, condition.IDKey, condition.IDCredit)
 	cur, err := s.Get(ctx)
 	return SaveResult{Settings: cur, Detail: r.Detail}, err
+}
+
+// write keeps a key that passed its test, unless PSet was reset since the
+// test began.
+func (s *Service) write(ctx context.Context, began int, row chatRow) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.resets != began {
+		return resetMeanwhile.New().OnField("apiKey")
+	}
+	return save(ctx, s.c.Store.DB, keyChat, row)
 }
 
 // explain turns a failed test into what to do about it: the cause is in the
@@ -226,10 +248,13 @@ func (s *Service) Reset(ctx context.Context) error {
 		// Once it has begun, it ends: a page closed half way through must
 		// not leave files with no database behind.
 		ctx := context.WithoutCancel(ctx)
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.resets++
 		if err := s.c.Store.Wipe(ctx); err != nil {
 			return fmt.Errorf("wipe the store: %w", err)
 		}
-		if err := db.Wipe(ctx, s.c.DB, s.c.Migrations); err != nil {
+		if err := db.Wipe(ctx, s.c.DB, s.c.Migrations, nil); err != nil {
 			return fmt.Errorf("wipe database: %w", err)
 		}
 		return s.clearFiles()

@@ -60,10 +60,9 @@ func (s *Store) Wipe(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if err := db.Wipe(ctx, s.DB, Migrations()); err != nil {
-		return err
-	}
-	err = db.Tx(ctx, s.DB, func(tx *sql.Tx) error {
+	// In the wipe's own transaction: a write that came between would take
+	// number 1, and the page would never be told.
+	err = db.Wipe(ctx, s.DB, Migrations(), func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sqlite_sequence WHERE name = 'changes'`); err != nil {
 			return errs.Database.Wrap(err)
 		}

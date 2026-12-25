@@ -24,9 +24,18 @@ import (
 	"github.com/jackt/pset/internal/testx"
 )
 
-type fakeDialer struct{ chatErr error }
+type fakeDialer struct {
+	chatErr error
+	// during, when set, runs while a key is being tested.
+	during func()
+}
 
-func (f *fakeDialer) Chat(context.Context, string) error { return f.chatErr }
+func (f *fakeDialer) Chat(context.Context, string) error {
+	if f.during != nil {
+		f.during()
+	}
+	return f.chatErr
+}
 
 type fakeLibrary struct{}
 
@@ -212,6 +221,24 @@ func TestResetIsAFreshInstall(t *testing.T) {
 	s.do(t, "GET", "/api/reset", nil, &counts)
 	if counts.Courses != 0 {
 		t.Fatalf("%d courses survived reset", counts.Courses)
+	}
+}
+
+// A key still being tested as PSet is reset is not saved into the fresh one.
+func TestAResetDuringAKeysTestKeepsItOut(t *testing.T) {
+	s := newServer(t)
+	s.dial.during = func() { testx.Check(t, s.svc.Reset(context.Background())) }
+	var got errs.View
+	if code := s.do(t, "PUT", "/api/settings", goodKey, &got); code < 400 || got.ID != resetMeanwhile.ID {
+		t.Fatalf("saved across a reset: %d %+v", code, got)
+	}
+	cur, err := s.svc.Get(context.Background())
+	if err != nil || cur.Ready.Key {
+		t.Fatalf("the key is in the fresh PSet: %+v (%v)", cur, err)
+	}
+	s.dial.during = nil
+	if code := s.do(t, "PUT", "/api/settings", goodKey, nil); code != 200 {
+		t.Fatalf("saving it again: %d", code)
 	}
 }
 

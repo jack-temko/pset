@@ -134,6 +134,7 @@ export type ErrorId =
   | "runner.incident_gone"
   | "settings.key_empty"
   | "settings.name_too_long"
+  | "settings.reset_meanwhile"
   | "settings.test_failed"
   | "spend.bad_since"
   | "store.already_undone"
@@ -1154,6 +1155,12 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
   },
   "settings.name_too_long": {
     what: "Keep it under {max} characters.",
+    scope: "field",
+    status: 422,
+    owner: "settings",
+  },
+  "settings.reset_meanwhile": {
+    what: "PSet was reset while the key was being tested. Save it again.",
     scope: "field",
     status: 422,
     owner: "settings",
