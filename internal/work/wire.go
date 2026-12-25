@@ -119,6 +119,13 @@ type Question struct {
 	// PinPage is the page the student pointed it to ("it's on page 95"),
 	// for its find; absent when they haven't.
 	PinPage int `json:"pinPage,omitempty"`
+	// BoxedVersionID is the material's version the student boxed it on,
+	// showing where it is by hand: its find is read off Boxes and never
+	// looked for. Absent when they haven't.
+	BoxedVersionID string `json:"boxedVersionId,omitempty"`
+	// Boxes are the boxes they drew, around its words and its figures, in
+	// reading order. Never null; empty when they haven't.
+	Boxes []Box `json:"boxes"`
 	// Done is true once the student has marked it done.
 	Done bool `json:"done"`
 	// Revealed is the help steps the student has opened. Never null.
@@ -184,9 +191,6 @@ type Find struct {
 	// Boxes are where the problem is on the page, drawn by the finder or by
 	// the student pointing it out: the page link outlines them. Never null.
 	Boxes []Box `json:"boxes"`
-	// Boxed is true when the student drew the boxes: its words were read off
-	// them, and it is not looked for again.
-	Boxed bool `json:"boxed,omitempty"`
 	// Figures are the figures it refers to, cropped from the page. Never
 	// null.
 	Figures []Figure `json:"figures"`
@@ -464,9 +468,8 @@ type (
 		PinPage int    `json:"pinPage"`
 	}
 	// QuestionPointOut shows where a question's problem is, by boxes drawn
-	// on a version's pages around its words and figures: its find is made
-	// from them (read off them), never looked for again, and the question
-	// becomes one looked up.
+	// on a version's pages around its words and figures: its find is read
+	// off them. Editing the problem afterwards drops them and looks it up.
 	QuestionPointOut struct {
 		ID        string `json:"id"`
 		VersionID string `json:"versionId"`

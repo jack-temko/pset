@@ -441,6 +441,15 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   material version it points into; and a later set's problem that was built on it
   keeps the statement it copied until it is found again itself.
 
+- **Boxing by hand** (`internal/work/box.go`, track 5b): the student draws boxes on
+  a version's pages, around a problem's words and figures, to show where one is
+  (`question.point_out`) or to add one (`question.box`). The boxes are the student's
+  and live on the question (`boxed_version_id`, `boxes`), as a pinned page does; the
+  find stays PSet's, read off them by one Reader call and never searched for. So
+  Undo takes back only the question's own values and the find follows from its
+  input. Editing the problem drops the boxes and looks it up. A problem added by
+  boxing has no text or label of its own: the page shows its find's.
+
 - **Worksheet** (`internal/work/worksheet.go`, track 5b): the old printable
   worksheet, a Letter sheet a problem with room to work: a problem found is its
   words cropped from the page (its boxes) with its figures, one on an earlier

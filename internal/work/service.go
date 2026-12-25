@@ -615,17 +615,19 @@ func (s *Service) editQuestion(ctx context.Context, do *action.Do, in QuestionEd
 			pin = 0
 		}
 		var cur, curText string
-		if err := tx.QueryRowContext(ctx, `SELECT json_array(text, label, find, pin_page), text FROM questions WHERE id = ?`, in.ID).Scan(&cur, &curText); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT json_array(text, label, find, pin_page, boxed_version_id), text FROM questions WHERE id = ?`, in.ID).Scan(&cur, &curText); err != nil {
 			return "", nil, errs.Database.Wrap(err)
 		}
 		var next string
-		if err := tx.QueryRowContext(ctx, `SELECT json_array(?, ?, ?, ?)`, qs[0].text, qs[0].label, qs[0].find, pin).Scan(&next); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT json_array(?, ?, ?, ?, '')`, qs[0].text, qs[0].label, qs[0].find, pin).Scan(&next); err != nil {
 			return "", nil, errs.Database.Wrap(err)
 		}
 		if cur == next {
 			return "", nil, nil
 		}
-		set, args := "text = ?, label = ?, find = ?, pin_page = ?", []any{qs[0].text, qs[0].label, qs[0].find, pin}
+		// Boxes the student drew showed where the problem was as it stood:
+		// edited, it is looked up.
+		set, args := "text = ?, label = ?, find = ?, pin_page = ?, boxed_version_id = '', boxes = '[]'", []any{qs[0].text, qs[0].label, qs[0].find, pin}
 		// A reference carrying the professor's notes ("2.4 (only part c)")
 		// says them, as it does when added. Otherwise the notes stay, and so
 		// do the student's own when only the lookup or the pin changed.

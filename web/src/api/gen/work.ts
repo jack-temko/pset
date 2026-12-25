@@ -192,6 +192,17 @@ export interface Question {
    */
   pinPage?: number /* int */;
   /**
+   * BoxedVersionID is the material's version the student boxed it on,
+   * showing where it is by hand: its find is read off Boxes and never
+   * looked for. Absent when they haven't.
+   */
+  boxedVersionId?: string;
+  /**
+   * Boxes are the boxes they drew, around its words and its figures, in
+   * reading order. Never null; empty when they haven't.
+   */
+  boxes: Box[];
+  /**
    * Done is true once the student has marked it done.
    */
   done: boolean;
@@ -253,7 +264,7 @@ export interface Image {
  * Find is where PSet found a question, and the problem as found: its
  * statement, its box on the page and its figures. Exactly one of
  * MaterialID (with Page) and EarlierID is set. A problem the student wrote
- * out in full has no find step and no find: its Text is its statement.
+ * out in full has no find: its Text is its statement.
  */
 export interface Find {
   /**
@@ -720,6 +731,25 @@ export interface QuestionEdit {
   text: string;
   find: boolean;
   pinPage: number /* int */;
+}
+/**
+ * QuestionPointOut shows where a question's problem is, by boxes drawn
+ * on a version's pages around its words and figures: its find is read
+ * off them. Editing the problem afterwards drops them and looks it up.
+ */
+export interface QuestionPointOut {
+  id: string;
+  versionId: string;
+  boxes: Box[];
+}
+/**
+ * QuestionBox adds a problem to a set by boxing it on a version's pages,
+ * read off the boxes as QuestionPointOut's is.
+ */
+export interface QuestionBox {
+  setId: string;
+  versionId: string;
+  boxes: Box[];
 }
 /**
  * RemoveQuestion removes a question.

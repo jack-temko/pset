@@ -42,17 +42,25 @@ type question struct {
 	id, setID, courseID, text, label string
 	pin                              int
 	find                             bool
+	// boxedOn and boxes are the version the student boxed it on, and where;
+	// "" when they haven't.
+	boxedOn string
+	boxes   []Box
 }
 
 func (s *Service) loadQuestion(ctx context.Context, id string) (question, error) {
 	var q question
-	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT q.id, q.set_id, t.course_id, q.text, q.label, q.pin_page, q.find
+	var boxes string
+	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT q.id, q.set_id, t.course_id, q.text, q.label, q.pin_page, q.find, q.boxed_version_id, q.boxes
 		FROM questions q JOIN sets t ON t.id = q.set_id WHERE q.id = ?`, id).
-		Scan(&q.id, &q.setID, &q.courseID, &q.text, &q.label, &q.pin, &q.find)
-	if errors.Is(err, sql.ErrNoRows) {
+		Scan(&q.id, &q.setID, &q.courseID, &q.text, &q.label, &q.pin, &q.find, &q.boxedOn, &boxes)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
 		return q, errs.Gone.New("thing", "problem")
+	case err != nil:
+		return q, errs.Database.Wrap(err)
 	}
-	return q, errs.Database.Of(err)
+	return q, errs.Data.Of(json.Unmarshal([]byte(boxes), &q.boxes))
 }
 
 // found is a find as it is written.
@@ -67,20 +75,19 @@ type found struct {
 	runs json.RawMessage
 }
 
-// findInput is what a find reads from the question, and the boxes the
-// student drew for it: a change to either finds the problem again.
+// findInput is what a find reads from the question: a change to it finds the
+// problem again.
 func findInput(ctx context.Context, d *sql.DB, id string) (string, error) {
 	var text, label string
 	var pin int
 	var find bool
-	var boxed string
-	err := d.QueryRowContext(ctx, `SELECT text, label, pin_page, find,
-		coalesce((SELECT json_array(version_id, boxes) FROM finds WHERE question_id = q.id AND boxed = 1 AND removed_at = ''), '')
-		FROM questions q WHERE id = ?`, id).Scan(&text, &label, &pin, &find, &boxed)
+	var boxedOn, boxes string
+	err := d.QueryRowContext(ctx, `SELECT text, label, pin_page, find, boxed_version_id, boxes FROM questions WHERE id = ?`, id).
+		Scan(&text, &label, &pin, &find, &boxedOn, &boxes)
 	if err != nil {
 		return "", errs.Database.Wrap(err)
 	}
-	raw, err := json.Marshal([]any{text, label, pin, find, boxed})
+	raw, err := json.Marshal([]any{text, label, pin, find, boxedOn, boxes})
 	return string(raw), errs.Data.Of(err)
 }
 
@@ -136,12 +143,13 @@ func (s *Service) lookUp(ctx context.Context, run *runner.Run) error {
 		// from when it was looked up goes (its reading with it).
 		return run.Write(ctx, func(tx *sql.Tx) error { return dropFind(ctx, tx, q.id) })
 	}
-	// Boxed by the student: read off their boxes, never looked for.
-	if versionID, boxes, ok, err := s.boxedFind(ctx, q.id); err != nil || ok {
+	if q.boxedOn != "" {
+		// The student drew where it is: read off their boxes.
+		f, err := s.readBoxes(ctx, run, q)
 		if err != nil {
 			return err
 		}
-		return s.readBoxed(ctx, run, q, versionID, boxes)
+		return run.Write(ctx, func(tx *sql.Tx) error { return writeFind(ctx, tx, q.id, f) })
 	}
 	if q.pin > 0 {
 		// The student said where it is: there, in the first textbook, or
@@ -210,8 +218,7 @@ func problemName(q question) string {
 }
 
 // writeFind keeps a question's find, replacing what an earlier find made:
-// a question has one. A find the student boxed is theirs, and stays (they
-// boxed it while this find ran).
+// a question has one.
 func writeFind(ctx context.Context, tx *sql.Tx, questionID string, f found) error {
 	boxes, err := json.Marshal(orNone(f.boxes))
 	if err != nil {
@@ -231,8 +238,7 @@ func writeFind(ctx context.Context, tx *sql.Tx, questionID string, f found) erro
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (question_id) DO UPDATE SET version_id = excluded.version_id, page = excluded.page,
 			earlier_id = excluded.earlier_id, label = excluded.label, boxes = excluded.boxes,
-			figures = excluded.figures, statement = excluded.statement, boxed = 0, removed_at = ''
-		WHERE finds.boxed = 0 OR finds.removed_at != ''`,
+			figures = excluded.figures, statement = excluded.statement, removed_at = ''`,
 		uuid.NewString(), questionID, f.versionID, f.page, f.earlierID, f.label, string(boxes), string(figures), string(statement))
 	return errs.Database.Of(err)
 }
@@ -477,14 +483,17 @@ func (s *Service) earlierBySet(ctx context.Context, q question) (found, bool, er
 }
 
 // earlierByLabel is an earlier set's problem with the question's label,
-// newest set first: "3.12" that no textbook had is last week's 3.12.
+// newest set first: "3.12" that no textbook had is last week's 3.12. A
+// problem the student boxed has no label of its own, so goes by its find's.
 func (s *Service) earlierByLabel(ctx context.Context, q question) (found, bool, error) {
 	if q.label == "" {
 		return found{}, false, nil
 	}
 	var id string
 	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT o.id FROM questions o JOIN sets t ON t.id = o.set_id
-		WHERE t.course_id = ? AND o.label = ? AND o.removed_at = '' AND t.removed_at = '' AND `+setBefore("t", "?")+`
+		WHERE t.course_id = ? AND ? = CASE WHEN o.boxed_version_id != '' AND o.label = ''
+			THEN (SELECT f.label FROM finds f WHERE f.question_id = o.id AND f.removed_at = '') ELSE o.label END
+			AND o.removed_at = '' AND t.removed_at = '' AND `+setBefore("t", "?")+`
 		ORDER BY t.created_at DESC, t.id DESC, o.position LIMIT 1`, q.courseID, q.label, q.setID).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

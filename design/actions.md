@@ -4,7 +4,7 @@
 
 Everything a student can do, as the catalog declares it. Each runs through `POST /api/actions/{action}`; the undoable ones are taken back by `POST /api/undo`. A key is corrected in the action's declaration, and this table follows.
 
-28 actions.
+30 actions.
 
 | Id | Name | Key | Needs | Undoable | Costs |
 |---|---|---|---|---|---|
@@ -21,10 +21,12 @@ Everything a student can do, as the catalog declares it. Each runs through `POST
 | `material.textbook` | Move between Textbooks and Materials |  |  | yes |  |
 | `material.version` | Upload a new version |  | `pdf_reader` | yes | yes |
 | `question.add` | Add problems |  |  | yes |  |
+| `question.box` | Box a problem |  |  | yes |  |
 | `question.done` | Mark done |  |  | yes |  |
 | `question.edit` | Edit problem |  |  | yes |  |
 | `question.move` | Move problem |  |  | yes |  |
 | `question.notes` | Edit notes |  |  | yes |  |
+| `question.point_out` | Show where it is |  |  | yes |  |
 | `question.remove` | Remove problem |  |  | yes |  |
 | `question.reveal` | Show help |  |  | yes |  |
 | `read.dismiss` | Dismiss |  |  | yes |  |

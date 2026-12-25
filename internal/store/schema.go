@@ -164,6 +164,11 @@ CREATE TABLE questions (
 	-- Both the student's, undoable (track 5a).
 	find       INTEGER NOT NULL DEFAULT 0,
 	pin_page   INTEGER NOT NULL DEFAULT 0,
+	-- Boxed by hand: the version the student drew on and the boxes, around
+	-- the problem's words and figures. Its find is read off them instead of
+	-- looked for. '' and [] for none; theirs and undoable, like pin_page.
+	boxed_version_id TEXT NOT NULL DEFAULT '',
+	boxes      TEXT NOT NULL DEFAULT '[]',
 	created_at TEXT NOT NULL,
 	removed_at TEXT NOT NULL DEFAULT '',
 	seq        INTEGER NOT NULL DEFAULT 0
@@ -181,9 +186,6 @@ CREATE TABLE finds (
 	-- The problem's label as printed ("2.14"), when the finder read one.
 	label       TEXT NOT NULL DEFAULT '',
 	boxes       TEXT NOT NULL DEFAULT '[]',
-	-- The student drew the boxes (boxing by hand): its words are read off
-	-- them, and it is never looked for again.
-	boxed       INTEGER NOT NULL DEFAULT 0,
 	figures     TEXT NOT NULL DEFAULT '[]',
 	statement   TEXT NOT NULL DEFAULT '[]',
 	removed_at  TEXT NOT NULL DEFAULT '',
@@ -504,11 +506,11 @@ var (
 			Name: "questions", Kind: change.ResourceQuestion,
 			SetID:    "{r}.set_id",
 			CourseID: "(SELECT course_id FROM sets WHERE id = {r}.set_id)",
-			Student:  []string{"position", "text", "label", "notes", "done_at", "revealed", "removed_at", "find", "pin_page"},
+			Student:  []string{"position", "text", "label", "notes", "done_at", "revealed", "removed_at", "find", "pin_page", "boxed_version_id", "boxes"},
 			PSet:     []string{"set_id", "difficulty"},
 			Meta:     []string{"created_at", "seq"},
 			Removed:  "removed_at",
-			JSON:     []string{"notes", "revealed"},
+			JSON:     []string{"notes", "revealed", "boxes"},
 			Wire:     map[string]Field{"done_at": {"done", set}, "find": {"find", truth}, "pin_page": {"pinPage", nonzero}},
 			Echo:     setCount,
 		},
@@ -516,11 +518,12 @@ var (
 			Name: "finds", Kind: change.ResourceFind,
 			SetID:    ofQuestion(questionSet, "question_id"),
 			CourseID: ofQuestion(questionCourse, "question_id"),
-			// Boxing a problem by hand says where it is: material, page, boxes.
-			Student: []string{"version_id", "page", "boxes", "boxed", "removed_at"},
+			// Only PSet writes a find: boxes the student draws are kept on
+			// the question. Where it is goes with its changes, so the page
+			// can move its link without reading again.
+			Student: []string{"version_id", "page", "boxes", "removed_at"},
 			PSet:    []string{"question_id", "earlier_id", "label", "figures", "statement"},
 			Meta:    []string{"seq"},
-			// A find the student made by boxing is taken back by Undo.
 			Removed: "removed_at",
 			JSON:    []string{"boxes"},
 		},

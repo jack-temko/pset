@@ -19,10 +19,12 @@ export type ActionId =
   | "material.textbook"
   | "material.version"
   | "question.add"
+  | "question.box"
   | "question.done"
   | "question.edit"
   | "question.move"
   | "question.notes"
+  | "question.point_out"
   | "question.remove"
   | "question.reveal"
   | "read.dismiss"
@@ -128,6 +130,13 @@ export const ACTIONS: Record<ActionId, Entry> = {
     undoable: true,
     costs: false,
   },
+  "question.box": {
+    id: "question.box",
+    name: "Box a problem",
+    needs: [],
+    undoable: true,
+    costs: false,
+  },
   "question.done": {
     id: "question.done",
     name: "Mark done",
@@ -152,6 +161,13 @@ export const ACTIONS: Record<ActionId, Entry> = {
   "question.notes": {
     id: "question.notes",
     name: "Edit notes",
+    needs: [],
+    undoable: true,
+    costs: false,
+  },
+  "question.point_out": {
+    id: "question.point_out",
+    name: "Show where it is",
     needs: [],
     undoable: true,
     costs: false,
@@ -250,10 +266,12 @@ export interface ActionInputs {
   "material.textbook": material.Textbook;
   "material.version": material.NewVersion;
   "question.add": work.AddQuestions;
+  "question.box": work.QuestionBox;
   "question.done": work.QuestionMark;
   "question.edit": work.QuestionEdit;
   "question.move": work.QuestionMove;
   "question.notes": work.QuestionNotes;
+  "question.point_out": work.QuestionPointOut;
   "question.remove": work.RemoveQuestion;
   "question.reveal": work.QuestionReveal;
   "read.dismiss": work.DismissRead;

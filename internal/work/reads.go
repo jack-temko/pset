@@ -102,20 +102,21 @@ func (s *Service) Detail(ctx context.Context, id string) (Detail, error) {
 	}
 	out := Detail{Set: got.Sets[0], Questions: []Question{}, Finds: []Find{}, Readings: []Reading{}}
 	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT id, seq, set_id, position, text, label, notes, done_at != '', revealed,
-		difficulty, find, pin_page, removed_at FROM questions WHERE set_id = ? AND removed_at = '' ORDER BY position, created_at, id`, id)
+		difficulty, find, pin_page, boxed_version_id, boxes, removed_at FROM questions WHERE set_id = ? AND removed_at = '' ORDER BY position, created_at, id`, id)
 	if err != nil {
 		return Detail{}, errs.Database.Wrap(err)
 	}
 	var ids []string
 	for rows.Next() {
 		var q Question
-		var notes, revealed string
+		var notes, revealed, boxes string
 		if err := rows.Scan(&q.ID, &q.Seq, &q.SetID, &q.Position, &q.Text, &q.Label, &notes, &q.Done, &revealed,
-			&q.Difficulty, &q.Find, &q.PinPage, &q.RemovedAt); err != nil {
+			&q.Difficulty, &q.Find, &q.PinPage, &q.BoxedVersionID, &boxes, &q.RemovedAt); err != nil {
 			return Detail{}, errs.Database.Of(errors.Join(err, rows.Close()))
 		}
 		q.Notes, q.Revealed, q.Images, q.Steps = [][]doc.Run{}, []Reveal{}, []Image{}, []step.Step{}
-		if err := errors.Join(json.Unmarshal([]byte(notes), &q.Notes), json.Unmarshal([]byte(revealed), &q.Revealed)); err != nil {
+		if err := errors.Join(json.Unmarshal([]byte(notes), &q.Notes), json.Unmarshal([]byte(revealed), &q.Revealed),
+			json.Unmarshal([]byte(boxes), &q.Boxes)); err != nil {
 			return Detail{}, errs.Data.Of(errors.Join(err, rows.Close()))
 		}
 		out.Questions = append(out.Questions, q)
@@ -155,7 +156,7 @@ func (s *Service) Detail(ctx context.Context, id string) (Detail, error) {
 // finds are the finds of a set's questions still there.
 func (s *Service) finds(ctx context.Context, setID string) ([]Find, error) {
 	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT f.id, f.seq, f.question_id, coalesce(v.material_id, ''), f.version_id, f.page,
-		f.earlier_id, f.label, f.boxes, f.boxed, f.figures, f.statement
+		f.earlier_id, f.label, f.boxes, f.figures, f.statement
 		FROM finds f JOIN questions q ON q.id = f.question_id LEFT JOIN versions v ON v.id = f.version_id
 		WHERE q.set_id = ? AND q.removed_at = '' AND f.removed_at = '' ORDER BY q.position, q.id`, setID)
 	if err != nil {
@@ -168,7 +169,7 @@ func (s *Service) finds(ctx context.Context, setID string) ([]Find, error) {
 		var page int
 		var boxes, figures, statement string
 		if err := rows.Scan(&f.ID, &f.Seq, &f.QuestionID, &f.MaterialID, &f.VersionID, &page, &f.EarlierID, &f.Label,
-			&boxes, &f.Boxed, &figures, &statement); err != nil {
+			&boxes, &figures, &statement); err != nil {
 			return nil, errs.Database.Wrap(err)
 		}
 		if f.VersionID != "" {

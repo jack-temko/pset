@@ -109,6 +109,8 @@ func finder(req llm.ChatRequest) llmtest.Reply {
 		return llmtest.Reply{Text: `{"image": 1, "label": "` + label + `", "question_rect": {"x": 0.1, "y": 0.2, "w": 0.8, "h": 0.2}` + figures + `}`}
 	case strings.Contains(sys, "You write out one homework problem"):
 		return llmtest.Reply{Text: "Find the voltage across $R_2$."}
+	case strings.Contains(sys, "cut from a textbook in the order"):
+		return llmtest.Reply{Text: `{"label": "2.9", "statement": "Find the current through $R_3$."}`}
 	case strings.Contains(sys, "You read the figures"):
 		if readFails.Load() {
 			return llmtest.Reply{Status: 400, Text: `{"error": {"message": "bad request"}}`}
