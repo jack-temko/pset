@@ -169,6 +169,7 @@ export default defineSpec({
     },
   ],
   inputs: [
+    { name: 'cantAdd', does: 'Why no material can be added now.' },
     {
       name: 'loading',
       does: 'Draws its quiet form: the top bar and the name, if known.',

@@ -2,6 +2,8 @@ import { Plus } from 'lucide-react';
 import { useRef, useState, type DragEvent } from 'react';
 
 import { Arrives } from '@/design/arrives';
+import { useCommands } from '@/lib/commands';
+import { KEYS } from '@/lib/shortcuts';
 import type { Waits } from '@/design/loading';
 import { money, plural } from '@/lib/format';
 import { Button } from '@/units/button';
@@ -95,9 +97,18 @@ function AddAssignment({
 }
 
 /** The Add at the right end of a list's heading line (course-d27). */
-function AddButton({ label, onPick }: { label: string; onPick: () => void }) {
+function AddButton({
+  label,
+  blocked,
+  onPick,
+}: {
+  label: string;
+  /** Why it can't be done yet (C5). */
+  blocked?: string;
+  onPick: () => void;
+}) {
   return (
-    <Button icon={Plus} onPress={onPick}>
+    <Button icon={Plus} notReady={blocked} onPress={onPick}>
       {label}
     </Button>
   );
@@ -231,6 +242,7 @@ export function CoursePage({
   homeHref = '/',
   settingsHref = '/settings',
   actions = SAMPLE_ACTIONS,
+  cantAdd,
   onRetry,
   loading,
 }: Waits<
@@ -255,6 +267,8 @@ export function CoursePage({
     homeHref?: string;
     settingsHref?: string;
     actions?: CourseActions;
+    /** Why no material can be added now, said at the button. */
+    cantAdd?: string;
     /** Reads the course again; absent when that can't help. */
     onRetry?: () => void;
   },
@@ -287,6 +301,48 @@ export function CoursePage({
   // never switches by itself.
   const shownSide = done.length > 0 ? side : 'todo';
   if (side !== shownSide) setSide(shownSide);
+
+  const K = KEYS.course;
+  useCommands(
+    body === undefined
+      ? []
+      : [
+          {
+            id: 'read.start',
+            name: 'Add an assignment from a sheet',
+            key: K['read.start'],
+            run: () => sheets.current?.click(),
+          },
+          {
+            id: 'set.add',
+            name: 'Add an assignment by hand',
+            key: K['set.add'],
+            run: () => {
+              setNaming(true);
+            },
+          },
+          {
+            id: 'material.add',
+            name: 'Add material',
+            key: K['material.add'],
+            run: () => files.current?.click(),
+          },
+          {
+            id: 'course.rename',
+            name: 'Rename the course',
+            key: K['course.rename'],
+            run: () => {
+              setRenaming(true);
+            },
+          },
+          {
+            id: 'course.remove',
+            name: 'Remove the course',
+            key: K['course.remove'],
+            run: actions.remove,
+          },
+        ],
+  );
 
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
@@ -506,6 +562,7 @@ export function CoursePage({
                       button={
                         <AddButton
                           label="Add material"
+                          blocked={cantAdd}
                           onPick={() => {
                             files.current?.click();
                           }}

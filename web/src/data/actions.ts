@@ -55,6 +55,15 @@ export const undoNewest = (): Promise<Undone> =>
 export const redo = (undone: Undone): Promise<Undone> =>
   undoAction(undone.undo);
 
+/** What a missing condition says at the action it blocks: what is wrong and
+ *  how to fix it. */
+export function blockedText(c: Condition): string {
+  const said = [c.error?.what, c.error?.fix].filter((s) => s !== undefined);
+  return said.length > 0
+    ? said.join(' ')
+    : 'Something it needs is missing. Settings says what.';
+}
+
 /**
  * The condition that stops an action from running, if one does: the first of
  * its `needs`, in the catalog's order as the server checks them, that does

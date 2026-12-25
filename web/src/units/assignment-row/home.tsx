@@ -1,6 +1,8 @@
 import { Plus } from 'lucide-react';
 import { useState } from 'react';
 
+import { useCommands } from '@/lib/commands';
+import { KEYS } from '@/lib/shortcuts';
 import { Button } from '@/units/button';
 import { CourseRow } from '@/units/course-row';
 import { List, LIST_CAP } from '@/units/list';
@@ -32,6 +34,16 @@ export function HomeLists({
   onAddCourse?: (name: string) => void;
 }) {
   const [adding, setAdding] = useState(false);
+  useCommands([
+    {
+      id: 'course.add',
+      name: 'Add course',
+      key: KEYS.home['course.add'],
+      run: () => {
+        setAdding(true);
+      },
+    },
+  ]);
   const all = listAssignments(sets, today);
   return (
     <div className="space-y-10">

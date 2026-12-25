@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom';
 import '@/design/tokens.css';
 
 import { innerHref } from './inner-href';
+import { PaletteHost } from './palette';
 import { UndoToastHost } from './undo';
 
 /**
@@ -39,7 +40,7 @@ export function Frame({
         void navigate(to);
       }}
     >
-      {children}
+      <PaletteHost>{children}</PaletteHost>
       <UndoToastHost />
     </div>
   );
