@@ -295,14 +295,14 @@ const (
 )
 
 // Ask asks for a step, inside the caller's store.Write: a lazy step not yet
-// asked, a step out of date (Rewrite), or a failed one (Try again). A done
-// step, or one already on its way, only takes the higher priority, but for
+// asked, a step out of date (Rewrite), or a failed or stopped one (Try again).
+// A done step, or one already on its way, only takes the higher priority, but for
 // one waiting out its space after an outage, which runs now. Call Wake after
 // the commit.
 func (r *Runner) Ask(ctx context.Context, tx *sql.Tx, kind change.Resource, id string, name step.Name, priority int) error {
-	var stepID, state, incident string
-	err := tx.QueryRowContext(ctx, `SELECT id, state, incident_id FROM steps WHERE subject_kind = ? AND subject_id = ? AND name = ?`,
-		kind, id, name).Scan(&stepID, &state, &incident)
+	var stepID, state, incident, ended string
+	err := tx.QueryRowContext(ctx, `SELECT id, state, incident_id, ended_at FROM steps WHERE subject_kind = ? AND subject_id = ? AND name = ?`,
+		kind, id, name).Scan(&stepID, &state, &incident, &ended)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
@@ -316,6 +316,12 @@ func (r *Runner) Ask(ctx context.Context, tx *sql.Tx, kind change.Resource, id s
 		// wait is for when nobody is looking. It keeps its count.
 		_, err := tx.ExecContext(ctx, `UPDATE steps SET retry_at = '' WHERE id = ? AND probes > 0`, stepID)
 		return errs.Database.Of(err)
+	case step.StateStopped:
+		if ended == "" {
+			// Its run is still being cancelled: asked again now, that run's
+			// ending would be taken for the new one's.
+			return nil
+		}
 	default:
 		return nil
 	}
@@ -332,6 +338,30 @@ func (r *Runner) Ask(ctx context.Context, tx *sql.Tx, kind change.Resource, id s
 	}
 	return nil
 }
+
+// Stop stops a step for the student, inside the caller's store.Write: one on
+// its way or running is stopped, which is no failure and opens no incident.
+// Its state says so at once; a run under way is then cancelled (Stopped tells
+// it why), keeps what it made, and is not run again unless asked. It says
+// whether there was anything to stop. Call Wake after the commit.
+func (r *Runner) Stop(ctx context.Context, tx *sql.Tx, kind change.Resource, id string, name step.Name) (bool, error) {
+	// ended_at stays blank while a run is still to be cancelled: that is
+	// how the scheduler finds it (pauseHidden).
+	res, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'stopped', incident_id = '', retry_at = '',
+			ended_at = CASE state WHEN 'running' THEN '' ELSE ? END
+		WHERE subject_kind = ? AND subject_id = ? AND name = ? AND state IN ('waiting', 'running', 'retrying')`,
+		db.At(r.Now()), kind, id, name)
+	if err != nil {
+		return false, errs.Database.Wrap(err)
+	}
+	n, err := res.RowsAffected()
+	return n > 0, errs.Database.Of(err)
+}
+
+// Stopped says whether ctx, a running step's, ended because the student
+// stopped it: keep what was made. Ended any other way (PSet closing, its
+// subject removed), the step runs again.
+func Stopped(ctx context.Context) bool { return errors.Is(context.Cause(ctx), errStopped) }
 
 // Changed is called after a subject's inputs changed and committed (a note
 // edited, a reading corrected): every done step whose inputs no longer hash
@@ -453,7 +483,11 @@ const poll = time.Second
 // counted as a try.
 func (r *Runner) Run(ctx context.Context) error {
 	err := r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', attempts = max(attempts - 1, 0) WHERE state = 'running'`)
+		if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', attempts = max(attempts - 1, 0) WHERE state = 'running'`); err != nil {
+			return errs.Database.Wrap(err)
+		}
+		// Stopped, and PSet closed before its run had ended.
+		_, err := tx.ExecContext(ctx, `UPDATE steps SET ended_at = ? WHERE state = 'stopped' AND ended_at = ''`, db.At(r.Now()))
 		return errs.Database.Of(err)
 	})
 	if err == nil {
@@ -714,11 +748,13 @@ var (
 	errShutdown = fmt.Errorf("runner: shutting down")
 	errPaused   = fmt.Errorf("runner: its subject was removed")
 	errHalted   = fmt.Errorf("runner: every step stopped")
+	// errStopped is the student's Stop: the step stays stopped.
+	errStopped = fmt.Errorf("runner: stopped by the student")
 )
 
 // pauseHidden stops the running steps whose subject was removed since they
 // started, so nothing is spent on it: they wait, and carry on if the
-// removal is undone.
+// removal is undone. It also ends the runs the student stopped (Stop).
 func (r *Runner) pauseHidden(ctx context.Context) error {
 	r.mu.Lock()
 	n := len(r.running)
@@ -726,19 +762,24 @@ func (r *Runner) pauseHidden(ctx context.Context) error {
 	if n == 0 {
 		return nil
 	}
-	rows, err := r.store.DB.QueryContext(ctx, `SELECT s.id FROM steps s WHERE s.state = 'running' AND NOT (`+visible+`)`)
+	rows, err := r.store.DB.QueryContext(ctx, `SELECT s.id, s.state FROM steps s
+		WHERE (s.state = 'running' AND NOT (`+visible+`)) OR (s.state = 'stopped' AND s.ended_at = '')`)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
 	defer cleanup.Close(rows)
 	for rows.Next() {
-		var id string
-		if err := rows.Scan(&id); err != nil {
+		var id, state string
+		if err := rows.Scan(&id, &state); err != nil {
 			return errs.Database.Wrap(err)
+		}
+		why := errPaused
+		if state == string(step.StateStopped) {
+			why = errStopped
 		}
 		r.mu.Lock()
 		if run, ok := r.running[id]; ok {
-			run.cancel(errPaused)
+			run.cancel(why)
 		}
 		r.mu.Unlock()
 	}
@@ -821,6 +862,21 @@ func safely(ctx context.Context, h *Handler, run *Run) (err error) {
 	return h.Run(ctx, run)
 }
 
+// end writes how a run ended with fn, as PSet, unless the student stopped
+// the step meanwhile: then it stays stopped, whatever its run came to.
+func (r *Runner) end(ctx context.Context, run *Run, fn func(*sql.Tx) error) error {
+	return r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE steps SET ended_at = ? WHERE id = ? AND state = 'stopped'`, db.At(r.Now()), run.StepID)
+		if err != nil {
+			return errs.Database.Wrap(err)
+		}
+		if n, err := res.RowsAffected(); err != nil || n > 0 {
+			return errs.Database.Of(err)
+		}
+		return fn(tx)
+	})
+}
+
 // settle writes how a run ended.
 func (r *Runner) settle(run *Run, err, cause error) error {
 	ctx := context.Background()
@@ -834,7 +890,7 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 		if err := r.Changed(ctx, run.Kind, run.SubjectID); err != nil {
 			slog.Warn("runner: check what read a finishing step", "step", run.StepID, "err", err)
 		}
-		werr = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+		werr = r.end(ctx, run, func(tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'done', ended_at = ?, input_hash = ?, incident_id = '', probes = 0 WHERE id = ?`,
 				now, run.hash, run.StepID); err != nil {
 				return errs.Database.Wrap(err)
@@ -859,13 +915,13 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 		var l later
 		errors.As(err, &l)
 		r.store.Publish(change.EventStepActivity, change.StepActivity{StepID: run.StepID, Label: l.reason})
-		werr = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+		werr = r.end(ctx, run, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'retrying', ended_at = ?, retry_at = ?, attempts = max(attempts - 1, 0) WHERE id = ?`,
 				now, db.At(r.Now().Add(laterOf(err))), run.StepID)
 			return errs.Database.Of(err)
 		})
 	case cause == errShutdown || cause == errPaused || cause == errHalted: //nolint:errorlint // the runner's own sentinels, never wrapped
-		werr = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+		werr = r.end(ctx, run, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', ended_at = ?, attempts = max(attempts - 1, 0) WHERE id = ?`,
 				now, run.StepID)
 			return errs.Database.Of(err)
@@ -902,7 +958,7 @@ func (r *Runner) fail(ctx context.Context, run *Run, err error) error {
 	now := db.At(r.Now())
 	if kind == errs.KindPassing && run.Attempt < Tries {
 		wait := r.Backoff[min(run.Attempt-1, len(r.Backoff)-1)]
-		return r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+		return r.end(ctx, run, func(tx *sql.Tx) error {
 			_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'retrying', ended_at = ?, retry_at = ? WHERE id = ?`,
 				now, db.At(r.Now().Add(wait)), run.StepID)
 			return errs.Database.Of(err)
@@ -922,7 +978,7 @@ func (r *Runner) fail(ctx context.Context, run *Run, err error) error {
 	}
 	view := errs.Resolve(err)
 	if kind == errs.KindWaitingOnYou {
-		return r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+		return r.end(ctx, run, func(tx *sql.Tx) error {
 			// The condition came back while this run went (a key saved as
 			// the call failed for want of one): run again, rather than wait
 			// on something that already holds. Otherwise it is marked broken,
@@ -969,7 +1025,7 @@ func (r *Runner) fail(ctx context.Context, run *Run, err error) error {
 			return errs.Database.Of(err)
 		})
 	}
-	return r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+	return r.end(ctx, run, func(tx *sql.Tx) error {
 		id, err := r.incident(ctx, tx, view, kind, "", run, false, err)
 		if err != nil {
 			return err

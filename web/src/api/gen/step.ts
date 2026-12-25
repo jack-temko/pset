@@ -44,7 +44,13 @@ export const StateOutOfDate = "out_of_date";
  * guide beyond the three PSet writes ahead.
  */
 export const StateNotAsked = "not_asked";
-export type State = typeof StateWaiting | typeof StateRunning | typeof StateRetrying | typeof StateDone | typeof StateFailed | typeof StateOutOfDate | typeof StateNotAsked;
+/**
+ * StateStopped is a step the student stopped: what it had made stays,
+ * nothing failed, and it does not run again unless asked. Only an Ask
+ * turn's answer can be stopped.
+ */
+export const StateStopped = "stopped";
+export type State = typeof StateWaiting | typeof StateRunning | typeof StateRetrying | typeof StateDone | typeof StateFailed | typeof StateOutOfDate | typeof StateNotAsked | typeof StateStopped;
 /**
  * Name is which step it is. Each kind of subject has its own steps, in
  * order.

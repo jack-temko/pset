@@ -20,6 +20,10 @@ type Turn struct {
 	// Images are pictures the student pasted or dropped with the question
 	// (their working, a figure). Never null.
 	Images []Image `json:"images"`
+	// VersionID is the version the answer's page citations are pages of (GET
+	// /api/versions/{id}/pages/{n}/image): the course's textbook, as Ask read
+	// it. Absent until it starts, and in a course with nothing to read.
+	VersionID string `json:"versionId,omitempty"`
 	// AnswerID is the answer's document.
 	AnswerID string `json:"answerId"`
 	// Tools is what Ask did while answering, in order, each placed after the
@@ -77,6 +81,9 @@ type Remembered struct {
 	// Text is what was kept, as it was saved ("you use V_0 for node
 	// voltages").
 	Text string `json:"text"`
+	// Action is the action that saved it: POST /api/undo with it takes back
+	// exactly that, the words a correction replaced included.
+	Action string `json:"action"`
 }
 
 // Turns is a course's whole conversation, oldest first. Never null.
@@ -84,3 +91,31 @@ type Turns struct {
 	// Turns is every turn not cleared.
 	Turns []Turn `json:"turns"`
 }
+
+// The Ask actions' inputs (internal/action).
+type (
+	// Send asks a question. A course answers one at a time.
+	Send struct {
+		CourseID string `json:"courseId"`
+		// Question may be blank when a picture is sent.
+		Question string `json:"question"`
+		About    *About `json:"about,omitempty"`
+		// Images are the pictures' ids, as POST /api/images gave them, in
+		// order.
+		Images []string `json:"images,omitempty"`
+	}
+	// Stop ends an answer being written, or waiting to be. What was written
+	// stays.
+	Stop struct {
+		ID string `json:"id"`
+	}
+	// Retry answers a question again whose answer failed or was stopped.
+	Retry struct {
+		ID string `json:"id"`
+	}
+	// Clear starts the course's conversation over: every question in it is
+	// hidden, and back with Undo for a week. Memories stay.
+	Clear struct {
+		CourseID string `json:"courseId"`
+	}
+)

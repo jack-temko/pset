@@ -233,6 +233,11 @@ func TestADigitalMaterialIsReadIn(t *testing.T) {
 	if err != nil || len(hits) == 0 {
 		t.Fatalf("search %v (%v)", hits, err)
 	}
+	// Among several versions, each hit says whose page it is.
+	all, err := e.svc.SearchAll(bg, []string{"another", e.vid(id)}, "kettle array", 3)
+	if err != nil || len(all) != len(hits) || all[0] != (Hit{e.vid(id), hits[0]}) {
+		t.Fatalf("search among versions %v (%v), want the pages of %v", all, err, hits)
+	}
 	img, err := e.svc.PageImage(bg, e.vid(id), 1, 600)
 	if err != nil || len(img) < 100 {
 		t.Fatalf("page image: %d bytes (%v)", len(img), err)

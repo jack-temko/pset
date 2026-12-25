@@ -20,6 +20,7 @@ import (
 	"github.com/jackt/pset/internal/spend"
 	"github.com/jackt/pset/internal/store"
 	"github.com/jackt/pset/internal/study"
+	"github.com/jackt/pset/internal/turn"
 	"github.com/jackt/pset/internal/work"
 )
 
@@ -30,8 +31,11 @@ type Options struct {
 	DataDir string
 	// Tools read PDFs; empty is the live ones.
 	Tools library.Tools
-	// ChatModel is the model a material's naming and contents ask.
+	// ChatModel is the model a material's naming and contents ask, and the
+	// one Ask answers with.
 	ChatModel string
+	// Name is the student's name, for Ask to use; nil for none.
+	Name func(ctx context.Context) string
 	// Embed makes search's vectors in EmbedModel's space; nil for words
 	// alone.
 	Embed      func(ctx context.Context, texts []string) ([][]float32, error)
@@ -56,6 +60,7 @@ type Backend struct {
 	Documents *document.Service
 	Work      *work.Service
 	Memories  *remember.Service
+	Ask       *turn.Service
 }
 
 // New builds every feature on s. With a nil store and no runner it is the
@@ -87,6 +92,10 @@ func New(s *store.Store, o Options) *Backend {
 		Documents: document.New(s),
 	}
 	b.Work = work.New(work.Config{Store: s, Actions: c, Runner: o.Runner, Materials: b.Materials, ChatModel: o.ChatModel, Seconds: b.Study.QuestionSeconds})
+	b.Ask = turn.New(turn.Config{
+		Store: s, Actions: c, Runner: o.Runner, Materials: b.Materials, Documents: b.Documents, Memories: b.Memories,
+		ChatModel: o.ChatModel, Name: o.Name,
+	})
 	return b
 }
 
@@ -105,5 +114,6 @@ func (b *Backend) Routes(mux *http.ServeMux) {
 	b.Spend.Routes(mux)
 	b.Memories.Routes(mux)
 	b.Documents.Routes(mux)
+	b.Ask.Routes(mux)
 	b.Work.Routes(mux)
 }
