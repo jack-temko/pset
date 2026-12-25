@@ -373,6 +373,44 @@ func (r *Runner) Changed(ctx context.Context, kind change.Resource, id string) e
 	return err
 }
 
+// Touched is Changed for things and every thing that owns them (a
+// question, then its set and course), each once: what is built from what a
+// thing owns (a set's ranking, from its questions and their finds) runs
+// again when one of them changes. Called after the student's change
+// commits (an action, its undo) and after a step is done.
+func (r *Runner) Touched(ctx context.Context, things ...store.Thing) error {
+	seen := map[store.Thing]bool{}
+	var all []store.Thing
+	add := func(t store.Thing) {
+		if !seen[t] {
+			seen[t] = true
+			all = append(all, t)
+		}
+	}
+	var out []error
+	for _, t := range things {
+		add(t)
+		up, err := r.store.Owners(ctx, t.Kind, t.ID)
+		out = append(out, err)
+		for _, o := range up {
+			add(o)
+		}
+	}
+	for _, t := range all {
+		if r.hasPipeline(t.Kind) {
+			out = append(out, r.Changed(ctx, t.Kind, t.ID))
+		}
+	}
+	return errors.Join(out...)
+}
+
+func (r *Runner) hasPipeline(kind change.Resource) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.pipes[kind]
+	return ok
+}
+
 // poll is the backstop for a Wake missed, and how often a retrying step's
 // time is looked at.
 const poll = time.Second
@@ -671,7 +709,7 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 			// What came after it may have read its output. Not part of the
 			// ending: a sibling whose inputs can't be read is logged, not
 			// retried, or this finished step would hold its slot for good.
-			if err := r.Changed(ctx, run.Kind, run.SubjectID); err != nil {
+			if err := r.Touched(ctx, store.Thing{Kind: run.Kind, ID: run.SubjectID}); err != nil {
 				slog.Warn("runner: check what read a finished step", "step", run.StepID, "err", err)
 			}
 		}

@@ -183,10 +183,21 @@ func (s *Service) addSet(ctx context.Context, do *action.Do, in AddSet) error {
 		if err := visible(ctx, tx, change.ResourceCourse, in.CourseID, "course"); err != nil {
 			return err
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO sets (id, course_id, title, due, created_at) VALUES (?, ?, ?, ?, ?)`,
-			id, in.CourseID, title, due, db.Now())
-		return errs.Database.Of(err)
+		if _, err := tx.ExecContext(ctx, `INSERT INTO sets (id, course_id, title, due, created_at) VALUES (?, ?, ?, ?, ?)`,
+			id, in.CourseID, title, due, db.Now()); err != nil {
+			return errs.Database.Wrap(err)
+		}
+		return s.startRank(ctx, tx, id)
 	})
+}
+
+// startRank starts a new set's ranking, in the write that adds it: a step
+// started on a thing the same action made goes with its undo.
+func (s *Service) startRank(ctx context.Context, tx *sql.Tx, setID string) error {
+	if s.c.Runner == nil {
+		return nil
+	}
+	return s.c.Runner.Start(ctx, tx, change.ResourceSet, setID)
 }
 
 // updateSet sets one column of a visible set, unless it already holds the

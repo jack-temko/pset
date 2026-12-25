@@ -335,8 +335,13 @@ GET  /api/versions/{id}/pages/{n}/image?w=   a page of a version (current or not
                               JPEG, cached for good: a version never changes
 GET  /api/courses/{id}/sets   a course's sets, due soonest first, undated last
 GET  /api/sets                every course's sets not turned in, for Home
-GET  /api/sets/{id}           a set's detail: its questions in order (finds and
-                              readings come with track 5b)
+GET  /api/sets/{id}           a set's detail: its questions in order, their finds
+                              and their figures' readings
+GET  /api/finds/{id}/figures/{n}
+                              a find's figure n (from 0), cropped from its page
+                              (a JPEG; an earlier problem's find crops from where
+                              that problem was found)
+GET  /api/sets/{id}/worksheet the set as a PDF to print, a problem a sheet
 GET  /api/changes             the store's change stream (server-sent events): every
                               change after ?after= or Last-Event-ID, then each as it
                               is logged, and the unlogged events while connected.
@@ -410,6 +415,36 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   (cant), saying how to point it out. A question's find is read with its set's
   detail. Not yet: two textbooks that both place a reference show both for the
   student to pick (D11); the step takes the first that finds it.
+
+- **Readings** (`internal/work/figures.go`, track 5b): after a find, a question's
+  `figures` step reads its figures as the old guide did, three quick Reader
+  readings settled into one, the points they disagreed on kept as doubts for the
+  student to check. A find on an earlier problem is followed to where that problem
+  was found. A reading that fails leaves none (only a help: the guide reads the
+  figures itself), and one the student corrected is never written over. Found
+  again, a problem is read again (the step's input is its find).
+
+- **Worksheet** (`internal/work/worksheet.go`, track 5b): the old printable
+  worksheet, a Letter sheet a problem with room to work: a problem found is its
+  words cropped from the page (its boxes) with its figures, one on an earlier
+  problem cropped from where that one was found; one not found is its statement,
+  else the student's words, marked "Not found in your materials yet" when it was
+  to be looked up. One that can't be cropped (its material gone, a page that won't
+  render) prints as its words, so the rest still prints. Nothing revealed. Made on
+  each request, not kept.
+
+- **Ranking** (`internal/work/rank.go`, track 5b): a set's one step, `rank`,
+  started when the set is added. It waits while any of its problems is still
+  being found (`runner.Later`), then scores each problem still there 1 to 5
+  against the others with the old ranking: one cheap Reader call over the set,
+  else (an answer that doesn't check out) the guess from each one's length,
+  parts and figures. A problem alone is a 3, with no call. A call that can't be
+  made for now (credit, the provider) waits like any step's, never kept as a
+  guess. Its input is the set's problems, their notes and their finds, so a
+  problem added, removed, brought back by Undo or found again ranks the set
+  again (`Runner.Touched`), unless its last run failed (then Try again, as for
+  any step). The score is the question's `difficulty`, 0 until ranked; a set
+  made before ranking landed has no rank step.
 
 - **Time spent** (`internal/study`): the old activity on courses, in the store's
   `study` table (not logged; it goes with its course). Overlapping stretches count
