@@ -264,14 +264,19 @@ func TestAProblemIsFoundInTheTextbook(t *testing.T) {
 	}
 }
 
-// A problem written out by the student has no find step.
+// A problem written out by the student is not looked for: its steps end at
+// once, with no call and no find.
 func TestATypedProblemIsNotLookedFor(t *testing.T) {
 	e := newFindEnv(t)
 	done := e.must("set.add", AddSet{CourseID: "c1", Title: "Problem set 1"})
 	e.must("question.add", AddQuestions{SetID: done.ID, Drafts: []Draft{{Text: "Prove that every bounded sequence has a convergent subsequence."}}})
-	var n int
-	if err := e.s.DB.QueryRow(`SELECT count(*) FROM steps WHERE subject_kind = 'question'`).Scan(&n); err != nil || n != 0 {
-		t.Fatalf("%d steps for a typed problem, %v", n, err)
+	id := e.questionIDs(done.ID)[0]
+	if got := e.settleStep(id, "figures"); got != "done" {
+		t.Fatalf("its figures step ended %s", got)
+	}
+	d, err := e.svc.Detail(bg, done.ID)
+	if err != nil || len(d.Finds) != 0 || e.finderCalls() != 0 {
+		t.Fatalf("a typed problem was looked for: %d finds, %d calls, %v", len(d.Finds), e.finderCalls(), err)
 	}
 }
 

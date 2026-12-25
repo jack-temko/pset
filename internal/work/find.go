@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/jackt/pset/internal/cleanup"
+	"github.com/jackt/pset/internal/db"
 	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/homework"
 	"github.com/jackt/pset/internal/runner"
@@ -86,8 +87,12 @@ func (s *Service) findStep(ctx context.Context, run *runner.Run) error {
 		return err
 	}
 	if !q.find {
-		// Written out by the student: its text is its statement.
-		return nil
+		// Written out by the student: its text is its statement, and a find
+		// from when it was looked up goes (its reading with it).
+		return run.Write(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE finds SET removed_at = ? WHERE question_id = ? AND removed_at = ''`, db.Now(), q.id)
+			return errs.Database.Of(err)
+		})
 	}
 	if q.pin > 0 {
 		// The student said where it is: there, in the first textbook, or

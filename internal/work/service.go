@@ -121,6 +121,14 @@ func New(c Config) *Service {
 			return QuestionNotes{ID: sd.QuestionID, Notes: []string{"Only part (c).", "No PSpice."}}
 		},
 	})
+	action.Add(a, action.Def[QuestionEdit]{
+		ID: "question.edit", Name: "Edit problem", Undoable: true,
+		Undone: "{name} is back as it was.", Redone: "Changed {name} again.",
+		Run: s.editQuestion,
+		Try: func(sd action.Seed) QuestionEdit {
+			return QuestionEdit{ID: sd.QuestionID, Text: "3.1 #7", Find: true, PinPage: 95}
+		},
+	})
 	action.Add(a, action.Def[RemoveQuestion]{
 		ID: "question.remove", Name: "Remove problem", Undoable: true, Removes: true,
 		Undone: "Brought back {name}.", Redone: "Removed {name} again.",
@@ -410,7 +418,11 @@ func (s *Service) insertQuestions(ctx context.Context, tx *sql.Tx, setID string,
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`, id, setID, next, q.text, q.label, string(notes), q.find, now); err != nil {
 			return errs.Database.Wrap(err)
 		}
-		if q.find && s.c.Runner != nil {
+		// Every question has its steps, a written-out one too (they end at
+		// once): editing it into a reference to look up then needs no step
+		// started outside the write that made it, which Undo could not
+		// take back.
+		if s.c.Runner != nil {
 			if err := s.c.Runner.Start(ctx, tx, change.ResourceQuestion, id); err != nil {
 				return err
 			}
@@ -552,6 +564,52 @@ func (s *Service) move(ctx context.Context, do *action.Do, in QuestionMove) erro
 			}
 		}
 		return nil
+	})
+}
+
+// editQuestion writes a question's text, label, lookup and pin. Its find
+// runs again on its own: the action touches the question, and the find's
+// input is these columns (Runner.Touched).
+func (s *Service) editQuestion(ctx context.Context, do *action.Do, in QuestionEdit) error {
+	text := strings.TrimSpace(in.Text)
+	switch {
+	case text == "":
+		return noDrafts.New().OnField("text")
+	case utf8.RuneCountInString(text) > maxDraft:
+		return draftTooLong.New("max", strconv.Itoa(maxDraft)).OnField("text")
+	case in.PinPage < 0:
+		return badPinPage.New().OnField("pinPage")
+	}
+	return s.updateQuestion(ctx, do, in.ID, func(tx *sql.Tx) (string, []any, error) {
+		var setID string
+		if err := tx.QueryRowContext(ctx, `SELECT set_id FROM questions WHERE id = ?`, in.ID).Scan(&setID); err != nil {
+			return "", nil, errs.Database.Wrap(err)
+		}
+		st, err := style(ctx, tx, setID)
+		if err != nil {
+			return "", nil, err
+		}
+		qs := splitDraft(Draft{Text: text, Find: in.Find}, st)
+		if len(qs) != 1 {
+			return "", nil, editManyProblems.New().OnField("text")
+		}
+		pin := in.PinPage
+		if !in.Find {
+			// A problem written out is not looked for anywhere.
+			pin = 0
+		}
+		var cur string
+		if err := tx.QueryRowContext(ctx, `SELECT json_array(text, label, find, pin_page) FROM questions WHERE id = ?`, in.ID).Scan(&cur); err != nil {
+			return "", nil, errs.Database.Wrap(err)
+		}
+		var next string
+		if err := tx.QueryRowContext(ctx, `SELECT json_array(?, ?, ?, ?)`, qs[0].text, qs[0].label, qs[0].find, pin).Scan(&next); err != nil {
+			return "", nil, errs.Database.Wrap(err)
+		}
+		if cur == next {
+			return "", nil, nil
+		}
+		return "text = ?, label = ?, find = ?, pin_page = ?", []any{qs[0].text, qs[0].label, qs[0].find, pin}, nil
 	})
 }
 
