@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 
 import { defineExamples } from '@/design/examples';
 import { Work, type WorkProps } from './index';
+import { SampleWork } from './sample-work';
 import { pageMemory } from './memory';
 import * as sample from './sample';
 import spec from './spec';
@@ -27,7 +28,7 @@ function Recorded(props: WorkProps) {
         );
       }}
     >
-      <Work
+      <SampleWork
         memory={pageMemory()}
         today={sample.TODAY}
         onOpenPage={(page, id) => {
@@ -39,8 +40,14 @@ function Recorded(props: WorkProps) {
         onBackToCourse={() => {
           say('Back to the course');
         }}
-        onSetMenu={(item) => {
-          say(`Assignment menu: ${item}`);
+        onPrint={() => {
+          say('Print worksheet');
+        }}
+        onDelete={() => {
+          say('Remove the assignment');
+        }}
+        onBox={(id) => {
+          say(`Box ${id ?? 'one'} on the page`);
         }}
         onProblemMenu={(item, id) => {
           say(`Problem menu: ${item} on ${id}`);

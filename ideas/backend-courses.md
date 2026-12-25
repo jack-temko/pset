@@ -431,6 +431,13 @@ offers Undo only when the action's reply carries an `action`.
 14. **No spend by day**, for Course's cost sparkline. Asked for:
     `GET /api/spend/days?since=&tz=[&courseId=]`.
 
+15. **No finished time on a set.** The summary says "2 days early" from when the last
+    problem was marked done, and the assignments list sorts by it. Asked for:
+    `Set.finishedAt`.
+16. **A written-out problem's label is its whole text**, so Undo says "Brought back 2.4
+    A core has a gap. Find the flux.." The screens name it by its place ("Problem 3").
+    Asked for: a short name in Undo's sentence.
+
 **Backend changes the screens follow** (from the backend session):
 
 - Material versions (#123, `ideas/material-sources-grill.md` D7): a material's pages

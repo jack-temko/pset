@@ -8,7 +8,8 @@ import { Material } from '@/units/material';
 import { pageMemory as materialMemory } from '@/units/material/memory';
 import { bookOf, boxOfProblem } from '@/units/material/sample';
 import { pdfOf, type Box } from '@/units/material/types';
-import { Work, type Marks } from '@/units/work';
+import { Work } from '@/units/work';
+import { SampleWork, type Marks } from '@/units/work/sample-work';
 import { pageMemory } from '@/units/work/memory';
 import type { WorkSet } from '@/units/work/sets';
 
@@ -150,7 +151,7 @@ export function Workspace({
   const startBoxing = (side: m.Side, set: CourseSet, problem: string) => {
     const p = set.problems.find((x) => x.id === problem);
     if (!p) return;
-    const page = pdfOf(bookOf(set.material), p.page);
+    const page = pdfOf(bookOf(set.material), p.page ?? 1);
     const tab = showMaterial(side, set.material, page);
     if (tab)
       setBoxing({
@@ -192,7 +193,7 @@ export function Workspace({
       const work: WorkSet = { ...set, ...marks[set.id] };
       return (
         <div className="px-6">
-          <Work
+          <SampleWork
             key={set.id}
             set={work}
             memory={memory}
@@ -213,8 +214,8 @@ export function Workspace({
                   n: (b?.n ?? 0) + 1,
                 }));
             }}
-            onSetMenu={(item, problem) => {
-              if (item === 'box' && problem) startBoxing(side, set, problem);
+            onBox={(problem) => {
+              if (problem) startBoxing(side, set, problem);
             }}
             onFix={(fix, problem) => {
               if (fix === 'box') startBoxing(side, set, problem);
@@ -251,7 +252,7 @@ export function Workspace({
           flash={
             shown && problem
               ? flashOf(
-                  pdfOf(bookOf(tab.ref), problem.page),
+                  pdfOf(bookOf(tab.ref), problem.page ?? 1),
                   shown,
                   drawn[shown.problem],
                 )

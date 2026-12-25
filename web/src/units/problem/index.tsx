@@ -1,9 +1,10 @@
 import { Check, MessageCircle } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { MoreMenu, type MenuItem } from '@/units/menu';
 import { Button } from '@/units/button';
 import { ErrorNotice } from '@/units/error-notice';
+import { Fold } from '@/units/fold';
 import { HelpRow } from '@/units/help-row';
 import { waitText } from '@/units/help-row/wait';
 import { Link } from '@/units/link';
@@ -21,9 +22,13 @@ import {
 /** What a failed problem can try next (P16). */
 export type Fix = 'retry' | 'box' | 'paste';
 
+/** What a problem's screen can do for it: an item it can't do is not shown. */
+export type ProblemCan = readonly (ProblemMenuItem | Fix)[];
+
 const MENU: readonly MenuItem<ProblemMenuItem>[] = [
   { id: 'edit', label: 'Edit the text' },
-  { id: 'move', label: 'Move' },
+  { id: 'move-up', label: 'Move earlier' },
+  { id: 'move-down', label: 'Move later' },
   { id: 'notes', label: 'Edit the note' },
   { id: 'check-figure', label: 'Check how the figure reads' },
   { id: 'wrong-problem', label: 'This is the wrong problem' },
@@ -101,7 +106,7 @@ function Note({ problem }: { problem: ProblemData }) {
       <span className="font-medium text-(--ds-fg)">
         Note from your professor
       </span>
-      <span className="block">
+      <span className="block whitespace-pre-line">
         <Runs runs={problem.note} />
       </span>
     </aside>
@@ -122,24 +127,38 @@ function Heading({
   return (
     <div className="flex min-w-0 flex-wrap items-baseline gap-x-3">
       <h2 className="ds-heading min-w-0 text-(--ds-fg) [overflow-wrap:anywhere]">
-        Problem {index} · {problem.title}
+        {problem.title === ''
+          ? `Problem ${String(index)}`
+          : `Problem ${String(index)} · ${problem.title}`}
       </h2>
       <p className="ds-small ds-tabular min-w-0 text-(--ds-fg-muted) [overflow-wrap:anywhere]">
-        {problem.label} ·{' '}
-        <Link
-          href="#"
-          size="small"
-          onClick={(e) => {
-            e.preventDefault();
-            onOpenPage?.();
-          }}
-        >
-          p. {problem.page}
-        </Link>
+        {/* A written-out problem is named by its place, said already. */}
+        {problem.label !== `Problem ${String(index)}` && problem.label}
+        {problem.page !== undefined && (
+          <>
+            {' · '}
+            <Link
+              href="#"
+              size="small"
+              onClick={(e) => {
+                e.preventDefault();
+                onOpenPage?.();
+              }}
+            >
+              {pageOf(problem)}
+            </Link>
+          </>
+        )}
       </p>
     </div>
   );
 }
+
+/** "p. 112", as the page link says it. */
+const pageOf = (p: ProblemData) => p.pageText ?? `p. ${String(p.page)}`;
+/** " on p. 112", when it is known where to look. */
+const onPage = (p: ProblemData) =>
+  p.page === undefined ? '' : ` on ${pageOf(p)}`;
 
 function FoundSkeleton() {
   return (
@@ -151,14 +170,23 @@ function FoundSkeleton() {
   );
 }
 
+/** "2nd", "3rd", "11th". */
+const nth = (n: number) => {
+  const teen = n % 100 >= 11 && n % 100 <= 13;
+  const end = teen ? 'th' : (['th', 'st', 'nd', 'rd'][n % 10] ?? 'th');
+  return `${String(n)}${end}`;
+};
+
 /** A problem that could not be found: what happened, what was tried, the
  *  fix to try next first. The second time says so, and the fix that did not
  *  work moves down (P16). */
 function Failed({
   problem,
+  can,
   onFix,
 }: {
   problem: ProblemData;
+  can?: ProblemCan;
   onFix?: (fix: Fix) => void;
 }) {
   if (problem.found.status !== 'failed') return null;
@@ -169,12 +197,14 @@ function Failed({
     { fix: 'paste', label: 'Paste the text' },
     { fix: 'retry', label: 'Try again' },
   ];
-  const ordered = again ? fixes : [fixes[2], fixes[0], fixes[1]];
+  const ordered = (again ? fixes : [fixes[2], fixes[0], fixes[1]]).filter(
+    (f) => can === undefined || can.includes(f.fix),
+  );
   return (
     <ErrorNotice
       error={{
         what: again
-          ? `Still couldn't find ${problem.label} (2nd try)`
+          ? `Still couldn't find ${problem.label} (${nth(tries)} try)`
           : `Couldn't find ${problem.label}`,
         why: tried,
       }}
@@ -201,6 +231,8 @@ export function Problem({
   index,
   openHelp = [],
   nextNotReady,
+  can,
+  editing,
   onDone,
   onAsk,
   onOpenPage,
@@ -215,6 +247,10 @@ export function Problem({
   openHelp?: readonly HelpKind[];
   /** Why Next cannot go on, such as "This is the last one left". */
   nextNotReady?: string;
+  /** What the screen can do for it; without it, everything. */
+  can?: ProblemCan;
+  /** Drawn in the note's place while the student edits it. */
+  editing?: ReactNode;
   /** Mark done, or take it back. */
   onDone?: (done: boolean) => void;
   onAsk?: () => void;
@@ -231,17 +267,21 @@ export function Problem({
   const ready = problem.found.status === 'ready';
   const finding = problem.found.status === 'finding';
   const queued = problem.found.status === 'queued';
+  const waits = problem.found.status === 'waits';
   const hasParts = problem.parts.length > 0;
   const items = MENU.filter(
-    (m) => m.id !== 'check-figure' || problem.figures.length > 0,
+    (m) =>
+      (can === undefined || can.includes(m.id)) &&
+      (m.id !== 'check-figure' || problem.figures.length > 0),
   );
+  const { help } = problem;
   const wait = ready ? undefined : 'Wait until the problem is found';
 
   return (
     // Finding, queued and not found draw in the loaded layout, so nothing
     // moves when the problem arrives (problem-d9, reversing work-d14 here).
     <article className="min-w-0 space-y-4">
-      <Note problem={problem} />
+      {editing ?? <Note problem={problem} />}
       <Heading index={index} problem={problem} onOpenPage={onOpenPage} />
 
       {finding && problem.found.status === 'finding' && (
@@ -252,8 +292,9 @@ export function Problem({
           >
             {/* PSet at work: the line shimmers (bone's S3 meaning). */}
             <span className="ds-shimmer">
-              Finding {problem.label} on page {problem.page} ·{' '}
-              {waitText(problem.found.seconds)}
+              {`Finding ${problem.label}${onPage(problem)}`}
+              {problem.found.seconds !== undefined &&
+                ` · ${waitText(problem.found.seconds)}`}
             </span>
           </p>
           <FoundSkeleton />
@@ -266,18 +307,26 @@ export function Problem({
             role="status"
             className="ds-body flex items-center gap-2 text-(--ds-fg-muted)"
           >
-            Waiting its turn: {problem.label} on page {problem.page} is next to
-            be found
+            {`Waiting its turn: ${problem.label}${onPage(problem)} is next to be found`}
+          </p>
+          <FoundSkeleton />
+        </div>
+      )}
+
+      {problem.found.status === 'waits' && (
+        <div className="space-y-3">
+          <p role="status" className="ds-body text-(--ds-fg-muted)">
+            {`${problem.label} waits to be found. ${problem.found.what}`}
           </p>
           <FoundSkeleton />
         </div>
       )}
 
       {problem.found.status === 'failed' && (
-        <Failed problem={problem} onFix={onFix} />
+        <Failed problem={problem} can={can} onFix={onFix} />
       )}
 
-      {(finding || queued) && <HelpSkeleton />}
+      {(finding || queued || waits) && <HelpSkeleton />}
 
       {ready && (
         <>
@@ -291,6 +340,7 @@ export function Problem({
               ))}
             </div>
           )}
+          {problem.reading && <Reading reading={problem.reading} />}
           {hasParts && (
             <ol className="ds-reading ds-measure min-w-0 space-y-2">
               {problem.parts.map((p) => (
@@ -311,25 +361,27 @@ export function Problem({
               ))}
             </ol>
           )}
-          <div className="space-y-2">
-            {HELP_KINDS.map((k) => {
-              const h = problem.help[k];
-              return (
-                <HelpRow
-                  key={k}
-                  title={HELP_TITLE[k]}
-                  state={h.status}
-                  seconds={h.status === 'writing' ? h.seconds : undefined}
-                  open={open.includes(k)}
-                  onToggle={() => {
-                    toggle(k);
-                  }}
-                >
-                  {h.status === 'ready' && <Runs runs={h.runs} />}
-                </HelpRow>
-              );
-            })}
-          </div>
+          {help && (
+            <div className="space-y-2">
+              {HELP_KINDS.map((k) => {
+                const h = help[k];
+                return (
+                  <HelpRow
+                    key={k}
+                    title={HELP_TITLE[k]}
+                    state={h.status}
+                    seconds={h.status === 'writing' ? h.seconds : undefined}
+                    open={open.includes(k)}
+                    onToggle={() => {
+                      toggle(k);
+                    }}
+                  >
+                    {h.status === 'ready' && <Runs runs={h.runs} />}
+                  </HelpRow>
+                );
+              })}
+            </div>
+          )}
         </>
       )}
 
@@ -344,15 +396,11 @@ export function Problem({
         >
           {problem.done ? 'Done' : 'Mark done'}
         </Button>
-        <Button
-          icon={MessageCircle}
-          notReady={wait}
-          onPress={() => {
-            onAsk?.();
-          }}
-        >
-          Ask about this
-        </Button>
+        {onAsk && (
+          <Button icon={MessageCircle} notReady={wait} onPress={onAsk}>
+            Ask about this
+          </Button>
+        )}
         <Button
           variant={problem.done ? 'primary' : 'default'}
           notReady={nextNotReady}
@@ -372,6 +420,37 @@ export function Problem({
         </span>
       </div>
     </article>
+  );
+}
+
+/** How PSet read the figures, folded under them: what a guide is written
+ *  from, so a wrong line here explains a wrong guide. What it doubted comes
+ *  first. */
+function Reading({
+  reading,
+}: {
+  reading: NonNullable<ProblemData['reading']>;
+}) {
+  const { lines, doubts } = reading;
+  if (lines.length === 0) return null;
+  return (
+    <Fold label="How PSet read the figures">
+      <div className="ds-small space-y-2 text-(--ds-fg-muted)">
+        {doubts.map((d, i) => (
+          <p key={i} className="text-(--ds-fg) [overflow-wrap:anywhere]">
+            {'Check this: '}
+            <Runs runs={d} />
+          </p>
+        ))}
+        <ul className="list-disc space-y-1 pl-4">
+          {lines.map((l, i) => (
+            <li key={i} className="[overflow-wrap:anywhere]">
+              <Runs runs={l} />
+            </li>
+          ))}
+        </ul>
+      </div>
+    </Fold>
   );
 }
 

@@ -3,7 +3,7 @@ import { waits, type Loads, type Waits } from '@/design/loading';
 import { Loaded, Quiet, type WorkProps } from './pane';
 import type { WorkSet } from './sets';
 
-export type { Marks, WorkProps } from './pane';
+export type { WorkProps } from './pane';
 
 /** The pane for one problem set: the set line, a strip of every problem,
  *  the one you are on, and at the end a finish card (P1, P5, P12). Its quiet

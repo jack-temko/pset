@@ -45,23 +45,34 @@ export interface Part {
 export type Found =
   | { status: 'ready' }
   | { status: 'queued' }
-  | { status: 'finding'; seconds: number }
+  | { status: 'finding'; seconds?: number }
+  /** Waiting on something only the student can give, such as the key. */
+  | { status: 'waits'; what: string }
   | { status: 'failed'; tries: number; tried: string[] };
 
 export interface ProblemData {
   id: string;
   /** "3.1 #7": the book's own label (P14). */
   label: string;
-  /** A short generated title, 2 to 4 words: "RC step response". */
+  /** A short generated title, 2 to 4 words: "RC step response". Empty when
+   *  it has none. */
   title: string;
-  /** The page it is on, in the book. */
-  page: number;
+  /** The page it is on, for the page link; none for a problem written out,
+   *  or not found yet. */
+  page?: number;
+  /** That page as the book numbers it, when it isn't "p." and the number. */
+  pageText?: string;
   /** The professor's note, shown above the problem (P15). */
   note?: Run[];
+  /** The note as it was typed, for editing it. */
+  noteText?: string;
   statement: Run[];
   figures: Figure[];
   parts: Part[];
-  help: Record<HelpKind, Help>;
+  /** The three steps of help; absent until PSet has started on them. */
+  help?: Record<HelpKind, Help>;
+  /** How PSet read its figures, one fact a line, and what it doubted. */
+  reading?: { lines: Run[][]; doubts: Run[][] };
   found: Found;
   done: boolean;
   /** Opened, help read or time spent, but not done. */
@@ -74,7 +85,8 @@ export interface ProblemData {
  *  (P4). */
 export type ProblemMenuItem =
   | 'edit'
-  | 'move'
+  | 'move-up'
+  | 'move-down'
   | 'notes'
   | 'check-figure'
   | 'wrong-problem'

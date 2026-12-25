@@ -32,7 +32,7 @@ export default defineSpec({
       id: 'finding',
       name: 'Being found',
       when: 'The problem shows its place and the wait; Mark done and Ask about this say why they cannot act yet.',
-      text: 'Finding 4.62 on page 112 · about 10 s',
+      text: 'Finding 4.62 on p. 112 · about 10 s',
     },
     {
       id: 'writing',
@@ -101,6 +101,8 @@ export default defineSpec({
     { name: 'index', does: 'Its place in the set, from 1.' },
     { name: 'openHelp', does: 'Which help steps start open.' },
     { name: 'nextNotReady', does: 'Why Next cannot go on, said in a tooltip.' },
+    { name: 'can', does: 'What can be done for it; the rest is not shown.' },
+    { name: 'editing', does: 'Drawn in the note’s place while it is edited.' },
     { name: 'onDone', does: 'Called when Mark done is pressed or taken back.' },
     { name: 'onAsk', does: 'Called when Ask about this is pressed.' },
     { name: 'onOpenPage', does: 'Called when the page link is pressed.' },

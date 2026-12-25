@@ -4,7 +4,16 @@ import { ApiError, get, viewOf } from '@/api/client';
 import type { Course, Courses } from '@/api/gen/course';
 import type { Incident, Incidents, Trace } from '@/api/gen/incident';
 import type { Material, Materials } from '@/api/gen/material';
-import type { Detail, Read, Reads, Set, Sets } from '@/api/gen/work';
+import type {
+  Detail,
+  Find,
+  Question,
+  Read,
+  Reading,
+  Reads,
+  Set,
+  Sets,
+} from '@/api/gen/work';
 
 import {
   Store,
@@ -100,6 +109,56 @@ export const setsOf = (courseId: string): ListDef<Set> => ({
   read: () => get<Sets>(`/api/courses/${courseId}/sets`).then((r) => r.sets),
   covers: (c) => c.courseId === courseId,
 });
+
+/** One read of a set with everything in it, shared by whatever asks for it in
+ *  the same moment: its questions, finds and readings each read all of it,
+ *  and one step finishing asks for several. A later ask reads again, since
+ *  what it waits on may have changed after this one set off. */
+const details = new Map<string, Promise<Detail>>();
+export function readDetail(setId: string): Promise<Detail> {
+  const going = details.get(setId);
+  if (going !== undefined) return going;
+  const p = new Promise((r) => {
+    setTimeout(r, 0);
+  }).then(() => {
+    details.delete(setId);
+    return get<Detail>(`/api/sets/${setId}`);
+  });
+  details.set(setId, p);
+  return p;
+}
+
+/** The things of one kind in a set. None has a read of its own: each is
+ *  found in the set's. */
+function inSet<T extends Held>(
+  kind: 'question' | 'find' | 'reading',
+  setId: string,
+  of: (d: Detail) => T[],
+): ListDef<T> {
+  return {
+    key: `${kind}:${setId}`,
+    thing: {
+      kind,
+      read: async (id) => {
+        const one = of(await readDetail(setId)).find((x) => x.id === id);
+        if (one === undefined) throw new ApiError(404, viewOf('request.gone'));
+        return one;
+      },
+    },
+    read: () => readDetail(setId).then(of),
+    covers: (c) => c.setId === setId,
+  };
+}
+
+/** A set's problems, in order. */
+export const questionsOf = (setId: string): ListDef<Question> =>
+  inSet('question', setId, (d) => d.questions);
+/** Where each was found. */
+export const findsOf = (setId: string): ListDef<Find> =>
+  inSet('find', setId, (d) => d.finds);
+/** How each one's figures read. */
+export const readingsOf = (setId: string): ListDef<Reading> =>
+  inSet('reading', setId, (d) => d.readings);
 
 /** A course's assignment sheets not added yet: being read, or waiting for the
  *  student. There is no read of one alone, so one is found in its course's. */

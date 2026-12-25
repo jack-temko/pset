@@ -46,7 +46,7 @@ export default defineSpec({
       id: 'finding',
       name: 'A problem still being found',
       when: 'The fifth problem is being found: its place and the wait, a dashed chip, and the rest of the assignment works.',
-      text: 'Finding 4.62 on page 112 · about 10 s',
+      text: 'Finding 4.62 on p. 112 · about 10 s',
     },
     {
       id: 'failed',
@@ -136,12 +136,22 @@ export default defineSpec({
     {
       id: 'remove',
       label: 'Remove, in the problem menu',
-      does: 'Removes the problem at once and says "Removed 4.62 · Undo" for ten seconds.',
+      does: 'Removes the problem at once; the toast says so, with Undo.',
     },
     {
       id: 'set-menu',
       label: 'The assignment menu',
-      does: 'Add problems, Box one on the page, Edit, Print worksheet, Turn in or Take back, Delete (with Undo).',
+      does: 'Add problems, Box one on the page, Edit, Print worksheet, Turn in or Take back, Remove (with Undo).',
+    },
+    {
+      id: 'add-problems',
+      label: 'Add problems',
+      does: 'Opens a form in the pane: the textbook’s own numbers, a section a line, or one problem written out.',
+    },
+    {
+      id: 'edit-note',
+      label: 'Edit the note, in the problem menu',
+      does: 'The note turns into a text box, one instruction a line.',
     },
   ],
   data: [
@@ -157,7 +167,7 @@ export default defineSpec({
     {
       what: 'The problem you were on',
       per: 'Set',
-      for: 'Until you move to another problem; today only until the page closes (the workspace will keep it across visits).',
+      for: 'Until you move to another problem, across visits.',
     },
     {
       what: 'Whether you were on the summary, as a place beside the problem',
@@ -194,9 +204,20 @@ export default defineSpec({
       does: 'Called when Back to the course is pressed.',
     },
     {
-      name: 'onSetMenu',
-      does: 'Called with the assignment menu item picked.',
+      name: 'can',
+      does: 'What can be done for a problem; the rest is not shown.',
     },
+    { name: 'onMark', does: 'Called when a problem is marked done, or not.' },
+    { name: 'onRemove', does: 'Called with the problem to remove.' },
+    { name: 'onMove', does: 'Called to move a problem one place.' },
+    { name: 'onNote', does: 'Called with the note’s new lines.' },
+    { name: 'onAdd', does: 'Called with the problems typed in Add problems.' },
+    { name: 'onEdit', does: 'Called with the new name and due date.' },
+    { name: 'onTurnIn', does: 'Called when it is turned in, or taken back.' },
+    { name: 'onDelete', does: 'Called to remove the assignment.' },
+    { name: 'onPrint', does: 'Called to print the worksheet.' },
+    { name: 'onBox', does: 'Called to box a problem on the page.' },
+    { name: 'onProblem', does: 'Called with the problem on screen.' },
     {
       name: 'onProblemMenu',
       does: 'Called with the problem menu item picked.',
@@ -204,10 +225,6 @@ export default defineSpec({
     {
       name: 'onFix',
       does: 'Called with the fix the student picked.',
-    },
-    {
-      name: 'onChange',
-      does: 'Called when the marks change: the problems done or removed, when it was finished and turned in.',
     },
   ],
   priority: {
@@ -235,6 +252,29 @@ export default defineSpec({
   },
   log: 'web/src/units/work/log.md',
   decisions: [
+    {
+      id: 'work-d24',
+      decision:
+        'Adding, the note, and the name and due date are small forms in the pane, where the thing is. Adding asks which: from the textbook, or written out.',
+      why: 'The menu named them and none was designed. PSet looks up one kind and not the other, and guessing which was typed would be wrong at times.',
+      beat: 'Dialogs; guessing from what is typed',
+      date: '2026-12-25',
+    },
+    {
+      id: 'work-d25',
+      decision:
+        'The pane draws the set it is given and says what the student did. What the screen can’t do yet is not in the menus.',
+      why: 'The set is the server’s, and changes under the pane. A menu item that does nothing is worse than none.',
+      beat: 'Its own copy of the set (work-d7)',
+      date: '2026-12-25',
+    },
+    {
+      id: 'work-d26',
+      decision: 'A removed problem is said in the page’s one toast, with Undo.',
+      why: 'One place for Undo (undo-toast-d3). Replaces the floating box (work-d22).',
+      beat: 'A second floating box in the pane',
+      date: '2026-12-25',
+    },
     {
       id: 'work-d1',
       supersededBy: 'work-d8',
