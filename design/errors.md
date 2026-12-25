@@ -4,7 +4,7 @@
 
 Every error PSet can show. An id is stable; the words are read from the catalog when shown. How to add one, and how a chain of errors is composed, is in `design/backend.md`, Errors.
 
-173 entries.
+175 entries.
 
 | Id | What | Why | Fix | Action | Scope | Owner |
 |---|---|---|---|---|---|---|
@@ -167,8 +167,10 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `update.unreadable_release` | Couldn't look for an update. | GitHub's answer wasn't in a shape PSet can read. | Try again later. If it keeps happening, copy the details and report it. | `retry` | inline | update |
 | `update.unsupported_system` | PSet can't update itself here. | Updating itself isn't supported on this system. | Run the installer for the new version instead. |  | inline | update |
 | `work.bad_due_date` | That isn't a date. |  |  |  | field | work |
+| `work.bad_pin_page` | Give a page number from 1, or none. |  |  |  | field | work |
 | `work.bad_reveal` | There's no help step called {stage}. |  |  |  | field | work |
 | `work.draft_too_long` | Keep each question under {max} characters. |  |  |  | field | work |
+| `work.edit_many_problems` | Name one problem here. Add the others as problems of their own. |  |  |  | field | work |
 | `work.no_drafts` | Write at least one question. |  |  |  | field | work |
 | `work.no_groups` | Pick at least one due date to add. |  |  |  | field | work |
 | `work.no_homework_found` | Didn't find any homework in it. | The model read it and found no problems to do. | If the homework is there, upload just the pages with it. |  | inline | work |
