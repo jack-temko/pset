@@ -428,16 +428,16 @@ offers Undo only when the action's reply carries an `action`.
     "the error" fits what Settings calls them. In review as #122 ("assignment" in
     `ownerWord` and the palette names, "Brought the error back.").
 
-13. **No study by day.** Home and Course draw six months of days, a week of bars and
+13. (Done, #144.) **No study by day.** Home and Course draw six months of days, a week of bars and
     14-day sparklines. Asked for: `GET /api/time/days?since=&tz=[&courseId=]`, each
     day's minutes by course, problems done and problems left. Empty until then.
-14. **No spend by day**, for Course's cost sparkline. Asked for:
+14. (Done, #144.) **No spend by day**, for Course's cost sparkline. Asked for:
     `GET /api/spend/days?since=&tz=[&courseId=]`.
 
-15. **No finished time on a set.** The summary says "2 days early" from when the last
+15. (Done, #144.) **No finished time on a set.** The summary says "2 days early" from when the last
     problem was marked done, and the assignments list sorts by it. Asked for:
     `Set.finishedAt`.
-16. **A written-out problem's label is its whole text**, so Undo says "Brought back 2.4
+16. (Done, #144.) **A written-out problem's label is its whole text**, so Undo says "Brought back 2.4
     A core has a gap. Find the flux.." The screens name it by its place ("Problem 3").
     Asked for: a short name in Undo's sentence.
 

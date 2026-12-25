@@ -77,7 +77,8 @@ export interface WorkProps {
   onTurnIn?: (turnedIn: boolean) => void;
   onDelete?: () => void;
   onPrint?: () => void;
-  /** Box a problem on the page; without it the menu has no such item. */
+  /** Box a problem on the page: the one named, or a new one. Without it the
+   *  menus have no such item. */
   onBox?: (problemId: string | undefined) => void;
   /** The problem on screen changed; none on the summary. */
   onProblem?: (problemId: string | undefined) => void;
@@ -226,7 +227,9 @@ export function Loaded({
 
   const menu: readonly MenuItem<SetMenuItem>[] = [
     { id: 'add', label: 'Add problems' },
-    ...(onBox ? [{ id: 'box' as const, label: 'Box one on the page' }] : []),
+    ...(onBox
+      ? [{ id: 'box' as const, label: 'Add one by boxing it on the page' }]
+      : []),
     { id: 'edit', label: 'Edit' },
     { id: 'print', label: 'Print worksheet' },
     turnedIn
@@ -242,7 +245,7 @@ export function Loaded({
         setOpen(item);
         break;
       case 'box':
-        onBox?.(here?.id);
+        onBox?.(undefined);
         break;
       case 'print':
         onPrint?.();
@@ -329,6 +332,18 @@ export function Loaded({
                 },
               ]
             : []),
+          ...(onBox
+            ? [
+                {
+                  id: 'question.point_out',
+                  name: 'Box this problem on the page',
+                  key: K['question.point_out'],
+                  run: () => {
+                    onBox(here.id);
+                  },
+                },
+              ]
+            : []),
           {
             id: 'question.move.up',
             name: 'Move the problem earlier',
@@ -369,6 +384,18 @@ export function Loaded({
         setOpen('add');
       },
     },
+    ...(onBox
+      ? [
+          {
+            id: 'question.box',
+            name: 'Add a problem by boxing it on the page',
+            key: K['question.box'],
+            run: () => {
+              onBox(undefined);
+            },
+          },
+        ]
+      : []),
     {
       id: 'set.edit',
       name: 'Edit the assignment’s name and due date',
@@ -589,6 +616,7 @@ export function Loaded({
               onMenu={(item) => {
                 if (item === 'remove') onRemove?.(here.id);
                 else if (item === 'notes') setOpen('note');
+                else if (item === 'point-out') onBox?.(here.id);
                 else if (item === 'edit' || item === 'wrong-problem')
                   setOpen('text');
                 else if (item === 'move-up') onMove?.(here.id, -1);
@@ -597,6 +625,7 @@ export function Loaded({
               }}
               onFix={(fix) => {
                 if (fix === 'paste') setOpen('paste');
+                else if (fix === 'box') onBox?.(here.id);
                 else onFix?.(fix, here.id);
               }}
             />

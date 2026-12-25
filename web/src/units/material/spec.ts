@@ -276,6 +276,14 @@ export default defineSpec({
   log: 'web/src/units/material/log.md',
   decisions: [
     {
+      id: 'material-d24',
+      decision:
+        'While boxing, a switch says what the next box is around: Words, or Figure. A figure’s box is marked.',
+      why: 'PSet reads one as the problem and cuts the other out, and only the student knows which is which. The session’s call, for Jack to judge.',
+      beat: 'Guessing it; asking after each box',
+      date: '2026-12-25',
+    },
+    {
       id: 'material-d23',
       decision:
         'Every page travels as its PDF page; the number printed on it is only shown and typed. Contents, links, tabs and boxes all hold PDF pages.',

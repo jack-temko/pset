@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 
-import type { Find } from '@/api/gen/work';
+import type { Find, Question } from '@/api/gen/work';
 import { removedText } from '@/data/course';
 import { useNow } from '@/data/now';
 import { readPlaces } from '@/data/places';
@@ -22,9 +22,10 @@ import type { ProblemCan } from '@/units/problem';
 import { Work } from '@/units/work';
 import type { Memory } from '@/units/work/memory';
 
-/** What a problem's menus offer today. Boxing it on the page waits for its
- *  action. */
+/** What a problem's menus offer. */
 const CAN: ProblemCan = [
+  'box',
+  'point-out',
   'edit',
   'wrong-problem',
   'paste',
@@ -43,6 +44,7 @@ export function WorkTab({
   pageText,
   book,
   onOpenFind,
+  onBox,
   onProblem,
   onBackToCourse,
   onRemoved,
@@ -55,6 +57,8 @@ export function WorkTab({
   book: Book | undefined;
   /** The page link: show the page with this find's box. */
   onOpenFind: (find: Find) => void;
+  /** Box a problem on the page, or (none) a new one of this set. */
+  onBox: (question: Question | undefined, find: Find | undefined) => void;
   onProblem: (problemId: string | undefined) => void;
   onBackToCourse: () => void;
   /** The assignment was removed from here. */
@@ -134,6 +138,12 @@ export function WorkTab({
         onOpenPage={(_page, q) => {
           const find = finds.items.find((f) => f.questionId === q);
           if (find) onOpenFind(find);
+        }}
+        onBox={(q) => {
+          onBox(
+            questions.items.find((x) => x.id === q),
+            finds.items.find((f) => f.questionId === q),
+          );
         }}
         onProblem={onProblem}
         onBackToCourse={onBackToCourse}

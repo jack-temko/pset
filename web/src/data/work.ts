@@ -2,7 +2,7 @@ import { assets } from '@/api/client';
 import type { Run } from '@/api/gen/doc';
 import type { Incident } from '@/api/gen/incident';
 import type { Box, Find, Question, Reading, Set } from '@/api/gen/work';
-import type { Rect } from '@/units/material/types';
+import type { Box as Drawn, Rect } from '@/units/material/types';
 import type { Found, ProblemData } from '@/units/problem/types';
 import type { WorkSet } from '@/units/work/sets';
 import { pageMemory, type Memory } from '@/units/work/memory';
@@ -91,7 +91,8 @@ export function problemOf(
       : {};
   return {
     id: q.id,
-    label: q.label,
+    // One added by boxing is named by what is read in its boxes.
+    label: q.label === '' ? (find?.label ?? '') : q.label,
     // Nothing on the server names a problem in words.
     title: '',
     ...at,
@@ -156,7 +157,9 @@ export function workSet(
         );
         // The server names one written out by its own first words, which are
         // right under the name: its place says it better.
-        return q.find ? p : { ...p, label: `Problem ${String(i + 1)}` };
+        return q.find && p.label !== ''
+          ? p
+          : { ...p, label: `Problem ${String(i + 1)}` };
       }),
   };
 }
@@ -178,6 +181,31 @@ export function boxAround(
     h: Math.max(...on.map((b) => b.y + b.h)) - y,
   };
 }
+
+/** The boxes the student drew, as the server takes them. */
+export const wireBoxes = (boxes: readonly Drawn[]): Box[] =>
+  boxes.map(({ pdf, x, y, w, h, kind }) => ({
+    page: pdf,
+    x,
+    y,
+    w,
+    h,
+    kind: kind ?? 'text',
+  }));
+
+/** The boxes a problem has from before, to draw on from. Those on another
+ *  version of the book are of other pages. */
+export const drawnBoxes = (q: Question, versionId: string): Drawn[] =>
+  q.boxedVersionId === versionId
+    ? q.boxes.map(({ page, x, y, w, h, kind }) => ({
+        pdf: page,
+        x,
+        y,
+        w,
+        h,
+        kind,
+      }))
+    : [];
 
 /** Where the student is in a set: the problem is kept on the server for the
  *  next visit, the summary only while the page is open. The set's places
