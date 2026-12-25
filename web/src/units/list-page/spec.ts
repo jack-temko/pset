@@ -128,6 +128,7 @@ export default defineSpec({
     },
   ],
   inputs: [
+    { name: 'memoryActions', does: 'What a memory’s row does.' },
     { name: 'actions', does: 'What a row’s menu does, as on Course.' },
     { name: 'failed', does: 'Why the list could not be read.' },
     { name: 'onRetry', does: 'Reads the list again.' },

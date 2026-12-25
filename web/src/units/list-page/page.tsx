@@ -5,8 +5,13 @@ import { Button } from '@/units/button';
 import { Arrives } from '@/design/arrives';
 import type { Waits } from '@/design/loading';
 import { List } from '@/units/list';
-import { ListRow } from '@/units/list-row';
-import { Menu, MoreMenu } from '@/units/menu';
+import { Menu } from '@/units/menu';
+import { dayKey } from '@/units/heatmap/day';
+import { MemoryRow } from '@/units/memory';
+import {
+  SAMPLE_ACTIONS as SAMPLE_MEMORY_ACTIONS,
+  type MemoryActions,
+} from '@/units/memory/actions';
 import { TextField } from '@/units/text-field';
 import { TopBar } from '@/units/top-bar';
 import { CourseRow } from '@/units/course-row';
@@ -20,9 +25,6 @@ import type {
   PageMemory,
   PageSet,
 } from './sample';
-
-/** The "..." menu's slot at a row's end, as on Course: its 32px button and the gap. */
-const MENU_SLOT = 44;
 
 const DAY = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -181,36 +183,6 @@ function Choice({
   );
 }
 
-function MemoryRow({
-  memory,
-  spanning,
-}: {
-  memory: PageMemory;
-  spanning: boolean;
-}) {
-  return (
-    <ListRow
-      title={memory.text}
-      meta={[
-        ...(spanning ? [memory.course] : []),
-        `Added ${DAY.format(memory.added)}`,
-      ]}
-      aside={
-        <div className="flex justify-end">
-          <MoreMenu
-            label={`More for ${memory.text}`}
-            items={[
-              { id: 'edit', label: 'Edit' },
-              { id: 'forget', label: 'Forget', danger: true },
-            ]}
-          />
-        </div>
-      }
-      asideWidth={MENU_SLOT}
-    />
-  );
-}
-
 /** What a finished set says at its right. */
 const finishedText = (s: PageSet) =>
   s.finished instanceof Date ? `Finished ${DAY.format(s.finished)}` : undefined;
@@ -227,6 +199,7 @@ export function Page({
   today,
   courseHref,
   actions = SAMPLE_ACTIONS,
+  memoryActions = SAMPLE_MEMORY_ACTIONS,
   failed,
   onRetry,
   homeHref = '/',
@@ -244,6 +217,8 @@ export function Page({
     courseHref: (course: string) => string;
     /** What a row's menu does. */
     actions?: CourseActions;
+    /** What a memory's row does. */
+    memoryActions?: MemoryActions;
     /** Why the list could not be read. */
     failed?: ErrorWords;
     onRetry?: () => void;
@@ -387,7 +362,19 @@ export function Page({
         ));
     const memories = matches as PageMemory[];
     return (sort === 'oldest' ? [...memories].reverse() : memories).map((m) => (
-      <MemoryRow key={m.id} memory={m} spanning={spanning} />
+      <MemoryRow
+        key={m.id}
+        memory={{
+          id: m.id,
+          text: m.text,
+          source: m.source === 'ask' ? 'ask' : 'you',
+          at: dayKey(m.added),
+          chat: m.chat,
+          fresh: m.fresh,
+        }}
+        course={spanning ? m.course : undefined}
+        actions={memoryActions}
+      />
     ));
   };
 

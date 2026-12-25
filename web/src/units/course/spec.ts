@@ -169,6 +169,7 @@ export default defineSpec({
     },
   ],
   inputs: [
+    { name: 'memoryActions', does: 'What the memories’ rows and field do.' },
     { name: 'cantAdd', does: 'Why no material can be added now.' },
     {
       name: 'loading',

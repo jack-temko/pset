@@ -48,6 +48,7 @@ export default function App() {
         <Route path="/courses/:id" element={<CourseScreen />} />
         <Route path="/courses/:id/work" element={<WorkspaceScreen />} />
         <Route path="/assignments" element={<ListScreen kind="work" />} />
+        <Route path="/memories" element={<ListScreen kind="memories" />} />
         <Route path="/materials" element={<ListScreen kind="materials" />} />
         <Route path="/settings" element={<SettingsScreen />} />
         <Route element={<Live />}>
