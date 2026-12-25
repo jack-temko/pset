@@ -3,8 +3,12 @@ package homework
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
+	"math"
 
 	"github.com/jackt/pset/internal/doc"
+	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/llm"
 	"github.com/jackt/pset/internal/pdf"
 )
@@ -117,4 +121,121 @@ func (f figure) PageOf(problemPage int) int {
 		return f.Page
 	}
 	return problemPage
+}
+
+// RankItem is a problem as a set's ranking reads it: its label, its words
+// (the statement found, else the student's text), the professor's notes and
+// how many figures it has.
+type RankItem struct {
+	ID        string
+	Label     string
+	Text      string
+	Statement []doc.Run
+	Notes     [][]doc.Run
+	Figures   int
+}
+
+// Rank is how hard each problem of a set is against the others, 1 to 5,
+// as the old ranking scored it: one cheap Reader call over the whole set,
+// else (an answer that doesn't check out, or a call that failed for good)
+// the heuristic from each statement's length, parts and figures. A failure
+// that passes or waits on the student (a key, credit) is returned, for
+// the caller to retry or wait on: the heuristic is a fallback, not a
+// ranking to keep for an outage.
+func Rank(ctx context.Context, m FindModel, items []RankItem) (map[string]int, error) {
+	qs := make([]Question, len(items))
+	for i, it := range items {
+		qs[i] = Question{ID: it.ID, Label: it.Label, Text: it.Text, Statement: it.Statement, Notes: it.Notes, Figures: make([]Figure, it.Figures)}
+	}
+	if len(qs) == 1 {
+		return map[string]int{qs[0].ID: 3}, nil
+	}
+	reply, err := m.chatOnce(ctx, llm.Reader.Ask(llm.ChatRequest{ReasoningEffort: "low", Messages: []llm.Message{
+		llm.TextMessage("system", rankPrompt),
+		llm.TextMessage("user", rankList(qs)),
+	}}))
+	if err == nil {
+		scores, perr := parseRank(reply, qs)
+		if perr == nil {
+			return scores, nil
+		}
+		err = perr
+	}
+	if kind, _ := errs.KindOf(err); ctx.Err() != nil || kind == errs.KindPassing || kind == errs.KindWaitingOnYou {
+		return nil, err
+	}
+	slog.Warn("rank: no answer to use, ranking by the heuristic", "err", err)
+	return heuristicScores(qs), nil
+}
+
+// SheetProblem is one problem as the worksheet prints it: its number and
+// label, the page it is on ("p. 95"), its words as crops of the page in
+// order (one box, or several when it runs over pages or columns), else its
+// statement as text, and its figures' crops.
+type SheetProblem struct {
+	Position  int
+	Label     string
+	PageName  string
+	Words     [][]byte
+	Statement []doc.Run
+	Figures   [][]byte
+	// Note is said in grey under its label: why it is printed as it is
+	// ("Not found yet: as you wrote it").
+	Note string
+}
+
+// Worksheet is a set as a PDF to print, as the old worksheet laid it out:
+// each problem's words and figures, one to a Letter sheet with room to
+// work, the first under the set's title and due date ("2006-01-02").
+// Nothing revealed: no hints, no walkthroughs. No problems is
+// homework.empty_worksheet.
+func Worksheet(title, due string, ps []SheetProblem) ([]byte, error) {
+	if len(ps) == 0 {
+		return nil, emptyWorksheet.New()
+	}
+	d := pdf.NewSheetDoc()
+	for i, p := range ps {
+		sheet := d.AddSheet()
+		y := margin
+		if i == 0 {
+			y = header(sheet, title, due, len(ps))
+		}
+		sheet.Text(margin, y, 11, true, 0, fmt.Sprintf("%d.  %s", p.Position, p.Label))
+		if p.PageName != "" {
+			sheet.Text(sheetW-margin-60, y+1.5, 8, false, 0.45, p.PageName)
+		}
+		y += 20
+		if p.Note != "" {
+			sheet.Text(margin, y, 9, false, 0.45, p.Note)
+			y += 16
+		}
+		if len(p.Words) == 0 {
+			y = wrap(sheet, y, 10.5, doc.Plain(p.Statement)) + 6
+		} else {
+			figBlock := 0.0
+			if len(p.Figures) > 0 {
+				figBlock = figureH + figureGap
+			}
+			room := math.Max(sheetH-margin-y-minWorkSpace-figBlock, 60) / float64(len(p.Words))
+			for _, img := range p.Words {
+				used, err := sheet.ImageFit(margin, y, contentW, room, img)
+				if err != nil {
+					return nil, err
+				}
+				y += used + 10
+			}
+		}
+		if len(p.Figures) > 0 {
+			w := (contentW - figureGap*float64(len(p.Figures)-1)) / float64(len(p.Figures))
+			x := margin
+			for _, img := range p.Figures {
+				if _, err := sheet.ImageFit(x, y, w, figureH, img); err != nil {
+					return nil, err
+				}
+				x += w + figureGap
+			}
+		}
+		footer(sheet, i+1, len(ps))
+	}
+	return d.Bytes()
 }

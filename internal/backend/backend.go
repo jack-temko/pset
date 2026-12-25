@@ -66,6 +66,9 @@ func New(s *store.Store, o Options) *Backend {
 	if o.Runner != nil {
 		// A nil runner in the interface would not be nil.
 		hc.Conditions = o.Runner
+		// What the student changes, the runner looks at again: a set's
+		// ranking when its problems change.
+		c.OnTouched(o.Runner.Touched)
 	}
 	b := &Backend{
 		store:   s,

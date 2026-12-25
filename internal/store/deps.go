@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -288,4 +290,51 @@ func hiddenBy(k change.Resource, idExpr string) []struct {
 		level = next
 	}
 	return out
+}
+
+// Thing is one thing on the change log: its kind and id.
+type Thing struct {
+	Kind change.Resource
+	ID   string
+}
+
+// Owners is the chain of things that own the thing of kind k with the id,
+// nearest first (a question's set, then its course), by the map's owns
+// links: what is built from its owned things (a set's ranking from its
+// questions) is looked at again when one of them changes. Removed ones are
+// in it: what owns a thing doesn't change with its removal.
+func (s *Store) Owners(ctx context.Context, k change.Resource, id string) ([]Thing, error) {
+	var out []Thing
+	for {
+		up, upID, err := s.owner(ctx, k, id)
+		if err != nil || up == "" {
+			return out, err
+		}
+		out = append(out, Thing{Kind: up, ID: upID})
+		k, id = up, upID
+	}
+}
+
+// owner is the thing that owns this one directly; "" for none (a course,
+// or a row gone).
+func (s *Store) owner(ctx context.Context, k change.Resource, id string) (change.Resource, string, error) {
+	for _, l := range owners(k) {
+		q := fmt.Sprintf(`SELECT %s FROM %s WHERE id = ?`, l.Column, l.Table)
+		args := []any{id}
+		if l.KindColumn != "" {
+			q += fmt.Sprintf(` AND %s = ?`, l.KindColumn)
+			args = append(args, string(l.Parent))
+		}
+		var parent string
+		err := s.DB.QueryRowContext(ctx, q, args...).Scan(&parent)
+		switch {
+		case errors.Is(err, sql.ErrNoRows):
+			continue
+		case err != nil:
+			return "", "", errs.Database.Wrap(err)
+		case parent != "":
+			return l.Parent, parent, nil
+		}
+	}
+	return "", "", nil
 }
