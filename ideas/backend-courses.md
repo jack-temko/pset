@@ -122,7 +122,7 @@ tool that reports its own cost, fix this in track 5).
   condition healed); a run cut short by shutdown, a crash or a pause is not a try.
 - Healing has explicit triggers only: saving a key (key, credit), a passing health
   check in Settings, Try again on a waiting incident, and any model call that works.
-  No background probe, so out of credit waits for Try again.
+  Since 2026-12-25 also a probe: one waiting step is let run now and then.
 - No Stop: a running step whose subject is removed pauses, and resumes if the
   removal is undone. Ask's "stopped by you" is designed in track 6.
 - All eight conditions clear: a passing failure still failing after three tries

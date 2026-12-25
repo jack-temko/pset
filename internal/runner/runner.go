@@ -474,9 +474,11 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 }
 
-// maxProbes is how often one step is let run to find out whether what it
-// waits on is back: about five hours of trying, each wait twice the last.
-const maxProbes = 6
+// maxProbes is how often one step is let run again without anyone asking,
+// to find out whether what it waits on is back (probe) or because another
+// step's call showed it is (holds): about twenty hours of probing, each wait
+// twice the last, so an outage overnight ends by itself.
+const maxProbes = 8
 
 // probe lets one step waiting on credit, and one waiting on the provider,
 // run: only a call that works shows either is back (callWorked, which then
@@ -484,8 +486,8 @@ const maxProbes = 6
 // The oldest goes first, as the others may wait on what it makes. A step may
 // be failing for its own sake (one request too big to answer in time) and
 // pay for its other calls each time, so each step is let run maxProbes
-// times; after that it waits for Try again, or for another step's call to
-// work. A key has no probe: only saving one brings it back.
+// times; after that it waits for Try again. A key has no probe: only saving
+// one brings it back.
 func (r *Runner) probe(ctx context.Context) error {
 	r.mu.Lock()
 	waiting := r.broken["credit"] || r.broken["provider"]
@@ -862,8 +864,15 @@ func (r *Runner) fail(ctx context.Context, run *Run, err error) error {
 			// sees the mark, takes its write path, waits for this write and
 			// heals what it wrote. The mark is set before the write, so a
 			// call that works heals it even if the write fails.
+			// It runs again on that no oftener than it is probed: two steps
+			// failing for their own sake can each show the other that what
+			// it waits on is back.
+			var probes int
+			if err := tx.QueryRowContext(ctx, `SELECT probes FROM steps WHERE id = ?`, run.StepID).Scan(&probes); err != nil {
+				return errs.Database.Wrap(err)
+			}
 			r.mu.Lock()
-			healed := r.healed[clears] != run.healed[clears]
+			healed := r.healed[clears] != run.healed[clears] && probes < maxProbes
 			if !healed {
 				r.broken[clears] = true
 			}
@@ -872,7 +881,7 @@ func (r *Runner) fail(ctx context.Context, run *Run, err error) error {
 				r.failing()
 			}
 			if healed {
-				_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', ended_at = ?, attempts = 0 WHERE id = ?`, now, run.StepID)
+				_, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'waiting', ended_at = ?, probes = probes + 1 WHERE id = ?`, now, run.StepID)
 				return errs.Database.Of(err)
 			}
 			id, err := r.incident(ctx, tx, view, kind, clears, run, true, err)
@@ -979,9 +988,11 @@ func (r *Runner) Holds(ctx context.Context, condition string) error {
 	return r.holds(ctx, condition, true)
 }
 
-// holds is Holds; anew says the steps waiting on it may be probed as often
-// again. A call that worked does not say so: a step can heal what it waits
-// on itself and still fail for its own sake (see probe).
+// holds is Holds; anew says someone brought it back, so the steps waiting on
+// it start over. A call that worked is weaker word: a step can be waiting on
+// it for its own sake (see probe), and two of those would heal each other
+// for good. So each is let run once and it counts as a probe; one that has
+// had them all keeps waiting, with its incident, for Try again.
 func (r *Runner) holds(ctx context.Context, condition string, anew bool) error {
 	// Counted first: a run failing for want of it from now on runs again
 	// instead of waiting (see fail).
@@ -1011,20 +1022,33 @@ func (r *Runner) holds(ctx context.Context, condition string, anew bool) error {
 				return err
 			}
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE steps SET incident_id = '', attempts = 0, probes = iif(?, 0, probes) WHERE incident_id IN
-			(SELECT id FROM incidents WHERE state = 'open' AND clears = ?)`, anew, condition); err != nil {
+		again := `attempts = 0, probes = 0 WHERE`
+		if !anew {
+			again = fmt.Sprintf(`probes = probes + 1 WHERE probes < %d AND`, maxProbes)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE steps SET incident_id = '', `+again+` incident_id IN
+			(SELECT id FROM incidents WHERE state = 'open' AND clears = ?)`, condition); err != nil {
 			return errs.Database.Wrap(err)
 		}
-		_, err := tx.ExecContext(ctx, `UPDATE incidents SET state = 'healed', resolved_at = ? WHERE state = 'open' AND clears = ?`,
-			db.At(r.Now()), condition)
-		return errs.Database.Of(err)
+		if _, err := tx.ExecContext(ctx, `UPDATE incidents SET state = 'healed', resolved_at = ? WHERE state = 'open' AND clears = ?
+			AND NOT EXISTS (SELECT 1 FROM steps WHERE incident_id = incidents.id)`, db.At(r.Now()), condition); err != nil {
+			return errs.Database.Wrap(err)
+		}
+		// Inside the write, as failures mark it inside theirs: one that
+		// comes after this write keeps its mark.
+		r.mu.Lock()
+		delete(r.broken, condition)
+		r.mu.Unlock()
+		return nil
 	})
 	if err != nil {
+		if marked {
+			r.mu.Lock()
+			r.broken[condition] = true
+			r.mu.Unlock()
+		}
 		return err
 	}
-	r.mu.Lock()
-	delete(r.broken, condition)
-	r.mu.Unlock()
 	r.Wake()
 	return nil
 }
@@ -1038,11 +1062,15 @@ func (r *Runner) holds(ctx context.Context, condition string, anew bool) error {
 func (r *Runner) Lacks(ctx context.Context, condition string, why error, fix string) error {
 	view := errs.Resolve(why)
 	// Marked before the write, as a failed step marks it: a call that works
-	// from here on heals it.
-	r.mu.Lock()
-	r.broken[condition] = true
-	r.mu.Unlock()
+	// from here on heals it. And in it: a Holds just before may clear it.
+	mark := func() {
+		r.mu.Lock()
+		r.broken[condition] = true
+		r.mu.Unlock()
+	}
+	mark()
 	return r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+		mark()
 		return setCondition(ctx, tx, condition, false, view, fix)
 	})
 }

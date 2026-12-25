@@ -909,7 +909,7 @@ func TestAStepFailingForItsOwnSakeIsNotProbedForGood(t *testing.T) {
 		return llm.ModelUnreachable.New()
 	}}
 	r := e.runner(nil, h)
-	r.Probe = 2 * time.Millisecond
+	r.Probe = time.Millisecond
 	start(t, r)
 	e.begin(r, "s1")
 	const most = Tries + maxProbes
@@ -941,6 +941,46 @@ func TestAStepFailingForItsOwnSakeIsNotProbedForGood(t *testing.T) {
 			t.Fatalf("after Try again it ran %d times, want %d", ran.Load(), 2*most)
 		}
 		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Two or three such steps heal the provider for each other: that lets none of
+// them run for good either, and each still says it is waiting.
+func TestStepsFailingForTheirOwnSakeDoNotHealEachOtherForGood(t *testing.T) {
+	subjects := []string{"s1", "s2", "s3"}
+	e := newEnv(t, subjects...)
+	e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Text: "ok"} })
+	var ran atomic.Int32
+	h := Handler{Name: stepA, Run: func(ctx context.Context, run *Run) error {
+		ran.Add(1)
+		c, err := run.Client(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err = c.ChatOnce(ctx, run.Request(llm.ChatRequest{Model: "fake-chat", Messages: []llm.Message{llm.TextMessage("user", "hi")}})); err != nil {
+			return err
+		}
+		return llm.ModelUnreachable.New()
+	}}
+	r := e.runner(nil, h)
+	r.Probe = time.Millisecond
+	start(t, r)
+	for _, s := range subjects {
+		e.begin(r, s)
+	}
+	spent := fmt.Sprintf(`SELECT count(*) FROM steps WHERE state = 'waiting' AND incident_id != '' AND probes = %d`, maxProbes)
+	deadline := time.Now().Add(20 * time.Second)
+	for e.count(spent) < len(subjects) {
+		if time.Now().After(deadline) {
+			t.Fatalf("after %d runs %d of %d steps have stopped", ran.Load(), e.count(spent), len(subjects))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n, most := int(ran.Load()), len(subjects)*(Tries+maxProbes); n > most {
+		t.Fatalf("they ran %d times, want %d at most", n, most)
+	}
+	if n := e.count(`SELECT count(*) FROM steps s JOIN incidents i ON i.id = s.incident_id WHERE i.state = 'open'`); n != len(subjects) {
+		t.Fatalf("%d of %d steps wait on an open incident", n, len(subjects))
 	}
 }
 

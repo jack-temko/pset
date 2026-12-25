@@ -28,7 +28,11 @@ step makes lives in its own table.
 - **Healing.** `Holds(condition)` heals its incidents and runs what waited on it.
   It is called by saving a key (key, credit), a passing health check in Settings,
   Try again on a waiting incident (`TryAgain`), and any model call that works
-  (key, credit, provider). There is no background probe.
+  (key, credit, provider). While steps wait on credit or the provider, the oldest is
+  let run every five minutes to find out (`probe`). A step let run by a probe or by
+  another's working call gets one try, and at most `maxProbes` of them, each probe's
+  wait twice the last: it may be failing for its own sake, and paying each time.
+  After that it waits for Try again.
 - **Out of date.** `Changed(subject)` re-hashes its done steps: an eager step
   whose inputs changed runs again, a lazy one goes `out_of_date` until asked. A
   step that finishes checks again, in case its inputs moved while it ran.
