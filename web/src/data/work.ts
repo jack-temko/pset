@@ -21,7 +21,8 @@ export function foundOf(
   incidents: readonly Incident[],
 ): Found {
   const step = q.steps.find((s) => s.name === 'find');
-  if (step === undefined) return { status: 'ready' };
+  // One written out is there whatever its step says: nothing is looked up.
+  if (step === undefined || !q.find) return { status: 'ready' };
   const why = incidents.find((i) => i.id === step.incidentId);
   switch (step.state) {
     case 'failed':
