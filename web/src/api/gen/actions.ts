@@ -3,6 +3,7 @@ import type { Entry } from './action';
 import type * as course from './course';
 import type * as incident from './incident';
 import type * as material from './material';
+import type * as remember from './remember';
 import type * as work from './work';
 
 export type ActionId =
@@ -18,6 +19,10 @@ export type ActionId =
   | "material.rename"
   | "material.textbook"
   | "material.version"
+  | "memory.add"
+  | "memory.edit"
+  | "memory.keep"
+  | "memory.remove"
   | "question.add"
   | "question.box"
   | "question.done"
@@ -122,6 +127,34 @@ export const ACTIONS: Record<ActionId, Entry> = {
     needs: ["pdf_reader"],
     undoable: true,
     costs: true,
+  },
+  "memory.add": {
+    id: "memory.add",
+    name: "Add memory",
+    needs: [],
+    undoable: true,
+    costs: false,
+  },
+  "memory.edit": {
+    id: "memory.edit",
+    name: "Edit memory",
+    needs: [],
+    undoable: true,
+    costs: false,
+  },
+  "memory.keep": {
+    id: "memory.keep",
+    name: "Keep memory",
+    needs: [],
+    undoable: true,
+    costs: false,
+  },
+  "memory.remove": {
+    id: "memory.remove",
+    name: "Forget memory",
+    needs: [],
+    undoable: true,
+    costs: false,
   },
   "question.add": {
     id: "question.add",
@@ -265,6 +298,10 @@ export interface ActionInputs {
   "material.rename": material.Rename;
   "material.textbook": material.Textbook;
   "material.version": material.NewVersion;
+  "memory.add": remember.Add;
+  "memory.edit": remember.Edit;
+  "memory.keep": remember.Keep;
+  "memory.remove": remember.Remove;
   "question.add": work.AddQuestions;
   "question.box": work.QuestionBox;
   "question.done": work.QuestionMark;

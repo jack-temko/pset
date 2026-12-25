@@ -271,6 +271,10 @@ sheets; then web pages as text materials.
 
 **6. Ask.** Turns per course on the same documents and stream; memory.
 
+- **Memory** (branch `memory-on-store`): built, `internal/remember`; see
+  `design/backend.md`, "Memory". At the cut-over the old `internal/memory` goes and
+  this package can take its name.
+
 **7. Undo, and the rest.** Built ahead of 4 to 6, in four pull requests: 7a the
 action catalog, its route, Undo and the course actions; 7b places; 7c errors (the
 Settings list, an incident's trace, Try again, the switch that forces an error);
