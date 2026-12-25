@@ -99,7 +99,7 @@ func (s *Service) Worksheet(ctx context.Context, homeworkID string) ([]byte, err
 		sheet := doc.AddSheet()
 		y := margin
 		if i == 0 {
-			y = header(sheet, d.Homework, len(d.Questions))
+			y = header(sheet, d.Homework.Title, d.Homework.DueDate, len(d.Questions))
 		}
 		r, err := getQuestion(ctx, s.c.DB, q.ID)
 		if err != nil {
@@ -113,13 +113,13 @@ func (s *Service) Worksheet(ctx context.Context, homeworkID string) ([]byte, err
 	return doc.Bytes()
 }
 
-func header(sheet *pdf.Sheet, h Summary, n int) float64 {
+func header(sheet *pdf.Sheet, title, due string, n int) float64 {
 	y := margin
-	sheet.Text(margin, y, 15, true, 0, h.Title)
+	sheet.Text(margin, y, 15, true, 0, title)
 	y += 24
 	meta := plural(n, "question")
-	if h.DueDate != "" {
-		if t, err := time.Parse("2006-01-02", h.DueDate); err == nil {
+	if due != "" {
+		if t, err := time.Parse("2006-01-02", due); err == nil {
 			meta = "Due " + t.Format("Monday, January 2") + " · " + meta
 		}
 	}
