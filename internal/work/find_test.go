@@ -511,6 +511,11 @@ func TestAFindWaitsForAMaterialThatMayBeATextbook(t *testing.T) {
 	if _, ok, err := e.svc.inTextbooks(bg, nil, q); ok || !runner.IsLater(err) {
 		t.Fatalf("with no textbook yet: %v %v, want to wait", ok, err)
 	}
+	e.write(`UPDATE steps SET name = 'search' WHERE id = 's2'`)
+	if err := e.svc.unshelved(bg, q); err != nil {
+		t.Fatalf("a material whose numbering is read, only being made searchable, is waited for: %v", err)
+	}
+	e.write(`UPDATE steps SET name = 'contents' WHERE id = 's2'`)
 	e.write(`UPDATE materials SET textbook_set = 1 WHERE id = 'm2'`)
 	if err := e.svc.unshelved(bg, q); err != nil {
 		t.Fatalf("a material the student shelved is waited for: %v", err)
@@ -530,11 +535,11 @@ func TestAFailedImportIsNotWaitedFor(t *testing.T) {
 	e.write(`INSERT INTO steps (id, subject_kind, subject_id, name, position, state, created_at) VALUES
 		('sv0', 'version', 'v1', 'examine', 0, 'failed', 'now'),
 		('sv1', 'version', 'v1', 'read_pages', 1, 'waiting', 'now')`)
-	if busy, err := e.svc.reading(bg, []string{"v1"}); busy || err != nil {
+	if busy, err := e.svc.reading(bg, []string{"v1"}, ""); busy || err != nil {
 		t.Fatalf("a failed import: reading %v, %v", busy, err)
 	}
 	e.write(`UPDATE steps SET state = 'waiting', incident_id = 'i1' WHERE id = 'sv0'`)
-	if busy, err := e.svc.reading(bg, []string{"v1"}); busy || err != nil {
+	if busy, err := e.svc.reading(bg, []string{"v1"}, ""); busy || err != nil {
 		t.Fatalf("an import waiting on the student: reading %v, %v", busy, err)
 	}
 	// One waiting on the key is: the find would need it too, and "not
@@ -542,11 +547,11 @@ func TestAFailedImportIsNotWaitedFor(t *testing.T) {
 	e.write(`INSERT INTO incidents (id, error, kind, born, first_at, last_at, clears) VALUES
 		('i2', '{}', 'waiting_on_you', 'step', 'now', 'now', 'key')`)
 	e.write(`UPDATE steps SET incident_id = 'i2' WHERE id = 'sv0'`)
-	if busy, err := e.svc.reading(bg, []string{"v1"}); !busy || err != nil {
+	if busy, err := e.svc.reading(bg, []string{"v1"}, ""); !busy || err != nil {
 		t.Fatalf("an import waiting on the key: reading %v, %v", busy, err)
 	}
 	e.write(`UPDATE steps SET state = 'done', incident_id = '' WHERE id = 'sv0'`)
-	if busy, err := e.svc.reading(bg, []string{"v1"}); !busy || err != nil {
+	if busy, err := e.svc.reading(bg, []string{"v1"}, ""); !busy || err != nil {
 		t.Fatalf("an import under way: reading %v, %v", busy, err)
 	}
 }

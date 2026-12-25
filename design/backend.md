@@ -374,7 +374,9 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   store's database and Ollama's search model are checked at start and each time
   Settings opens, and kept as conditions through the runner (`Holds`, `Lacks`): an
   action that needs a missing one is refused before the student tries. The key,
-  credit, provider and disk space are learned from calls and writes. Each fix PSet
+  credit, provider and disk space are learned from calls and writes. While steps
+  wait on credit or the provider, the runner lets the oldest of them try every five
+  minutes (`probe`), so an outage ends by itself. Each fix PSet
   can make is an action: `health.make_data_folder`, `health.get_embeddings`. An
   action refused for a missing condition (`action.blocked`) carries them as fields of
   its view (`condition`, `fixAction`), so the page can offer the fix and watch the

@@ -18,6 +18,7 @@ import (
 	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/homework"
 	"github.com/jackt/pset/internal/runner"
+	"github.com/jackt/pset/internal/step"
 	"github.com/jackt/pset/internal/store"
 )
 
@@ -295,7 +296,7 @@ func (s *Service) inTextbooks(ctx context.Context, run *runner.Run, q question) 
 	// A textbook still being read in has pages and search on the way: look
 	// once it is read, rather than call it not there. One whose import
 	// failed is looked in as it is.
-	if busy, err := s.reading(ctx, ids); err != nil || busy {
+	if busy, err := s.reading(ctx, ids, ""); err != nil || busy {
 		if err == nil {
 			err = runner.Later(readingWait, "Waiting for the textbook to be read in")
 		}
@@ -372,7 +373,8 @@ func (s *Service) unshelved(ctx context.Context, q question) error {
 	if err != nil {
 		return err
 	}
-	busy, err := s.reading(ctx, ids)
+	// Making it searchable comes after its numbering, and says nothing of it.
+	busy, err := s.reading(ctx, ids, step.NameSearch)
 	if err == nil && busy {
 		err = runner.Later(readingWait, "Waiting for the course's materials to be read in")
 	}
@@ -401,18 +403,19 @@ const stepsUnder = `(state IN ('running', 'retrying') OR (state = 'waiting' AND 
 // reading says whether any of these versions is still being read in: a
 // step of its import running, due again, waiting its turn or waiting for the
 // model. One whose import failed, or waits on anything else, is looked in as
-// it is, so a find never waits on what may never come.
-func (s *Service) reading(ctx context.Context, versionIDs []string) (bool, error) {
+// it is, so a find never waits on what may never come. but is a step that
+// does not count, or "".
+func (s *Service) reading(ctx context.Context, versionIDs []string, but step.Name) (bool, error) {
 	ids, err := json.Marshal(versionIDs)
 	if err != nil {
 		return false, errs.Data.Wrap(err)
 	}
 	var n int
-	err = s.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM json_each(?) j
+	err = s.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM json_each(?1) j
 		WHERE NOT EXISTS (SELECT 1 FROM steps WHERE subject_kind = 'version' AND subject_id = j.value
-			AND (state = 'failed' OR (incident_id != '' AND NOT `+onModel+`)))
+			AND name != ?2 AND (state = 'failed' OR (incident_id != '' AND NOT `+onModel+`)))
 		AND EXISTS (SELECT 1 FROM steps WHERE subject_kind = 'version' AND subject_id = j.value
-			AND state IN ('waiting', 'running', 'retrying'))`, string(ids)).Scan(&n)
+			AND name != ?2 AND state IN ('waiting', 'running', 'retrying'))`, string(ids), but).Scan(&n)
 	return n > 0, errs.Database.Of(err)
 }
 

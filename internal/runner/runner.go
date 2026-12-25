@@ -102,6 +102,9 @@ type Runner struct {
 	// SettleRetry is the wait before writing how a run ended is tried again,
 	// after that write failed.
 	SettleRetry time.Duration
+	// Probe is how often a step waiting on credit or the provider is let
+	// run, to find out whether it is back.
+	Probe time.Duration
 
 	dataDir string
 	wake    chan struct{}
@@ -141,6 +144,7 @@ func New(s *store.Store, o Options, pipes ...Pipeline) *Runner {
 		Now:         time.Now,
 		Backoff:     []time.Duration{8 * time.Second, 30 * time.Second, 2 * time.Minute},
 		SettleRetry: time.Second,
+		Probe:       5 * time.Minute,
 		dataDir:     o.DataDir,
 		wake:        make(chan struct{}, 1),
 		running:     map[string]*running{}, busy: map[string]int{}, broken: map[string]bool{}, healed: map[string]int{},
@@ -449,6 +453,8 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 	t := time.NewTicker(poll)
 	defer t.Stop()
+	p := time.NewTicker(r.Probe)
+	defer p.Stop()
 	for {
 		if err := r.schedule(ctx); err != nil && ctx.Err() == nil {
 			slog.Warn("runner: schedule", "err", err)
@@ -459,8 +465,31 @@ func (r *Runner) Run(ctx context.Context) error {
 			return nil
 		case <-r.wake:
 		case <-t.C:
+		case <-p.C:
+			if err := r.probe(ctx); err != nil && ctx.Err() == nil {
+				slog.Warn("runner: probe", "err", err)
+			}
 		}
 	}
+}
+
+// probe lets one step waiting on credit, and one waiting on the provider,
+// run: only a call that works shows either is back (callWorked, which then
+// heals the rest), and with everything waiting nothing else would make one.
+// The oldest goes first, as the others may wait on what it makes. Its tries
+// are spent, so one that fails waits again at once. A key has no probe:
+// only saving one brings it back.
+func (r *Runner) probe(ctx context.Context) error {
+	return r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
+		for _, c := range []string{"credit", "provider"} {
+			if _, err := tx.ExecContext(ctx, `UPDATE steps SET incident_id = '' WHERE id = (SELECT s.id FROM steps s
+				JOIN incidents i ON i.id = s.incident_id AND i.state = 'open' AND i.clears = ?
+				WHERE s.state = 'waiting' AND `+visible+` ORDER BY s.created_at, s.position LIMIT 1)`, c); err != nil {
+				return errs.Database.Wrap(err)
+			}
+		}
+		return nil
+	})
 }
 
 // visible is SQL true when step s's subject is not hidden, from the store's

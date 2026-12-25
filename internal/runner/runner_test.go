@@ -844,6 +844,53 @@ func TestACallThatWorksHealsTheProvider(t *testing.T) {
 	}
 }
 
+// With everything waiting on the provider, no call would show it is back: a
+// step is let run now and then to find out, one try each time.
+func TestAWaitingStepProbesTheProvider(t *testing.T) {
+	e := newEnv(t, "s1", "s2")
+	e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Text: "ok"} })
+	var down atomic.Bool
+	var s1, s2 atomic.Int32
+	down.Store(true)
+	h := Handler{Name: stepA, Run: func(ctx context.Context, run *Run) error {
+		if run.SubjectID == "s1" {
+			s1.Add(1)
+		} else {
+			s2.Add(1)
+		}
+		if down.Load() {
+			return llm.ModelUnreachable.New()
+		}
+		c, err := run.Client(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = c.ChatOnce(ctx, run.Request(llm.ChatRequest{Model: "fake-chat", Messages: []llm.Message{llm.TextMessage("user", "hi")}}))
+		return err
+	}}
+	r := e.runner(nil, h)
+	r.Probe = 50 * time.Millisecond
+	start(t, r)
+	e.begin(r, "s1")
+	e.begin(r, "s2")
+	deadline := time.Now().Add(5 * time.Second)
+	for s1.Load() < Tries+2 || s2.Load() < Tries {
+		if time.Now().After(deadline) {
+			t.Fatalf("while the provider is down s1 ran %d times and s2 %d", s1.Load(), s2.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := e.count(`SELECT count(*) FROM incidents`); n != 1 {
+		t.Fatalf("%d incidents for one outage", n)
+	}
+	down.Store(false)
+	e.wait("s1", stepA, step.StateDone)
+	e.wait("s2", stepA, step.StateDone)
+	if n := e.count(`SELECT count(*) FROM conditions WHERE id = 'provider' AND holds = 1`); n != 1 {
+		t.Fatal("the provider does not hold again")
+	}
+}
+
 // Shut down while a step waits to be tried again: it keeps its place and
 // its tries, and runs when due after the next start.
 func TestAStepRetryingAcrossARestartRunsWhenDue(t *testing.T) {
