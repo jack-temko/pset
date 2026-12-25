@@ -15,6 +15,7 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"flag"
 	"fmt"
 	"io"
@@ -199,7 +200,7 @@ func (d doc) pdf() ([]byte, error) {
 		return d.PDF()
 	case d.HTML != "":
 		var b bytes.Buffer
-		err := webpage.PrintHTML(&b, d.HTML)
+		err := webpage.PrintHTML(context.Background(), &b, d.HTML)
 		return b.Bytes(), err
 	}
 	return newSheet("").typed(d.Text).bytes()

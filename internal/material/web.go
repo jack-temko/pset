@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"os"
+	"time"
 
 	"github.com/google/uuid"
 
 	"github.com/jackt/pset/internal/action"
 	"github.com/jackt/pset/internal/change"
 	"github.com/jackt/pset/internal/errs"
+	"github.com/jackt/pset/internal/execx"
 	"github.com/jackt/pset/internal/library"
 	"github.com/jackt/pset/internal/webpage"
 )
@@ -95,7 +97,38 @@ func (s *Service) fetch(ctx context.Context, address string) (*Adopted, error) {
 		a.Settle(err)
 		return nil, errs.Disk.Wrap(err)
 	}
+	if page.PDF != nil {
+		if err := s.opens(ctx, s.path(a.VersionID)); err != nil {
+			a.Settle(err)
+			return nil, err
+		}
+	}
 	return a, nil
+}
+
+// openTime is how long a PDF from the web may take to be opened.
+const openTime = 30 * time.Second
+
+// opens says whether a PDF can be read, as its import will read it. An
+// upload is opened in its import, where a file that won't open can be seen
+// and tried again; an address's may be about to replace a version that does.
+func (s *Service) opens(ctx context.Context, path string) error {
+	ctx, cancel := context.WithTimeout(ctx, openTime)
+	defer cancel()
+	meta, err := s.c.Tools.Metadata(ctx, path)
+	if err == nil && meta.PageCount <= 0 {
+		return pdfEmpty.New().OnField("url")
+	}
+	if err == nil {
+		_, err = s.c.Tools.Text(ctx, path)
+	}
+	if errors.Is(err, execx.ErrNotInstalled) {
+		return nil // the import waits on the reader, and says which is missing
+	}
+	if err != nil {
+		return pdfUnreadable.Wrap(err).OnField("url")
+	}
+	return nil
 }
 
 // check opens a web material's address again and moves the material to what

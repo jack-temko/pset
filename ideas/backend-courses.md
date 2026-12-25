@@ -254,7 +254,9 @@ sheets; then web pages as text materials.
   what it last took from its sheet (`sets.accepted`), and a sheet read again offers
   only what the professor changed since, a moved date included (`dueChange`,
   `moveDue`). `read.import`'s groups carry the index of the read's group they are
-  from.
+  from. After its review: problems decide a date's set before the date does, a
+  removed assignment stays removed, an unchanged sheet offers what was left from the
+  kept reading, and a sheet has one review open at a time.
 - **The assignment eval on the new backend** (2026-12-25, branch `assignment-eval`):
   `tools/assignmenttest` uploads its ten documents, reads them with `read.start`,
   scores them, prints what reading them cost, and takes each back with Undo. A web

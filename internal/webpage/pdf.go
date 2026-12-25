@@ -1,6 +1,7 @@
 package webpage
 
 import (
+	"context"
 	_ "embed" // the font
 	"io"
 	"net/url"
@@ -31,8 +32,8 @@ const (
 // PrintHTML writes a page's HTML as the PDF PSet keeps of it, as if an
 // address had answered with it: for a page that is at no address
 // (tools/assignmenttest's made-up ones). It opens nothing.
-func PrintHTML(out io.Writer, page string) error {
-	p, err := read([]byte(page), "text/html", &url.URL{Scheme: "https", Host: "example.edu"})
+func PrintHTML(ctx context.Context, out io.Writer, page string) error {
+	p, err := read(ctx, []byte(page), "text/html", &url.URL{Scheme: "https", Host: "example.edu"})
 	if err != nil {
 		return err
 	}
