@@ -30,6 +30,10 @@ const (
 	// StateNotAsked is a step PSet does not run until it is asked for: a
 	// guide beyond the three PSet writes ahead.
 	StateNotAsked State = "not_asked"
+	// StateStopped is a step the student stopped: what it had made stays,
+	// nothing failed, and it does not run again unless asked. Only an Ask
+	// turn's answer can be stopped.
+	StateStopped State = "stopped"
 )
 
 // Name is which step it is. Each kind of subject has its own steps, in

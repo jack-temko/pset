@@ -18,6 +18,11 @@ step makes lives in its own table.
 - **Tries.** A run that is shut down, paused or cut short by a crash is not a try.
   Asking a step again (`Ask`, Try again, out of date, a healed condition) starts
   its tries over.
+- **Stopped.** `Stop` is the student's Stop on a step on its way (an Ask answer):
+  its state is `stopped` at once, its run is cancelled, what it made stays, and
+  there is no incident. A handler asks `Stopped(ctx)` to tell it from PSet closing
+  or a removed subject, after which the step runs again. A run that ends as Stop
+  lands stays stopped. `Ask` starts it over.
 - **Failure, by its catalog kind.** `passing`: tried again after 8 s, 30 s, 2 min,
   three tries in all; still failing, it waits on the condition its entry clears
   (the provider), or fails. `waiting_on_you`: the step waits on one incident per

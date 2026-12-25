@@ -1079,3 +1079,85 @@ func TestARunnerStoppedWhileStartingReturnsNil(t *testing.T) {
 		t.Fatalf("a runner stopped while starting: %v", err)
 	}
 }
+
+// Stop ends a run where it is, with what it made kept: no failure, no
+// incident, and it runs again only when asked.
+func TestAStoppedStepStaysStoppedUntilAsked(t *testing.T) {
+	e := newEnv(t)
+	began := make(chan struct{}, 4)
+	var told atomic.Bool
+	var finish atomic.Bool
+	r := e.runner(nil, Handler{Name: stepA, Run: func(ctx context.Context, _ *Run) error {
+		began <- struct{}{}
+		if finish.Load() {
+			return nil
+		}
+		<-ctx.Done()
+		told.Store(Stopped(ctx))
+		return ctx.Err()
+	}})
+	halt := start(t, r)
+	stop := func() bool {
+		t.Helper()
+		var did bool
+		e.write(func(tx *sql.Tx) (err error) {
+			did, err = r.Stop(bg, tx, change.ResourceSet, "s1", stepA)
+			return err
+		})
+		r.Wake()
+		return did
+	}
+	ended := func() {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); e.count(`SELECT count(*) FROM steps WHERE state = 'stopped' AND ended_at != ''`) == 0; {
+			if time.Now().After(deadline) {
+				t.Fatal("the stopped run never ended")
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	e.begin(r, "s1")
+	<-began
+	if !stop() {
+		t.Fatal("nothing to stop while it ran")
+	}
+	ended()
+	if !told.Load() {
+		t.Error("the handler was not told the student stopped it")
+	}
+	if n := e.count(`SELECT count(*) FROM incidents`); n != 0 {
+		t.Errorf("stopping opened %d incidents", n)
+	}
+	if stop() {
+		t.Error("stopped twice")
+	}
+	halt()
+	// A restart leaves it stopped.
+	r2 := e.runner(nil, r.pipes[change.ResourceSet].Steps...)
+	start(t, r2)
+	time.Sleep(50 * time.Millisecond)
+	if got := e.step("s1", stepA); got.state != step.StateStopped {
+		t.Fatalf("after a restart it is %s", got.state)
+	}
+	finish.Store(true)
+	e.write(func(tx *sql.Tx) error { return r2.Ask(bg, tx, change.ResourceSet, "s1", stepA, PriorityOpened) })
+	r2.Wake()
+	e.wait("s1", stepA, step.StateDone)
+}
+
+// A step stopped before it ever ran never runs.
+func TestAWaitingStepIsStoppedBeforeItRuns(t *testing.T) {
+	e := newEnv(t)
+	var ran atomic.Bool
+	r := e.runner(nil, Handler{Name: stepA, Run: func(context.Context, *Run) error { ran.Store(true); return nil }})
+	e.begin(r, "s1")
+	e.write(func(tx *sql.Tx) error {
+		_, err := r.Stop(bg, tx, change.ResourceSet, "s1", stepA)
+		return err
+	})
+	start(t, r)
+	time.Sleep(50 * time.Millisecond)
+	if got := e.step("s1", stepA); got.state != step.StateStopped || ran.Load() {
+		t.Fatalf("it is %s, ran %v", got.state, ran.Load())
+	}
+}

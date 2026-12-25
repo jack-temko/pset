@@ -19,6 +19,7 @@ var rowsOwned = []struct{ table, column, parent string }{
 	{"embeddings", "version_id", "versions"},
 	{"calls", "step_id", "steps"},
 	{"study", "course_id", "courses"},
+	{"images", "turn_id", "turns"},
 }
 
 // notLinks are the columns that name another row but are no link of the
