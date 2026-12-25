@@ -386,6 +386,55 @@ func TestAFullDiskWaitsOnDiskSpace(t *testing.T) {
 	}
 }
 
+// A step made again puts back the one that read it before it is done
+// itself, so a third after both never starts between the two.
+func TestAStepMadeAgainPutsBackWhatReadItFirst(t *testing.T) {
+	e := newEnv(t)
+	col := func(name string) func(context.Context, *sql.DB, string) (string, error) {
+		return func(_ context.Context, d *sql.DB, id string) (string, error) {
+			var v string
+			err := d.QueryRow(`SELECT `+name+` FROM sets WHERE id = ?`, id).Scan(&v)
+			return v, err
+		}
+	}
+	// A reads the title and writes the due date, which B reads.
+	a := Handler{Name: stepA, Input: col("title"), Run: func(ctx context.Context, run *Run) error {
+		return run.Write(ctx, func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE sets SET due = title WHERE id = 's1'`)
+			return err
+		})
+	}}
+	var ran atomic.Int32
+	b := ok(stepB, &ran)
+	b.Input = col("due")
+	r := e.runner(nil, a, b)
+	start(t, r)
+	e.begin(r, "s1")
+	e.wait("s1", stepB, step.StateDone)
+	// What B is at the moment A is done again.
+	if _, err := e.s.DB.Exec(`CREATE TABLE seen (state TEXT);
+		CREATE TRIGGER see AFTER UPDATE OF state ON steps WHEN new.name = '` + string(stepA) + `' AND new.state = 'done'
+		BEGIN INSERT INTO seen SELECT state FROM steps WHERE name = '` + string(stepB) + `'; END`); err != nil {
+		t.Fatal(err)
+	}
+	e.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE sets SET title = 'Problem set 5' WHERE id = 's1'`)
+		return err
+	})
+	if err := r.Changed(bg, change.ResourceSet, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for ran.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	e.wait("s1", stepB, step.StateDone)
+	var seen string
+	if err := e.s.DB.QueryRow(`SELECT state FROM seen ORDER BY rowid DESC LIMIT 1`).Scan(&seen); err != nil || seen != string(step.StateWaiting) {
+		t.Fatalf("as A was done again, B was %q (%v), want waiting", seen, err)
+	}
+}
+
 // When a step's input changes after it ran, an eager step runs again and a
 // lazy one goes out of date until asked.
 func TestAChangedInputRerunsEagerAndStalesLazy(t *testing.T) {
@@ -437,6 +486,107 @@ func TestAChangedInputRerunsEagerAndStalesLazy(t *testing.T) {
 	}
 	if got := e.step("s1", stepA).state; got != step.StateDone {
 		t.Fatalf("an unchanged input left a %s step", got)
+	}
+}
+
+// An input that changes while a step runs, too late for that run, is not
+// lost when the run fails: it runs again.
+func TestAnInputChangedDuringARunThatFailsRunsItAgain(t *testing.T) {
+	e := newEnv(t)
+	title := func(_ context.Context, d *sql.DB, id string) (string, error) {
+		var title string
+		err := d.QueryRow(`SELECT title FROM sets WHERE id = ?`, id).Scan(&title)
+		return title, err
+	}
+	started, release := make(chan struct{}), make(chan struct{})
+	var ran atomic.Int32
+	h := Handler{Name: stepA, Input: title, Run: func(ctx context.Context, run *Run) error {
+		read, err := title(ctx, e.s.DB, run.SubjectID)
+		if err != nil {
+			return err
+		}
+		if ran.Add(1) == 1 {
+			close(started)
+			<-release
+		}
+		if read != "right" {
+			return errs.Gone.New("thing", "problem")
+		}
+		return nil
+	}}
+	r := e.runner(nil, h)
+	start(t, r)
+	e.begin(r, "s1")
+	<-started
+	e.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE sets SET title = 'right' WHERE id = 's1'`)
+		return err
+	})
+	if err := r.Changed(bg, change.ResourceSet, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	close(release)
+	e.wait("s1", stepA, step.StateDone)
+	if n := ran.Load(); n != 2 {
+		t.Fatalf("it ran %d times, want 2", n)
+	}
+}
+
+// A failed step whose input changed runs again by itself, its failure put
+// away; the same input leaves it failed, and one waiting on the student (a
+// key) keeps waiting, whatever its input.
+func TestAFailedStepRunsAgainWhenItsInputChanges(t *testing.T) {
+	e := newEnv(t)
+	title := func(_ context.Context, d *sql.DB, id string) (string, error) {
+		var title string
+		err := d.QueryRow(`SELECT title FROM sets WHERE id = ?`, id).Scan(&title)
+		return title, err
+	}
+	var ran atomic.Int32
+	wrong := Handler{Name: stepA, Input: title, Run: func(ctx context.Context, run *Run) error {
+		ran.Add(1)
+		if t, err := title(ctx, e.s.DB, run.SubjectID); err != nil || t != "right" {
+			return errors.Join(err, errs.Gone.New("thing", "problem"))
+		}
+		return nil
+	}}
+	e.key.Store("")
+	keyless := Handler{Name: stepB, Input: title, After: []step.Name{}, Run: func(ctx context.Context, run *Run) error {
+		_, err := run.Client(ctx)
+		return err
+	}}
+	r := e.runner(nil, wrong, keyless)
+	start(t, r)
+	e.begin(r, "s1")
+	failed := e.wait("s1", stepA, step.StateFailed)
+	deadline := time.Now().Add(5 * time.Second)
+	for e.step("s1", stepB).incident == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("never waited on the key")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if err := r.Changed(bg, change.ResourceSet, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.step("s1", stepA); got.state != step.StateFailed || ran.Load() != 1 {
+		t.Fatalf("nothing changed, but the failed step is %s after %d runs", got.state, ran.Load())
+	}
+
+	e.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE sets SET title = 'right' WHERE id = 's1'`)
+		return err
+	})
+	if err := r.Changed(bg, change.ResourceSet, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	e.wait("s1", stepA, step.StateDone)
+	if n := e.count(`SELECT count(*) FROM incidents WHERE id = '` + failed.incident + `' AND state = 'tried_again'`); n != 1 {
+		t.Fatal("its failure is still open")
+	}
+	if got := e.step("s1", stepB); got.state != step.StateWaiting || got.incident == "" {
+		t.Fatalf("the step waiting on the key is %+v", got)
 	}
 }
 

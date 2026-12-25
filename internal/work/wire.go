@@ -450,6 +450,16 @@ type (
 		ID    string   `json:"id"`
 		Notes []string `json:"notes"`
 	}
+	// QuestionEdit changes what a question is: its text, whether it is
+	// looked up in the course's materials (Find) or written out in full,
+	// and the page the student says it is on (0 for none). A change to any
+	// of them finds the problem again. A reference must name one problem.
+	QuestionEdit struct {
+		ID      string `json:"id"`
+		Text    string `json:"text"`
+		Find    bool   `json:"find"`
+		PinPage int    `json:"pinPage"`
+	}
 	// RemoveQuestion removes a question.
 	RemoveQuestion struct {
 		ID string `json:"id"`
