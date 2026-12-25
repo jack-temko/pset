@@ -513,17 +513,18 @@ func (b *sample) addProblems(setID string, m shelved, ps []problem, at time.Time
 	return b.addCalls(change.ResourceSet, setID, step.NameRank, at, rankCalls)
 }
 
-// found writes the find a problem has, on a page of the material with its
-// words boxed, and its figure and how it reads.
+// found writes the find a problem has, on a page of the material: the
+// page's heading boxed as its words, and the text under it as its figure
+// (the sample PDFs have no drawings), with how it reads.
 func (b *sample) found(id string, m shelved, p problem, i int) error {
 	page := min(3+i%3, m.entry.Pages)
 	label := strings.TrimPrefix(p.text, "Problem ")
 	figures := []in{}
-	boxes := []in{{"page": page, "x": 0.1, "y": 0.1, "w": 0.8, "h": 0.12, "kind": "text"}}
+	boxes := []in{{"page": page, "x": 0.1, "y": 0.065, "w": 0.8, "h": 0.035, "kind": "text"}}
 	said := "Use the chapter to explain the result, and say which reading you relied on."
 	if p.figure {
-		figures = []in{{"label": "Figure " + label, "rect": in{"x": 0.1, "y": 0.24, "w": 0.8, "h": 0.2}}}
-		boxes = append(boxes, in{"page": page, "x": 0.1, "y": 0.24, "w": 0.8, "h": 0.2, "kind": "figure"})
+		figures = []in{{"label": "Figure " + label, "rect": in{"x": 0.1, "y": 0.105, "w": 0.8, "h": 0.12}}}
+		boxes = append(boxes, in{"page": page, "x": 0.1, "y": 0.105, "w": 0.8, "h": 0.12, "kind": "figure"})
 		said = "For the arrangement in Figure " + label + ", find the collar's reading and say when it must next be re-silvered."
 	}
 	vals := make([]string, 0, 3)
