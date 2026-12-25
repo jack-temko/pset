@@ -149,7 +149,7 @@ type findEnv struct {
 // newFindEnv is the work's env with a runner over a fake model, the shelf as
 // its materials, and course c1's textbook m1 (version v1) as in newEnv,
 // with no numbering.
-func newFindEnv(t *testing.T) *findEnv {
+func newFindEnv(t *testing.T, set ...func(*runner.Runner)) *findEnv {
 	t.Helper()
 	dir := t.TempDir()
 	s, err := store.Open(bg, filepath.Join(dir, "store.db"))
@@ -164,6 +164,9 @@ func newFindEnv(t *testing.T) *findEnv {
 		BaseURL: e.model.URL, DataDir: dir,
 	})
 	e.r.Backoff = []time.Duration{10 * time.Millisecond}
+	for _, fn := range set { // before it runs
+		fn(e.r)
+	}
 	e.c.OnTouched(e.r.Touched)
 	e.svc = New(Config{Store: s, Actions: e.c, Runner: e.r, Materials: shelf{}, ChatModel: "fake-chat", Documents: document.New(s)})
 	e.write(`INSERT INTO courses (id, name, created_at) VALUES ('c1', 'ECE 210', ?)`, db.Now())

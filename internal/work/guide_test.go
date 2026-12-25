@@ -13,6 +13,7 @@ import (
 	"github.com/jackt/pset/internal/document"
 	"github.com/jackt/pset/internal/llm"
 	"github.com/jackt/pset/internal/llm/llmtest"
+	"github.com/jackt/pset/internal/runner"
 )
 
 // aGuide is a guide as the writer streams it, its answer v.
@@ -490,6 +491,46 @@ func TestAGuideThatFailsIsTriedAgain(t *testing.T) {
 	e.waitState(id, "check", "done")
 	if got := e.state(id, "guide"); got != "done" {
 		t.Fatalf("tried again, the guide is %s", got)
+	}
+}
+
+// A guide out of credit is tried again a counted number of times, and its
+// check, whose own calls work, is paid for once: not again with each of
+// the guide's tries.
+func TestAGuideTriedAgainAsksForItsCheckOnce(t *testing.T) {
+	e := newFindEnv(t, func(r *runner.Runner) { r.Probe = time.Millisecond })
+	e.model.Fallback(func(req llm.ChatRequest) llmtest.Reply {
+		if isGuide(req) {
+			return llmtest.Reply{Status: 402, Text: `{"error": {"message": "out of credit"}}`}
+		}
+		return finder(req)
+	})
+	_, qs := e.set("Problem set 1", "2026-11-01", "Find the voltage across the resistor R2")
+	id := qs[0]
+	deadline := time.Now().Add(60 * time.Second)
+	for {
+		var probes int
+		var incident string
+		if err := e.s.DB.QueryRow(`SELECT probes, incident_id FROM steps WHERE subject_id = ? AND name = 'guide'`, id).Scan(&probes, &incident); err != nil {
+			t.Fatal(err)
+		}
+		if probes == 8 && incident != "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after %d tries let run, the guide is %s", probes, e.state(id, "guide"))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	e.waitState(id, "check", "not_asked")
+	solves := 0
+	for _, r := range e.model.Chats() {
+		if isSolve(r) {
+			solves++
+		}
+	}
+	if solves != 1 {
+		t.Fatalf("the check solved it %d times, want 1", solves)
 	}
 }
 

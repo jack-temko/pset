@@ -519,7 +519,9 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   the parts whose answer changed, of the help the student had opened. A guide
   written again meanwhile is never written over: the check starts over on that one.
   A check that can't run fails its step (`work.check_failed`) and leaves the guide.
-  Checks have a limit of their own, since they mostly wait.
+  Checks have a limit of their own, since they mostly wait. A guide the runner
+  tries again by itself does not ask for its check again until it is done, so a
+  guide that keeps failing pays for one solve, not one a try.
 - **Correcting a reading** (`reading.correct`): the student's lines in place of
   PSet's, undoable. No figures step writes over them, and the guide takes them as
   the problem.
