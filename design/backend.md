@@ -343,6 +343,8 @@ GET  /api/finds/{id}/figures/{n}
                               (a JPEG; an earlier problem's find crops from where
                               that problem was found)
 GET  /api/sets/{id}/worksheet the set as a PDF to print, a problem a sheet
+GET  /api/documents/{id}      a guide or an Ask answer: its blocks so far, its state,
+                              which blocks were corrected
 GET  /api/changes             the store's change stream (server-sent events): every
                               change after ?after= or Last-Event-ID, then each as it
                               is logged, and the unlogged events while connected.
@@ -437,6 +439,20 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   was found. A reading that fails leaves none (only a help: the guide reads the
   figures itself), and one the student corrected is never written over. Found
   again, a problem is read again (the step's input is its find).
+
+- **Documents** (`internal/document`, track 5c): a question's guide and a turn's
+  answer are one kind of row, one per owner, which goes with its owner (hidden
+  while it is removed, purged after it). Writers of both use `document.Writer`:
+  it feeds the reply to `internal/doc`'s parser, sends each block as it is
+  written (`document.block.*`, unlogged, only pages connected see them) and saves
+  the document at each finished block, as PSet, so the log carries it too. A
+  save is per block, never per word, which is what a page that missed the stream
+  reads. A block event at an index ends the document there: what the page holds
+  from that index on is from an earlier try. When one is
+  written again, the blocks already saved stay, and nothing new is sent, until the
+  new document has a whole block that could be read (not one kept as its source),
+  and a round given up, or an end before that, leaves or puts back what was there.
+  Its model rounds are saved with it until it is done, never sent to the page.
 
 - **Editing a problem** (`question.edit`, track 5b): its text, whether it is
   looked up or written out, and the page the student pins it to. The find's input
@@ -751,9 +767,10 @@ question's context with the turn.
 
 ## Settings and data
 
-Settings live **in SQLite**, with everything else. Reset stops the
-queue, closes the database, empties the data directory, and reopens a
-fresh one: a fresh install. The API key is stored as plain text, as the
+Settings live **in SQLite**, with everything else. Reset stops
+every step (`runner.Halted`), empties the store in place to what a first launch
+makes (`store.Wipe`: the change log's numbers go on, so a page open in another
+tab reads everything again) and clears the data directory: a fresh install. The API key is stored as plain text, as the
 Settings screen already shows it.
 
 **Page scans render on demand**, per width bucket, cached under the data
