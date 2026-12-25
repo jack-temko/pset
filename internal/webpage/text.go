@@ -1,11 +1,11 @@
 package webpage
 
 import (
-	"errors"
+	"context"
 	"regexp"
-	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -25,10 +25,6 @@ type Line struct {
 // textbook, far past any course page.
 const maxText = 1 << 20
 
-// errTooLong is a page whose text passed maxText while it was laid out (a
-// cell spanning every row of a long table is written on each).
-var errTooLong = errors.New("webpage: too much text")
-
 // parsed is a page as it was read out.
 type parsed struct {
 	title string
@@ -37,17 +33,25 @@ type parsed struct {
 	password bool
 }
 
+// parseTime is how long one page may take to lay out: seconds are far more
+// than any takes, even on a busy computer.
+const parseTime = 10 * time.Second
+
 // parse reads a page's HTML out as lines, in reading order.
-func parse(page string) (p parsed, err error) {
-	root, err := html.Parse(strings.NewReader(page))
+func parse(ctx context.Context, page string) (p parsed, err error) {
+	page, err = clean(ctx, page)
 	if err != nil {
-		return parsed{}, err //nolint:wrapcheck // Get wraps it in the catalog's entry
+		return parsed{}, err
 	}
-	w := &writer{page: &p}
+	root, err := html.Parse(stopping{ctx, strings.NewReader(page)})
+	if err != nil {
+		return parsed{}, err //nolint:wrapcheck // refusal says what it means
+	}
+	w := &writer{ctx: ctx, page: &p}
 	w.children(root)
 	w.flush()
-	if w.long {
-		return parsed{}, errTooLong
+	if w.stopped() {
+		return parsed{}, w.err
 	}
 	p.lines = w.lines
 	return p, nil
@@ -80,6 +84,7 @@ func tidy(s string) string {
 
 // writer lays a page's text out as lines.
 type writer struct {
+	ctx   context.Context //nolint:containedctx // one page's, for as long as it is written
 	page  *parsed
 	lines []Line
 	cur   strings.Builder
@@ -90,11 +95,31 @@ type writer struct {
 	list *list
 	// pre is set inside preformatted text, whose line ends are its own.
 	pre bool
-	// size is the text written so far; long is set once it passes maxText,
-	// and nothing more is written.
+	// size is the text written so far.
 	size int
-	long bool
+	// err is why nothing more is written: the page is past a limit, or the
+	// time for it is up.
+	err error
 }
+
+// stopped says whether to write no more.
+func (w *writer) stopped() bool {
+	if w.err == nil {
+		w.err = w.ctx.Err()
+	}
+	return w.err != nil
+}
+
+// room says whether n more bytes of text may fit a page, before they are put
+// together.
+func (w *writer) room(n int) bool {
+	if w.err == nil && w.size+n > utf8.UTFMax*maxText {
+		w.err = errTooLong
+	}
+	return w.err == nil
+}
+
+var errTooLong = tooBigError{"1 MB of text"}
 
 func (w *writer) flush() {
 	text := tidy(w.cur.String())
@@ -105,11 +130,15 @@ func (w *writer) flush() {
 }
 
 func (w *writer) line(l Line) {
-	if w.long {
+	if w.err != nil {
 		return
 	}
-	if w.size += utf8.RuneCountInString(l.Text); w.size > maxText {
-		w.long = true
+	switch w.size += utf8.RuneCountInString(l.Text); {
+	case w.size > maxText:
+		w.err = errTooLong
+		return
+	case len(w.lines) == maxLines:
+		w.err = tooMany(maxLines, "lines of text")
 		return
 	}
 	w.lines = append(w.lines, l)
@@ -117,25 +146,24 @@ func (w *writer) line(l Line) {
 
 func (w *writer) children(n *html.Node) {
 	for c := range n.ChildNodes() {
-		if w.long {
+		if w.stopped() {
 			return
 		}
 		w.node(c)
 	}
 }
 
-// dropped are elements that are not the page's text.
+// dropped are elements that are not the page's text, beside those clean
+// drops.
 var dropped = map[atom.Atom]bool{
-	atom.Style: true, atom.Noscript: true, atom.Template: true, atom.Iframe: true, atom.Object: true,
-	atom.Svg: true, atom.Select: true, atom.Textarea: true, atom.Button: true, atom.Audio: true, atom.Video: true, atom.Canvas: true,
+	atom.Template: true, atom.Object: true, atom.Svg: true, atom.Select: true, atom.Audio: true, atom.Video: true, atom.Canvas: true,
 }
 
-// inline are elements within a line; any other starts one of its own.
+// inline are elements within a line, beside the formatting clean drops; any
+// other starts one of its own.
 var inline = map[atom.Atom]bool{
-	atom.A: true, atom.Abbr: true, atom.B: true, atom.Big: true, atom.Cite: true, atom.Code: true, atom.Del: true, atom.Em: true,
-	atom.Font: true, atom.I: true, atom.Ins: true, atom.Kbd: true, atom.Label: true, atom.Mark: true, atom.Q: true, atom.S: true,
-	atom.Samp: true, atom.Small: true, atom.Span: true, atom.Strike: true, atom.Strong: true, atom.Time: true, atom.Tt: true,
-	atom.U: true, atom.Var: true, atom.Img: true, atom.Input: true, atom.Wbr: true, atom.Nobr: true,
+	atom.Abbr: true, atom.B: true, atom.Cite: true, atom.Del: true, atom.Ins: true, atom.Kbd: true, atom.Label: true, atom.Mark: true,
+	atom.Q: true, atom.Samp: true, atom.Span: true, atom.Time: true, atom.Var: true, atom.Img: true, atom.Input: true, atom.Wbr: true,
 }
 
 func (w *writer) node(n *html.Node) {
@@ -150,18 +178,13 @@ func (w *writer) node(n *html.Node) {
 	default:
 		return
 	}
-	if _, hidden := attr(n, "hidden"); hidden || dropped[n.DataAtom] || hasClass(n, "katex-html") {
+	if _, hidden := attr(n, "hidden"); hidden || dropped[n.DataAtom] {
 		return
 	}
 	switch n.DataAtom {
 	case atom.Head:
 		if t := find(n, atom.Title); t != nil && w.page.title == "" {
 			w.page.title = tidy(textOf(t))
-		}
-	case atom.Script:
-		// MathJax keeps a formula's TeX in one.
-		if kind, _ := attr(n, "type"); strings.HasPrefix(kind, "math/tex") {
-			w.cur.WriteString("$" + tidy(textOf(n)) + "$")
 		}
 	case atom.Math:
 		w.math(n)
@@ -247,8 +270,9 @@ func (w *writer) math(n *html.Node) {
 	w.cur.WriteString(textOf(n))
 }
 
-// ordinal is what is raised without being a power: "1st", a trademark.
-var ordinal = regexp.MustCompile(`(?i)^(st|nd|rd|th|tm|\W*)$`)
+// ordinal is what is raised without being a power: "1st", a trademark, a
+// degree, a footnote's mark.
+var ordinal = regexp.MustCompile(`(?i)^(st|nd|rd|th|tm|[®™℠°º′″†‡*,.]*)$`)
 
 // raised writes a power or an index so it stays one: x squared is "x^2",
 // never "x2".
@@ -277,11 +301,17 @@ type list struct {
 
 func newList(ol *html.Node) *list {
 	l := &list{next: 1, step: 1}
-	if v, ok := attr(ol, "start"); ok {
-		l.next = number(v, 1)
-	}
 	if _, ok := attr(ol, "reversed"); ok {
-		l.step = -1
+		// Counted down to 1.
+		l.next, l.step = 0, -1
+		for c := range ol.ChildNodes() {
+			if c.DataAtom == atom.Li {
+				l.next++
+			}
+		}
+	}
+	if v, ok := attr(ol, "start"); ok {
+		l.next = number(v, l.next)
 	}
 	l.letters, _ = attr(ol, "type")
 	return l
@@ -319,11 +349,6 @@ func attr(n *html.Node, key string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func hasClass(n *html.Node, class string) bool {
-	v, _ := attr(n, "class")
-	return slices.Contains(strings.Fields(v), class)
 }
 
 func find(n *html.Node, what atom.Atom) *html.Node {

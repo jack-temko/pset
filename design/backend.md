@@ -561,7 +561,13 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   this computer or the student's network. It takes 20 seconds and 20 MB (counted
   unpacked) at most, follows five redirects, and uses no proxy, cookies or
   password. Past a limit a page is refused, never cut: half a page would read as
-  homework taken away. A page's text keeps each table row on a line, every cell
+  homework taken away. A PDF is opened before it is kept, so one that is cut off
+  or damaged changes nothing either. A page's HTML may be 5 MB, 100,000 tags, 200
+  columns to a table, and 20,000 lines or 1 MB of text, and is laid out within 10
+  seconds. It is cleaned before it is parsed (`clean.go`): only the tags and
+  attributes the text depends on are kept, since a parser repairs a broken page as
+  a browser does, and a page can be written so the repairs cost far more than it.
+  A page's text keeps each table row on a line, every cell
   with its column's header, spans filled in ("Date: Nov 3 | Homework: 2.1 #4"),
   its lists' numbers, its powers, and its formulas' TeX; it is written as a text PDF
   whose outline is the page's headings, so its contents cost no model call.

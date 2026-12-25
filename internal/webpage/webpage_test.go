@@ -24,7 +24,7 @@ var bg = context.Background()
 // texts is a page's lines as text.
 func texts(t *testing.T, page string) []string {
 	t.Helper()
-	p, err := parse(page)
+	p, err := parse(bg, page)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,7 +104,7 @@ two</pre>`, []string{"one", "two"}},
 			t.Errorf("got %q, want %q", got, c.want)
 		}
 	}
-	p, err := parse(`<head><title>HW
+	p, err := parse(bg, `<head><title>HW
 		3</title></head><h2>Week 1</h2><form><input type=password></form>`)
 	if err != nil || p.title != "HW 3" || !p.password || p.lines[0].Heading != 2 {
 		t.Fatalf("%+v %v", p, err)
@@ -116,7 +116,7 @@ two</pre>`, []string{"one", "two"}},
 func TestAPageThatGrowsIsRefused(t *testing.T) {
 	page := `<table><tr><td rowspan=0>` + strings.Repeat("word ", 20000) + `</td><td>x</td></tr>` + strings.Repeat("<tr><td>x</td></tr>", 5000) + `</table>`
 	start := time.Now()
-	if _, err := parse(page); !errors.Is(err, errTooLong) {
+	if _, err := parse(bg, page); !errors.Is(err, errTooLong) {
 		t.Fatalf("%v", err)
 	}
 	if took := time.Since(start); took > 5*time.Second {
@@ -129,7 +129,7 @@ func TestPublic(t *testing.T) {
 	for a, want := range map[string]bool{
 		"93.184.216.34": true, "2606:4700::1111": true, "64:ff9b::5db8:d822": true,
 		"127.0.0.1": false, "::1": false, "0.0.0.0": false, "::": false, "10.1.2.3": false, "172.16.0.1": false, "192.168.1.1": false,
-		"169.254.169.254": false, "fe80::1%eth0": false, "fd00::1": false, "100.100.100.100": false, "224.0.0.1": false, "255.255.255.255": false,
+		"169.254.169.254": false, "fe80::1%eth0": false, "::%x": false, "2606:4700::1111%eth0": false, "fd00::1": false, "100.100.100.100": false, "224.0.0.1": false, "255.255.255.255": false,
 		"::ffff:127.0.0.1": false, "::ffff:10.0.0.1": false, "::7f00:1": false, "64:ff9b::7f00:1": false, "64:ff9b::a00:1": false, "2002:7f00:1::": false,
 	} {
 		if got := public(netip.MustParseAddr(a)); got != want {
