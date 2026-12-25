@@ -708,6 +708,12 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 	var werr error
 	switch {
 	case err == nil:
+		// What read this step's last output goes back to waiting (or out of
+		// date) before this one is done: a step after both would otherwise
+		// see them done and start, one of them made from what is gone.
+		if err := r.Changed(ctx, run.Kind, run.SubjectID); err != nil {
+			slog.Warn("runner: check what read a finishing step", "step", run.StepID, "err", err)
+		}
 		werr = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'done', ended_at = ?, input_hash = ?, incident_id = '' WHERE id = ?`,
 				now, run.hash, run.StepID); err != nil {
@@ -719,9 +725,10 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 			return errs.Database.Of(err)
 		})
 		if werr == nil {
-			// What came after it may have read its output. Not part of the
-			// ending: a sibling whose inputs can't be read is logged, not
-			// retried, or this finished step would hold its slot for good.
+			// Its own inputs may have moved while it ran, and what owns its
+			// subject may read its output. Not part of the ending: inputs
+			// that can't be read are logged, not retried, or this finished
+			// step would hold its slot for good.
 			if err := r.Touched(ctx, store.Thing{Kind: run.Kind, ID: run.SubjectID}); err != nil {
 				slog.Warn("runner: check what read a finished step", "step", run.StepID, "err", err)
 			}

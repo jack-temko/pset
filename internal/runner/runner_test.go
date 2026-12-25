@@ -386,6 +386,55 @@ func TestAFullDiskWaitsOnDiskSpace(t *testing.T) {
 	}
 }
 
+// A step made again puts back the one that read it before it is done
+// itself, so a third after both never starts between the two.
+func TestAStepMadeAgainPutsBackWhatReadItFirst(t *testing.T) {
+	e := newEnv(t)
+	col := func(name string) func(context.Context, *sql.DB, string) (string, error) {
+		return func(_ context.Context, d *sql.DB, id string) (string, error) {
+			var v string
+			err := d.QueryRow(`SELECT `+name+` FROM sets WHERE id = ?`, id).Scan(&v)
+			return v, err
+		}
+	}
+	// A reads the title and writes the due date, which B reads.
+	a := Handler{Name: stepA, Input: col("title"), Run: func(ctx context.Context, run *Run) error {
+		return run.Write(ctx, func(tx *sql.Tx) error {
+			_, err := tx.Exec(`UPDATE sets SET due = title WHERE id = 's1'`)
+			return err
+		})
+	}}
+	var ran atomic.Int32
+	b := ok(stepB, &ran)
+	b.Input = col("due")
+	r := e.runner(nil, a, b)
+	start(t, r)
+	e.begin(r, "s1")
+	e.wait("s1", stepB, step.StateDone)
+	// What B is at the moment A is done again.
+	if _, err := e.s.DB.Exec(`CREATE TABLE seen (state TEXT);
+		CREATE TRIGGER see AFTER UPDATE OF state ON steps WHEN new.name = '` + string(stepA) + `' AND new.state = 'done'
+		BEGIN INSERT INTO seen SELECT state FROM steps WHERE name = '` + string(stepB) + `'; END`); err != nil {
+		t.Fatal(err)
+	}
+	e.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE sets SET title = 'Problem set 5' WHERE id = 's1'`)
+		return err
+	})
+	if err := r.Changed(bg, change.ResourceSet, "s1"); err != nil {
+		t.Fatal(err)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for ran.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	e.wait("s1", stepB, step.StateDone)
+	var seen string
+	if err := e.s.DB.QueryRow(`SELECT state FROM seen ORDER BY rowid DESC LIMIT 1`).Scan(&seen); err != nil || seen != string(step.StateWaiting) {
+		t.Fatalf("as A was done again, B was %q (%v), want waiting", seen, err)
+	}
+}
+
 // When a step's input changes after it ran, an eager step runs again and a
 // lazy one goes out of date until asked.
 func TestAChangedInputRerunsEagerAndStalesLazy(t *testing.T) {
