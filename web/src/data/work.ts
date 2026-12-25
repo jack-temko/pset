@@ -19,6 +19,7 @@ export function foundOf(
   q: Question,
   find: Find | undefined,
   incidents: readonly Incident[],
+  now = new Date(),
 ): Found {
   const step = q.steps.find((s) => s.name === 'find');
   // One written out is there whatever its step says: nothing is looked up.
@@ -39,8 +40,19 @@ export function foundOf(
             status: 'waits',
             what: why?.error.what ?? 'Something it needs isn’t there yet.',
           };
+    case 'retrying': {
+      // After an outage the next try can be half an hour off: that is a
+      // wait, not a search going on.
+      const wait = Date.parse(step.retryAt ?? '') - now.getTime();
+      if (wait > 60_000) {
+        return {
+          status: 'waits',
+          what: `PSet tries again by itself in about ${String(Math.round(wait / 60_000))} min.`,
+        };
+      }
+      return { status: 'finding', seconds: step.typicalSeconds };
+    }
     case 'running':
-    case 'retrying':
       return { status: 'finding', seconds: step.typicalSeconds };
     default:
       // Done, and its find is on its way to this page.
@@ -130,6 +142,7 @@ export function workSet(
     due: dueOf(s),
     minutesLeft: minutesLeftOf(s),
     turnedInAt: s.turnedInAt === undefined ? undefined : new Date(s.turnedInAt),
+    finishedAt: s.finishedAt === undefined ? undefined : new Date(s.finishedAt),
     problems: [...questions]
       .sort((a, b) => a.position - b.position)
       .map((q, i) => {

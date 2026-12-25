@@ -29,6 +29,7 @@ const question = (over: Partial<Question>): Question => ({
   done: false,
   revealed: [],
   images: [],
+  boxes: [],
   steps: [step({})],
   ...over,
 });
@@ -81,6 +82,16 @@ describe('where finding a problem stands', () => {
       tried: ['PSet needs one.'],
     });
     expect(at({}, find)).toEqual({ status: 'ready' });
+  });
+
+  it('waits, rather than searches, while the next try is a way off', () => {
+    const in20 = new Date(Date.now() + 20 * 60_000).toISOString();
+    expect(at({ state: 'retrying', retryAt: in20 })).toEqual({
+      status: 'waits',
+      what: 'PSet tries again by itself in about 20 min.',
+    });
+    const soon = new Date(Date.now() + 8000).toISOString();
+    expect(at({ state: 'retrying', retryAt: soon }).status).toBe('finding');
   });
 
   it('is still finding between the step ending and its find arriving', () => {

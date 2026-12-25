@@ -2,12 +2,13 @@ import { get } from '@/api/client';
 import type { Course } from '@/api/gen/course';
 import type { Material } from '@/api/gen/material';
 import type { Settings } from '@/api/gen/settings';
-import type { Week } from '@/api/gen/study';
+import type { Days, Week } from '@/api/gen/study';
 import type { Set } from '@/api/gen/work';
 import { courseHref, setHref } from '@/screens/hrefs';
 import type { CourseSummary, HomeSet } from '@/units/assignment-row/lists';
 import { parseDueDate } from '@/units/set-line/dates';
 
+import { readStudyDays } from './days';
 import { weekStart } from './settings';
 
 /** Home against the server: its lists come from the store; what nothing
@@ -15,6 +16,7 @@ import { weekStart } from './settings';
 export interface HomeReads {
   name: string;
   week: Week;
+  days: Days;
 }
 
 const NO_TIME: Week = {
@@ -25,16 +27,18 @@ const NO_TIME: Week = {
   byCourse: [],
 };
 
-/** Neither read can fail Home: a greeting with no name and rows with no
+/** None of these reads can fail Home: a greeting with no name and rows with no
  *  minutes are still Home (home-d22). */
 export async function readHome(): Promise<HomeReads> {
-  const [settings, week] = await Promise.allSettled([
+  const [settings, week, days] = await Promise.allSettled([
     get<Settings>('/api/settings'),
     get<Week>(`/api/time?since=${encodeURIComponent(weekStart())}`),
+    readStudyDays(),
   ]);
   return {
     name: settings.status === 'fulfilled' ? settings.value.profile.name : '',
     week: week.status === 'fulfilled' ? week.value : NO_TIME,
+    days: days.status === 'fulfilled' ? days.value : { days: [] },
   };
 }
 
