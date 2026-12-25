@@ -254,7 +254,7 @@ func (s *Service) Reset(ctx context.Context) error {
 		if err := s.c.Store.Wipe(ctx); err != nil {
 			return fmt.Errorf("wipe the store: %w", err)
 		}
-		if err := db.Wipe(ctx, s.c.DB, s.c.Migrations, nil); err != nil {
+		if err := db.Wipe(ctx, s.c.DB, s.c.Migrations, nil, nil); err != nil {
 			return fmt.Errorf("wipe database: %w", err)
 		}
 		return s.clearFiles()

@@ -41,7 +41,7 @@ func TestMigrateIsIdempotentAndWipeStartsOver(t *testing.T) {
 	}
 
 	testx.Check(t, testx.Err(d.Exec(`INSERT INTO a VALUES (2)`)))
-	if err := Wipe(ctx, d, migs, nil); err != nil {
+	if err := Wipe(ctx, d, migs, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	testx.Check(t, d.QueryRow(`SELECT count(*) FROM a`).Scan(&n))
@@ -66,7 +66,7 @@ func TestAWipeThatFailsChangesNothing(t *testing.T) {
 	migs := []Migration{{Name: "a/1", SQL: `CREATE TABLE a (id INTEGER PRIMARY KEY)`}}
 	testx.Check(t, Migrate(ctx, d, migs))
 	testx.Check(t, testx.Err(d.Exec(`INSERT INTO a VALUES (1)`)))
-	if err := Wipe(ctx, d, migs, func(*sql.Tx) error { return errors.New("no") }); err == nil {
+	if err := Wipe(ctx, d, migs, nil, func(*sql.Tx) error { return errors.New("no") }); err == nil {
 		t.Fatal("the wipe did not fail")
 	}
 	var n, on int

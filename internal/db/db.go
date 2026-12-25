@@ -122,8 +122,9 @@ func Pending(ctx context.Context, d *sql.DB, migs []Migration) ([]string, error)
 // Wipe drops every table, the ledger included, and migrates afresh: the
 // database a first launch would create. It is one transaction, so no one
 // sees a database with no tables, and a wipe that fails leaves everything
-// as it was. also, when given, runs last in it.
-func Wipe(ctx context.Context, d *sql.DB, migs []Migration, also func(*sql.Tx) error) error {
+// as it was. before and after, when given, run in it before anything is
+// dropped and last.
+func Wipe(ctx context.Context, d *sql.DB, migs []Migration, before, after func(*sql.Tx) error) error {
 	conn, err := d.Conn(ctx)
 	if err != nil {
 		return errs.Database.Wrap(err)
@@ -143,19 +144,27 @@ func Wipe(ctx context.Context, d *sql.DB, migs []Migration, also func(*sql.Tx) e
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
-	if err := wipe(ctx, tx, migs, also); err != nil {
+	if err := wipe(ctx, tx, migs, before, after); err != nil {
 		cleanup.Rollback(tx)
 		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return errs.Database.Wrap(err)
 	}
-	// What was there is gone from the file too, not only from the tables.
+	// What was there is gone from the file too, not only from the tables. The
+	// wipe is done by now, whatever this says: failing here would have a
+	// caller stop halfway through a reset.
 	_, err = conn.ExecContext(ctx, `VACUUM`)
-	return errs.Database.Of(err)
+	cleanup.Log("db: shrink the file after a wipe", err)
+	return nil
 }
 
-func wipe(ctx context.Context, tx *sql.Tx, migs []Migration, also func(*sql.Tx) error) error {
+func wipe(ctx context.Context, tx *sql.Tx, migs []Migration, before, after func(*sql.Tx) error) error {
+	if before != nil {
+		if err := before(tx); err != nil {
+			return err
+		}
+	}
 	rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
 	if err != nil {
 		return errs.Database.Wrap(err)
@@ -186,10 +195,10 @@ func wipe(ctx context.Context, tx *sql.Tx, migs []Migration, also func(*sql.Tx) 
 			return err
 		}
 	}
-	if also == nil {
+	if after == nil {
 		return nil
 	}
-	return also(tx)
+	return after(tx)
 }
 
 // Tx runs fn in a transaction, committing when it returns nil.

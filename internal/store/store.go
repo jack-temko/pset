@@ -56,17 +56,17 @@ func New(d *sql.DB) *Store {
 // finds its place gone and reads everything again (ErrResync), rather than
 // taking the first new changes for ones it has seen.
 func (s *Store) Wipe(ctx context.Context) error {
-	last, err := s.Latest(ctx)
-	if err != nil {
-		return err
-	}
-	// In the wipe's own transaction: a write that came between would take
-	// number 1, and the page would never be told.
-	err = db.Wipe(ctx, s.DB, Migrations(), func(tx *sql.Tx) error {
+	// Both in the wipe's own transaction: a write between it and either
+	// would have a page stand on a number that is given out again.
+	var last sql.NullInt64
+	err := db.Wipe(ctx, s.DB, Migrations(), func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT max(seq) FROM sqlite_sequence WHERE name = 'changes'`).Scan(&last)
+		return errs.Database.Of(err)
+	}, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sqlite_sequence WHERE name = 'changes'`); err != nil {
 			return errs.Database.Wrap(err)
 		}
-		_, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence (name, seq) VALUES ('changes', ?)`, last+1)
+		_, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence (name, seq) VALUES ('changes', ?)`, last.Int64+1)
 		return errs.Database.Of(err)
 	})
 	s.wake()
