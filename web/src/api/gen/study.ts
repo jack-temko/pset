@@ -74,3 +74,36 @@ export interface Week {
    */
   byCourse: CourseMinutes[];
 }
+/**
+ * Day is one study day: it ends at four in the morning, so work past
+ * midnight counts for the evening it belongs to.
+ */
+export interface Day {
+  /**
+   * Date is the date it began on (YYYY-MM-DD).
+   */
+  date: string;
+  /**
+   * ByCourse is the minutes spent, the most first. Never null.
+   */
+  byCourse: CourseMinutes[];
+  /**
+   * Done is how many problems were marked done that day and still are.
+   */
+  done: number /* int */;
+  /**
+   * Left is how many problems were not done as the day ended (or now, for
+   * today), in assignments due on it or in the seven days after: one that
+   * was overdue by then is not counted. It is worked out
+   * from the assignments as they are now: one whose due date moved counts
+   * by its new date, and what was removed since is not counted.
+   */
+  left: number /* int */;
+}
+/**
+ * Days is study by day, for the heatmap and the small charts: oldest first,
+ * only the days with something in them. Never null.
+ */
+export interface Days {
+  days: Day[];
+}

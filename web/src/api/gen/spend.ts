@@ -66,6 +66,27 @@ export interface Totals {
   byCourse: CourseSpend[];
 }
 /**
+ * Day is what one study day's calls cost. A day ends at four in the morning
+ * (internal/day).
+ */
+export interface Day {
+  /**
+   * Date is the date it began on (YYYY-MM-DD).
+   */
+  date: string;
+  /**
+   * Cost is in US dollars, as the provider reported it.
+   */
+  cost: number /* float64 */;
+}
+/**
+ * Days is spend by day, oldest first, only the days with a call that cost
+ * something. Never null.
+ */
+export interface Days {
+  days: Day[];
+}
+/**
  * Spend is what a course, a material or a set cost in model calls, by
  * model, the most tokens first, and the sums. Its calls are those of the
  * thing's steps; a thing purged takes them with it.

@@ -18,6 +18,7 @@ import (
 	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/homework"
 	"github.com/jackt/pset/internal/runner"
+	"github.com/jackt/pset/internal/step"
 	"github.com/jackt/pset/internal/store"
 )
 
@@ -42,17 +43,25 @@ type question struct {
 	id, setID, courseID, text, label string
 	pin                              int
 	find                             bool
+	// boxedOn and boxes are the version the student boxed it on, and where;
+	// "" when they haven't.
+	boxedOn string
+	boxes   []Box
 }
 
 func (s *Service) loadQuestion(ctx context.Context, id string) (question, error) {
 	var q question
-	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT q.id, q.set_id, t.course_id, q.text, q.label, q.pin_page, q.find
+	var boxes string
+	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT q.id, q.set_id, t.course_id, q.text, q.label, q.pin_page, q.find, q.boxed_version_id, q.boxes
 		FROM questions q JOIN sets t ON t.id = q.set_id WHERE q.id = ?`, id).
-		Scan(&q.id, &q.setID, &q.courseID, &q.text, &q.label, &q.pin, &q.find)
-	if errors.Is(err, sql.ErrNoRows) {
+		Scan(&q.id, &q.setID, &q.courseID, &q.text, &q.label, &q.pin, &q.find, &q.boxedOn, &boxes)
+	switch {
+	case errors.Is(err, sql.ErrNoRows):
 		return q, errs.Gone.New("thing", "problem")
+	case err != nil:
+		return q, errs.Database.Wrap(err)
 	}
-	return q, errs.Database.Of(err)
+	return q, errs.Data.Of(json.Unmarshal([]byte(boxes), &q.boxes))
 }
 
 // found is a find as it is written.
@@ -73,11 +82,13 @@ func findInput(ctx context.Context, d *sql.DB, id string) (string, error) {
 	var text, label string
 	var pin int
 	var find bool
-	err := d.QueryRowContext(ctx, `SELECT text, label, pin_page, find FROM questions WHERE id = ?`, id).Scan(&text, &label, &pin, &find)
+	var boxedOn, boxes string
+	err := d.QueryRowContext(ctx, `SELECT text, label, pin_page, find, boxed_version_id, boxes FROM questions WHERE id = ?`, id).
+		Scan(&text, &label, &pin, &find, &boxedOn, &boxes)
 	if err != nil {
 		return "", errs.Database.Wrap(err)
 	}
-	raw, err := json.Marshal([]any{text, label, pin, find})
+	raw, err := json.Marshal([]any{text, label, pin, find, boxedOn, boxes})
 	return string(raw), errs.Data.Of(err)
 }
 
@@ -132,6 +143,14 @@ func (s *Service) lookUp(ctx context.Context, run *runner.Run) error {
 		// Written out by the student: its text is its statement, and a find
 		// from when it was looked up goes (its reading with it).
 		return run.Write(ctx, func(tx *sql.Tx) error { return dropFind(ctx, tx, q.id) })
+	}
+	if q.boxedOn != "" {
+		// The student drew where it is: read off their boxes.
+		f, err := s.readBoxes(ctx, run, q)
+		if err != nil {
+			return err
+		}
+		return run.Write(ctx, func(tx *sql.Tx) error { return writeFind(ctx, tx, q.id, f) })
 	}
 	if q.pin > 0 {
 		// The student said where it is: there, in the first textbook, or
@@ -268,13 +287,16 @@ func scanIDs(rows *sql.Rows) ([]string, error) {
 // searched for in each. The page the student pointed to is in the first.
 func (s *Service) inTextbooks(ctx context.Context, run *runner.Run, q question) (found, bool, error) {
 	ids, err := s.textbooks(ctx, q)
-	if err != nil || len(ids) == 0 {
+	if err != nil {
 		return found{}, false, err
+	}
+	if len(ids) == 0 {
+		return found{}, false, s.unshelved(ctx, q)
 	}
 	// A textbook still being read in has pages and search on the way: look
 	// once it is read, rather than call it not there. One whose import
 	// failed is looked in as it is.
-	if busy, err := s.reading(ctx, ids); err != nil || busy {
+	if busy, err := s.reading(ctx, ids, ""); err != nil || busy {
 		if err == nil {
 			err = runner.Later(readingWait, "Waiting for the textbook to be read in")
 		}
@@ -304,6 +326,10 @@ func (s *Service) inTextbooks(ctx context.Context, run *runner.Run, q question) 
 		placed = placed || homework.Placeable(b, p.Text)
 	}
 	if !placed {
+		// Before anything is spent: the book it is in may be one just added.
+		if err := s.unshelved(ctx, q); err != nil {
+			return found{}, false, err
+		}
 		run.Activity("Reading the reference")
 		rewrite, err := homework.RewriteReference(ctx, m, books[0], p)
 		if err != nil {
@@ -332,6 +358,29 @@ func (s *Service) inTextbooks(ctx context.Context, run *runner.Run, q question) 
 	return found{}, false, last
 }
 
+// unshelved is Later while a material of the course is being read in that
+// may turn out a textbook: a new one is only known to be when its
+// numbering is read, and a problem added right after it would otherwise be
+// called not found, for good. One the student shelved is what they said.
+func (s *Service) unshelved(ctx context.Context, q question) error {
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT v.id FROM materials m JOIN versions v ON v.id = m.version_id
+		WHERE m.course_id = ? AND m.removed_at = '' AND m.textbook_set = 0 AND v.textbook = 0
+		AND NOT EXISTS (SELECT 1 FROM sets t WHERE t.sheet_id = m.id)`, q.courseID)
+	if err != nil {
+		return errs.Database.Wrap(err)
+	}
+	ids, err := scanIDs(rows)
+	if err != nil {
+		return err
+	}
+	// Making it searchable comes after its numbering, and says nothing of it.
+	busy, err := s.reading(ctx, ids, step.NameSearch)
+	if err == nil && busy {
+		err = runner.Later(readingWait, "Waiting for the course's materials to be read in")
+	}
+	return err
+}
+
 // readingWait and findingWait are how long a find waits before looking
 // again while a textbook is read in, or an earlier problem it names is
 // found.
@@ -354,18 +403,19 @@ const stepsUnder = `(state IN ('running', 'retrying') OR (state = 'waiting' AND 
 // reading says whether any of these versions is still being read in: a
 // step of its import running, due again, waiting its turn or waiting for the
 // model. One whose import failed, or waits on anything else, is looked in as
-// it is, so a find never waits on what may never come.
-func (s *Service) reading(ctx context.Context, versionIDs []string) (bool, error) {
+// it is, so a find never waits on what may never come. but is a step that
+// does not count, or "".
+func (s *Service) reading(ctx context.Context, versionIDs []string, but step.Name) (bool, error) {
 	ids, err := json.Marshal(versionIDs)
 	if err != nil {
 		return false, errs.Data.Wrap(err)
 	}
 	var n int
-	err = s.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM json_each(?) j
+	err = s.c.Store.DB.QueryRowContext(ctx, `SELECT count(*) FROM json_each(?1) j
 		WHERE NOT EXISTS (SELECT 1 FROM steps WHERE subject_kind = 'version' AND subject_id = j.value
-			AND (state = 'failed' OR (incident_id != '' AND NOT `+onModel+`)))
+			AND name != ?2 AND (state = 'failed' OR (incident_id != '' AND NOT `+onModel+`)))
 		AND EXISTS (SELECT 1 FROM steps WHERE subject_kind = 'version' AND subject_id = j.value
-			AND state IN ('waiting', 'running', 'retrying'))`, string(ids)).Scan(&n)
+			AND name != ?2 AND state IN ('waiting', 'running', 'retrying'))`, string(ids), but).Scan(&n)
 	return n > 0, errs.Database.Of(err)
 }
 
@@ -465,14 +515,17 @@ func (s *Service) earlierBySet(ctx context.Context, q question) (found, bool, er
 }
 
 // earlierByLabel is an earlier set's problem with the question's label,
-// newest set first: "3.12" that no textbook had is last week's 3.12.
+// newest set first: "3.12" that no textbook had is last week's 3.12. A
+// problem the student boxed has no label of its own, so goes by its find's.
 func (s *Service) earlierByLabel(ctx context.Context, q question) (found, bool, error) {
 	if q.label == "" {
 		return found{}, false, nil
 	}
 	var id string
 	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT o.id FROM questions o JOIN sets t ON t.id = o.set_id
-		WHERE t.course_id = ? AND o.label = ? AND o.removed_at = '' AND t.removed_at = '' AND `+setBefore("t", "?")+`
+		WHERE t.course_id = ? AND ? = CASE WHEN o.boxed_version_id != '' AND o.label = ''
+			THEN (SELECT f.label FROM finds f WHERE f.question_id = o.id AND f.removed_at = '') ELSE o.label END
+			AND o.removed_at = '' AND t.removed_at = '' AND `+setBefore("t", "?")+`
 		ORDER BY t.created_at DESC, t.id DESC, o.position LIMIT 1`, q.courseID, q.label, q.setID).Scan(&id)
 	switch {
 	case errors.Is(err, sql.ErrNoRows):

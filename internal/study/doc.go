@@ -7,6 +7,7 @@
 //
 //	POST /api/time            a stretch, or its latest end
 //	GET  /api/time?since=     the week since then
+//	GET  /api/time/days?since=&tz=&courseId=   study by day
 //	time.clear                the action that forgets all time spent
 //
 // Questions and sets worked come with track 5, from the work.

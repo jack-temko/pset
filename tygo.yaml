@@ -230,6 +230,11 @@ packages:
     enum_style: union
     output_path: web/src/api/gen/study.ts
     frontmatter: '// Generated from internal/study/wire.go by tygo. Do not edit.'
+  - path: github.com/jackt/pset/internal/remember
+    include_files: [wire.go]
+    enum_style: union
+    output_path: web/src/api/gen/remember.ts
+    frontmatter: '// Generated from internal/remember/wire.go by tygo. Do not edit.'
   - path: github.com/jackt/pset/internal/spend
     include_files: [wire.go]
     enum_style: union
