@@ -28,8 +28,9 @@ export const filtered = (
   page: string,
   by: { course?: string; state?: string },
 ) => {
-  const s = new URLSearchParams(
-    Object.entries(by).filter((e): e is [string, string] => e[1] !== undefined),
-  ).toString();
+  const p = new URLSearchParams();
+  if (by.course !== undefined) p.set('course', by.course);
+  if (by.state !== undefined) p.set('state', by.state);
+  const s = p.toString();
   return s === '' ? page : `${page}?${s}`;
 };

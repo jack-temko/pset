@@ -25,6 +25,7 @@ function NewCourse({
   return (
     <ListRow
       title=""
+      wrap
       titleField={
         <TextField
           label="Course name"

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { innerHref } from './frame';
+import { innerHref } from './inner-href';
 
 const click = (html: string, over: Partial<MouseEvent> = {}) => {
   const box = document.createElement('div');

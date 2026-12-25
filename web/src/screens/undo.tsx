@@ -10,7 +10,9 @@ import { courseHref } from './hrefs';
 /** Where Show goes for a kind of thing, once its screen is on the new
  *  backend. A kind with no page yet has no Show. */
 const pageOf = (u: Undone): string | undefined => {
-  if (u.id === undefined) return undefined;
+  // Undoing an add takes the thing away: there is nothing to show.
+  if (u.id === undefined || u.entry?.endsWith('.add') === true)
+    return undefined;
   switch (u.kind) {
     case 'course':
       return courseHref(u.id);
