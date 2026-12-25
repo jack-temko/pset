@@ -99,6 +99,9 @@ func Strip(ctx context.Context, d *sql.DB) ([]string, error) {
 		`UPDATE turns SET version_id = '' WHERE version_id IN (SELECT v.id FROM versions v JOIN materials m ON m.id = v.material_id WHERE m.removed_at != '')`,
 		// Memories are said again where they were saved.
 		`UPDATE turns SET remembered = '[]', tools = (SELECT json_group_array(json(value)) FROM json_each(turns.tools) WHERE json_extract(value, '$.tool') != 'remember')`,
+		// A question about a problem quotes it.
+		`UPDATE turns SET about = 'null' WHERE json_extract(about, '$.questionId') != '' AND json_extract(about, '$.questionId') NOT IN (
+			SELECT q.id FROM questions q JOIN sets t ON t.id = q.set_id WHERE q.removed_at = '' AND t.removed_at = '')`,
 		`UPDATE documents SET rounds = '[]', state = iif(state = 'writing', 'stopped', state)`,
 		`UPDATE places SET value = '{}'`,
 		`UPDATE incidents SET state = 'dismissed', resolved_at = '` + longAgo + `'`,
@@ -349,10 +352,15 @@ func Check(ctx context.Context, d *sql.DB, dir, file string, secrets []string) e
 		}
 	}
 	for q, what := range map[string]string{
-		`SELECT count(*) FROM steps WHERE state NOT IN (` + settled + `) OR incident_id != ''`: "steps would run by themselves, or wait on something",
-		`SELECT count(*) FROM images WHERE turn_id IS NULL`:                                    "pictures were never sent",
-		`SELECT count(*) FROM turns WHERE remembered != '[]'`:                                  "answers hold memories",
-		`SELECT count(*) FROM documents WHERE rounds != '[]'`:                                  "documents hold a writing's notes",
+		`SELECT count(*) FROM steps WHERE state NOT IN (` + settled + `) OR incident_id != ''`:                "steps would run by themselves, or wait on something",
+		`SELECT count(*) FROM images WHERE turn_id IS NULL`:                                                   "pictures were never sent",
+		`SELECT count(*) FROM turns WHERE remembered != '[]'`:                                                 "answers hold memories",
+		`SELECT count(*) FROM turns, json_each(turns.tools) WHERE json_extract(value, '$.tool') = 'remember'`: "tool lines hold memories",
+		`SELECT count(*) FROM materials m WHERE m.removed_at != ''
+			AND NOT EXISTS (SELECT 1 FROM versions v JOIN finds f ON f.version_id = v.id WHERE v.material_id = m.id)
+			AND NOT EXISTS (SELECT 1 FROM versions v JOIN questions q ON q.boxed_version_id = v.id WHERE v.material_id = m.id)
+			AND NOT EXISTS (SELECT 1 FROM sets t WHERE t.sheet_id = m.id)`: "removed materials are still there, used by nothing kept",
+		`SELECT count(*) FROM documents WHERE rounds != '[]'`: "documents hold a writing's notes",
 	} {
 		if err := none(q, what); err != nil {
 			return err

@@ -110,6 +110,7 @@ func TestStripKeepsTheSampleAndDropsTheRest(t *testing.T) {
 	const mark = "dropped0marker"
 	exec(t, d, `UPDATE turns SET version_id = 'v2', remembered = json_array(json_object('text', ?1)),
 		tools = json_array(json_object('tool', 'remember', 'label', ?1), json_object('tool', 'search', 'label', 'Searched')) WHERE id = 't6'`, mark)
+	exec(t, d, `UPDATE turns SET about = json_object('questionId', 'q1', 'text', ?) WHERE id = 't5'`, mark)
 	exec(t, d, `UPDATE documents SET state = 'writing', rounds = json_array(?) WHERE id = 'd-t6'`, mark)
 	exec(t, d, `UPDATE questions SET text = ? WHERE id IN ('q1', 'q2')`, mark)
 	exec(t, d, `UPDATE questions SET removed_at = '2026-05-01T00:00:00.000000000Z' WHERE id = 'q2'`)
