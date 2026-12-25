@@ -154,8 +154,8 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `study.bad_times` | Say when the stretch started and ended, as RFC 3339 times. |  |  |  | field | study |
 | `study.not_homework` | Only homework time is for a question. |  |  |  | field | study |
 | `study.unknown_kind` | There's no activity called {kind}. |  |  |  | field | study |
-| `turn.image_too_large` | That picture is too large. |  | Send one under 20 MB and 50 megapixels. |  | field | turn |
-| `turn.not_an_image` | That isn't a picture PSet can read. |  | Send a PNG, JPEG, GIF or WebP. |  | field | turn |
+| `turn.image_too_large` | That picture is too large: send one under 20 MB and 50 megapixels. |  |  |  | field | turn |
+| `turn.not_an_image` | PSet can't read that as a picture: send a PNG, JPEG, GIF or WebP. |  |  |  | field | turn |
 | `turn.still_answering` | Ask is still answering. | It answers one question at a time in a course. | Stop it, or wait until it is done. |  | inline | turn |
 | `turn.too_many_images` | Send {max} pictures at most with a question. |  |  |  | field | turn |
 | `update.already_installing` | An update is already being installed. | Another request started it a moment ago. | Wait for PSet to restart. |  | inline | update |

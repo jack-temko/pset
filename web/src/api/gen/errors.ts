@@ -1258,15 +1258,13 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     owner: "study",
   },
   "turn.image_too_large": {
-    what: "That picture is too large.",
-    fix: "Send one under 20 MB and 50 megapixels.",
+    what: "That picture is too large: send one under 20 MB and 50 megapixels.",
     scope: "field",
     status: 422,
     owner: "turn",
   },
   "turn.not_an_image": {
-    what: "That isn't a picture PSet can read.",
-    fix: "Send a PNG, JPEG, GIF or WebP.",
+    what: "PSet can't read that as a picture: send a PNG, JPEG, GIF or WebP.",
     scope: "field",
     status: 422,
     owner: "turn",

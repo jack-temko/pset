@@ -26,15 +26,13 @@ var (
 	notAnImage = errs.Define(errs.Entry{
 		ID:    "turn.not_an_image",
 		Kind:  errs.KindYourInput,
-		What:  "That isn't a picture PSet can read.",
-		Fix:   "Send a PNG, JPEG, GIF or WebP.",
+		What:  "PSet can't read that as a picture: send a PNG, JPEG, GIF or WebP.",
 		Scope: errs.ScopeField,
 	})
 	imageTooLarge = errs.Define(errs.Entry{
 		ID:    "turn.image_too_large",
 		Kind:  errs.KindYourInput,
-		What:  "That picture is too large.",
-		Fix:   "Send one under 20 MB and 50 megapixels.",
+		What:  "That picture is too large: send one under 20 MB and 50 megapixels.",
 		Scope: errs.ScopeField,
 	})
 )
