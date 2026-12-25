@@ -27,8 +27,8 @@ const SECTIONS = [
 const DEEPER = ['Review', 'A closer look', 'Special cases'];
 
 /** A contents tree: chapters, sections, and a third level that folds. */
-function contents(chapters: number, long?: boolean): Section[] {
-  let page = 1;
+function contents(chapters: number, front: number, long?: boolean): Section[] {
+  let page = front + 1;
   return CHAPTERS.slice(0, chapters).map((c, i) => {
     const start = page;
     const sections = SECTIONS.map((s, j): Section => {
@@ -59,20 +59,18 @@ function contents(chapters: number, long?: boolean): Section[] {
  *  front matter), so PDF page 3 is "PDF 3" and printed page 112 is PDF 124. */
 export const GRIFFITHS: Book = {
   pdfPages: 652,
-  firstPdf: 13,
-  printedPages: 640,
+  runs: [{ from: 1, offset: 12 }],
   aspect: 8.5 / 11,
-  contents: contents(12),
+  contents: contents(12, 12),
 };
 
 /** A short document: lecture notes or a lab manual. */
 export function shortBook(printed: number): Book {
   return {
     pdfPages: printed + 2,
-    firstPdf: 3,
-    printedPages: printed,
+    runs: [{ from: 1, offset: 2 }],
     aspect: 8.5 / 11,
-    contents: contents(3).map((c) => ({
+    contents: contents(3, 2).map((c) => ({
       ...c,
       sections: c.sections?.slice(0, 3),
     })),
@@ -82,10 +80,9 @@ export function shortBook(printed: number): Book {
 /** The worst book: three thousand pages and long titles in the contents. */
 export const HUGE: Book = {
   pdfPages: 3040,
-  firstPdf: 41,
-  printedPages: 3000,
+  runs: [{ from: 1, offset: 40 }],
   aspect: 8.5 / 11,
-  contents: contents(12, true),
+  contents: contents(12, 40, true),
 };
 
 export const NAME = 'Griffiths';

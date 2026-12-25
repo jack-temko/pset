@@ -6,16 +6,12 @@ import type { Section } from './types';
 /** The page pill's height and gap, at the foot of the pane (64px, pb-16). */
 const PILL_ROOM = 64;
 
-/** The deepest section that starts on or before a printed page. */
-function currentOf(
-  tree: readonly Section[],
-  printed: number | undefined,
-): readonly Section[] {
-  if (printed === undefined) return [];
+/** The deepest section that starts on or before a page. */
+function currentOf(tree: readonly Section[], pdf: number): readonly Section[] {
   let found: Section[] = [];
   const walk = (list: readonly Section[], path: Section[]) => {
     for (const s of list) {
-      if (s.page > printed) return;
+      if (s.page > pdf) return;
       found = [...path, s];
       if (s.sections) walk(s.sections, found);
     }
@@ -31,19 +27,22 @@ function currentOf(
 export function Contents({
   name,
   tree,
-  printed,
+  pdf,
+  numberOf,
   beside,
   onPick,
 }: {
   name: string;
   tree: readonly Section[];
-  /** The printed page the student is on, if it has one. */
-  printed: number | undefined;
+  /** The PDF page the student is on. */
+  pdf: number;
+  /** What is printed on a page, if anything. */
+  numberOf: (pdf: number) => number | undefined;
   /** Beside the pages (a column that stays open) rather than over them. */
   beside: boolean;
   onPick: (page: number) => void;
 }) {
-  const here = currentOf(tree, printed);
+  const here = currentOf(tree, pdf);
   const [open, setOpen] = useState<ReadonlySet<Section>>(
     () => new Set(here.length > 2 ? [here[1]] : []),
   );
@@ -51,11 +50,11 @@ export function Contents({
    *  one you are in is marked in its place. */
   const [picked, setPicked] = useState<{
     section: Section;
-    from: number | undefined;
+    from: number;
   }>();
   // A picked row is marked at once; the page's own answer takes over when the
   // page you are on changes.
-  const held = picked && picked.from === printed ? picked.section : undefined;
+  const held = picked && picked.from === pdf ? picked.section : undefined;
   const marked =
     held ??
     (here.length > 2 && open.has(here[1])
@@ -122,14 +121,14 @@ export function Contents({
             type="button"
             aria-current={isMarked ? 'location' : undefined}
             onClick={() => {
-              setPicked({ section: s, from: printed });
+              setPicked({ section: s, from: pdf });
               onPick(s.page);
             }}
             className={`ds-small flex min-h-8 min-w-0 flex-1 items-start justify-between gap-3 py-1 pr-3 text-left outline-none! ${level === 0 ? 'font-medium' : ''} ${isMarked ? 'font-medium text-(--ds-accent)' : ''}`}
           >
             <span className="min-w-0 [overflow-wrap:anywhere]">{s.title}</span>
             <span className="ds-tabular shrink-0 text-(--ds-fg-muted)">
-              {s.page}
+              {numberOf(s.page) ?? ''}
             </span>
           </button>
         </div>

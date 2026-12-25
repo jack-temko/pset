@@ -180,6 +180,11 @@ export default defineSpec({
   ],
   inputs: [
     {
+      name: 'image',
+      does: 'Where a page’s picture is; without it the sample’s pages are drawn.',
+    },
+    { name: 'failure', does: 'Why the book could not be read.' },
+    {
       name: 'loading',
       does: 'Draws its quiet form: the top line and the page area, empty.',
     },
@@ -270,6 +275,14 @@ export default defineSpec({
   },
   log: 'web/src/units/material/log.md',
   decisions: [
+    {
+      id: 'material-d23',
+      decision:
+        'Every page travels as its PDF page; the number printed on it is only shown and typed. Contents, links, tabs and boxes all hold PDF pages.',
+      why: 'A scan can lose a page or have none numbered, so a printed number can’t always name one. The server and the old app already do this.',
+      beat: 'Printed pages everywhere, which only fits a book with one run',
+      date: '2026-12-25',
+    },
     {
       id: 'material-d1',
       decision: 'Pages are one continuous scroll, fitted to the side’s width.',

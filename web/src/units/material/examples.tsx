@@ -36,7 +36,7 @@ function Demo(props: Partial<MaterialProps>) {
           book={sample.GRIFFITHS}
           tabId="demo"
           memory={memory}
-          page={112}
+          page={124}
           {...props}
           boxing={boxing}
           flash={props.flash && { ...props.flash, n: flashN }}
@@ -95,12 +95,12 @@ export default defineExamples(spec, Material, {
     contents: () => <Demo startContents besideAt={Infinity} />,
     'contents-beside': () => <Demo startContents besideAt={0} />,
     'go-to-page': () => <Demo startGoTo={{ text: '2' }} />,
-    flash: () => <Demo flash={{ page: 112, box: BOX, n: 1 }} />,
+    flash: () => <Demo flash={{ page: 124, box: BOX, n: 1 }} />,
     unnumbered: () => <Demo page={undefined} startPdf={3} />,
-    boxing: () => <Demo boxing={{ label: '4.62', page: 112 }} />,
+    boxing: () => <Demo boxing={{ label: '4.62', page: 124 }} />,
     'boxing-drawn': () => (
       <Demo
-        boxing={{ label: '4.62', page: 112 }}
+        boxing={{ label: '4.62', page: 124 }}
         startBoxes={[{ pdf: 124, ...BOX }]}
       />
     ),
@@ -113,7 +113,7 @@ export default defineExamples(spec, Material, {
     <Demo
       name={sample.LONG_NAME}
       book={sample.HUGE}
-      page={1700}
+      page={1740}
       startContents
       besideAt={Infinity}
     />

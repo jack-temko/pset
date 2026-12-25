@@ -1,18 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Ask } from '@/units/ask';
 import { SampleAsk } from '@/units/ask/chat';
 import { HISTORY } from '@/units/ask/sample';
-import { Divider } from '@/units/divider';
 import type { MenuGroup } from '@/units/menu';
 import { Material } from '@/units/material';
 import { pageMemory as materialMemory } from '@/units/material/memory';
 import { bookOf, boxOfProblem } from '@/units/material/sample';
-import { printedOf, type Box } from '@/units/material/types';
-import { DropFill, Side } from '@/units/side';
-import { type TabAction } from '@/units/tabs';
-import { endDrag, useDraggedTab } from '@/units/tabs/drag';
-import { TopBar } from '@/units/top-bar';
+import { pdfOf, type Box } from '@/units/material/types';
 import { Work, type Marks } from '@/units/work';
 import { pageMemory } from '@/units/work/memory';
 import type { WorkSet } from '@/units/work/sets';
@@ -27,12 +22,11 @@ import {
   type CourseSet,
 } from './course';
 import * as m from './model';
+import { Shell } from './shell';
 
-/** The least width of a side; the divider stops here (workspace-d3). */
-export const SIDE_MIN = 360;
+export { SIDE_MIN } from './shell';
 
 const SIDES = [0, 1] as const;
-const NAMES = ['Left side', 'Right side'] as const;
 
 /** What a side's + menu offers (workspace-d10): the course's materials, its
  *  other sets, and Ask. */
@@ -66,64 +60,6 @@ function pick(id: string): m.Spec {
   return k === 'm' ? { kind: 'material', ref, page: 1 } : { kind: 'set', ref };
 }
 
-/** Whether a tab is the only one of the only side open. */
-const onlyTab = (st: m.State, id: string) =>
-  st.sides[0].length + st.sides[1].length === 1 && m.find(st, id) !== undefined;
-
-/** The height of a side's tab row, which the split zones leave alone. */
-const TAB_ROW = 45;
-
-/** VS Code's thirds (workspace-d14): while a tab is dragged over the one open
- *  side's pane, its outer left third shows the fill over the left half and its
- *  outer right third over the right half; the middle third shows nothing and
- *  takes no drop. The tab row below it is left to its own insertion bar. */
-function SplitZones({
-  row,
-  onDrop,
-}: {
-  row: React.RefObject<HTMLDivElement | null>;
-  onDrop: (edge: m.Side) => void;
-}) {
-  const [zone, setZone] = useState<m.Side | null>(null);
-  const at = (x: number): m.Side | null => {
-    const r = row.current?.getBoundingClientRect();
-    if (!r) return null;
-    const f = (x - r.left) / r.width;
-    return f < 1 / 3 ? 0 : f > 2 / 3 ? 1 : null;
-  };
-  return (
-    <>
-      <div
-        onDragOver={(e) => {
-          const z = at(e.clientX);
-          setZone(z);
-          if (z !== null) e.preventDefault();
-        }}
-        onDragLeave={(e) => {
-          if (!e.currentTarget.contains(e.relatedTarget as Node | null))
-            setZone(null);
-        }}
-        onDrop={(e) => {
-          const z = at(e.clientX);
-          setZone(null);
-          if (z === null) return;
-          e.preventDefault();
-          onDrop(z);
-        }}
-        style={{ top: TAB_ROW }}
-        className="absolute inset-x-0 bottom-0 z-20"
-      />
-      {zone !== null && (
-        <div
-          className={`pointer-events-none absolute inset-y-0 z-10 w-1/2 ${zone === 0 ? 'left-0' : 'right-0'}`}
-        >
-          <DropFill />
-        </div>
-      )}
-    </>
-  );
-}
-
 /** The workspace (S5 to S9, W1 to W15): the top bar with the path, then two
  *  sides under it, each with its own tabs, split by a divider. Everything open
  *  is one `State` (the address would hold it); it reads sample data until the
@@ -151,7 +87,6 @@ export function Workspace({
   settingsHref?: string;
 }) {
   const [st, setState] = useState(initial);
-  const row = useRef<HTMLDivElement>(null);
   /** Where the student was in each set (S8) and what they marked: both outlive
    *  the pane, which is closed and rebuilt as tabs switch and move. */
   const [memory] = useState(pageMemory);
@@ -183,27 +118,10 @@ export function Workspace({
       clearTimeout(t);
     };
   }, [flashN]);
-  const dragged = useDraggedTab();
   const apply = (f: (s: m.State) => m.State) => {
     const next = f(st);
     setState(next);
     onChange?.(next);
-  };
-
-  const folded = m.foldedSide(st);
-  const empty = st.sides[0].length === 0 && st.sides[1].length === 0;
-  const shown = empty
-    ? [0 as const]
-    : SIDES.filter((s) => s !== folded && st.sides[s].length > 0);
-  const both = shown.length === 2;
-
-  const move = (x: number) => {
-    const r = row.current?.getBoundingClientRect();
-    if (!r) return;
-    const lo = SIDE_MIN;
-    const hi = r.width - SIDE_MIN - 1;
-    const px = Math.max(lo, Math.min(x - r.left, Math.max(lo, hi)));
-    apply((s) => m.setSplit(s, px / r.width));
   };
 
   const showingSet = m.showing(st).find((t) => t.kind === 'set');
@@ -232,13 +150,14 @@ export function Workspace({
   const startBoxing = (side: m.Side, set: CourseSet, problem: string) => {
     const p = set.problems.find((x) => x.id === problem);
     if (!p) return;
-    const tab = showMaterial(side, set.material, p.page);
+    const page = pdfOf(bookOf(set.material), p.page);
+    const tab = showMaterial(side, set.material, page);
     if (tab)
       setBoxing({
         tab,
         problem,
         label: p.label,
-        page: p.page,
+        page,
         boxes: drawn[problem] ?? [],
       });
   };
@@ -246,7 +165,6 @@ export function Workspace({
   /** What the material flashes for a page link: the box the student drew for
    *  the problem (the first one, if several), else the sample's. */
   const flashOf = (
-    ref: string,
     page: number,
     shown: { problem: string; n: number },
     boxes: readonly Box[] | undefined,
@@ -254,16 +172,14 @@ export function Workspace({
     const first = boxes?.[0];
     return first
       ? {
-          page: printedOf(bookOf(ref), first.pdf) ?? page,
+          page: first.pdf,
           box: first,
           n: shown.n,
         }
       : { page, box: boxOfProblem(shown.problem), n: shown.n };
   };
 
-  const body = (side: m.Side) => {
-    const tab = m.openTab(st, side);
-    if (!tab) return null;
+  const body = (side: m.Side, tab: m.Tab) => {
     const wait = side === 0 ? loading?.left : loading?.right;
     if (tab.kind === 'set') {
       const set = setOf(course, tab.ref);
@@ -285,7 +201,11 @@ export function Workspace({
               setMarks((all) => ({ ...all, [set.id]: next }));
             }}
             onOpenPage={(page, problem) => {
-              const tab = showMaterial(side, set.material, page);
+              const tab = showMaterial(
+                side,
+                set.material,
+                pdfOf(bookOf(set.material), page),
+              );
               if (tab)
                 setBox((b) => ({
                   tab,
@@ -330,7 +250,11 @@ export function Workspace({
           page={tab.page ?? 1}
           flash={
             shown && problem
-              ? flashOf(tab.ref, problem.page, shown, drawn[shown.problem])
+              ? flashOf(
+                  pdfOf(bookOf(tab.ref), problem.page),
+                  shown,
+                  drawn[shown.problem],
+                )
               : undefined
           }
           boxing={
@@ -364,100 +288,25 @@ export function Workspace({
         about={aboutOf(course, tab.problem)}
         focusBox={tab.problem !== undefined}
         onPage={(ref, page) => {
-          showMaterial(side, ref, page);
+          showMaterial(side, ref, pdfOf(bookOf(ref), page));
         }}
       />
     );
   };
 
-  const sideView = (side: m.Side) => (
-    <Side
-      key={side}
-      label={NAMES[side]}
-      tabs={st.sides[side].map((t) => ({
-        id: t.id,
-        ...tabLabel(course, t),
-      }))}
-      open={st.open[side]}
+  return (
+    <Shell
+      state={st}
+      onState={apply}
+      path={path}
+      labelOf={(t) => tabLabel(course, t)}
       add={offer(course, st)}
-      body={
-        empty ? (
-          <p className="ds-small p-6 text-(--ds-fg-muted)">
-            Nothing is open. Use + to open a set, a material or Ask.
-          </p>
-        ) : (
-          body(side)
-        )
-      }
-      onOpen={(id) => {
-        apply((s) => m.select(s, id));
-      }}
-      onClose={(id) => {
-        apply((s) => m.close(s, id));
-      }}
-      onAdd={(id) => {
+      onAdd={(side, id) => {
         apply((s) => m.add(s, side, pick(id)));
       }}
-      onAction={(id, action: TabAction) => {
-        apply((s) =>
-          action === 'move'
-            ? m.move(s, id, m.other(side), undefined)
-            : action === 'swap'
-              ? m.swap(s)
-              : action === 'close'
-                ? m.close(s, id)
-                : m.closeOthers(s, id),
-        );
-      }}
-      onDropTab={(id, before) => {
-        apply((s) => m.move(s, id, side, before));
-      }}
+      body={body}
+      homeHref={homeHref}
+      settingsHref={settingsHref}
     />
-  );
-
-  return (
-    <div className="flex h-full min-w-0 flex-col bg-(--ds-bg)">
-      <TopBar
-        homeHref={homeHref}
-        path={path}
-        settingsHref={settingsHref}
-        edge="workspace"
-      />
-      <div ref={row} className="relative flex min-h-0 flex-1">
-        {shown.map((side, i) => (
-          <div
-            key={side}
-            className="flex min-w-0"
-            style={
-              both
-                ? {
-                    flex: `${String(side === 0 ? st.split : 1 - st.split)} 1 0`,
-                    minWidth: SIDE_MIN,
-                  }
-                : { flex: '1 1 0' }
-            }
-          >
-            {i === 1 && (
-              <Divider
-                onMove={move}
-                onReset={() => {
-                  apply((s) => m.setSplit(s, 0.5));
-                }}
-              />
-            )}
-            <div className="min-w-0 flex-1">{sideView(side)}</div>
-          </div>
-        ))}
-        {dragged && folded !== undefined && !onlyTab(st, dragged) && (
-          <SplitZones
-            row={row}
-            onDrop={(edge) => {
-              apply((s) => m.splitOpen(s, dragged, edge));
-              endDrag();
-            }}
-          />
-        )}
-      </div>
-    </div>
   );
 }

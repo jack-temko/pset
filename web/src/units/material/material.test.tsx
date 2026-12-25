@@ -57,7 +57,7 @@ describe('Material', () => {
   const base = { name: 'Griffiths', book: GRIFFITHS, tabId: 't' } as const;
 
   it('shows the printed page, and PDF 3 on an unnumbered one', () => {
-    const a = render(<Material {...base} memory={pageMemory()} page={112} />);
+    const a = render(<Material {...base} memory={pageMemory()} page={124} />);
     expect(a.querySelector('input')?.value).toBe('112');
     expect(a.textContent).toContain('/ 640');
     const b = render(<Material {...base} memory={pageMemory()} startPdf={3} />);
@@ -76,7 +76,7 @@ describe('Material', () => {
         <Material
           {...base}
           memory={pageMemory()}
-          page={112}
+          page={124}
           onPage={(p) => fired.push(p)}
         />,
       );
@@ -104,7 +104,7 @@ describe('Material', () => {
       <Material
         {...base}
         memory={pageMemory()}
-        page={112}
+        page={124}
         boxing={{ label: '4.62' }}
         onCancel={cancel}
       />,
@@ -119,7 +119,7 @@ describe('Material', () => {
       <Material
         {...base}
         memory={pageMemory()}
-        page={112}
+        page={124}
         boxing={{ label: '4.62' }}
         startBoxes={[{ pdf: 124, x: 0.1, y: 0.1, w: 0.3, h: 0.1 }]}
       />,
@@ -129,7 +129,7 @@ describe('Material', () => {
 
   it('opens Contents over the pages and closes it on Escape', () => {
     const el = render(
-      <Material {...base} memory={pageMemory()} page={112} startContents />,
+      <Material {...base} memory={pageMemory()} page={124} startContents />,
     );
     expect(el.querySelector('[data-contents]')).not.toBeNull();
     act(() => {
@@ -140,10 +140,10 @@ describe('Material', () => {
 
   it('remembers the place per tab', () => {
     const memory = pageMemory();
-    render(<Material {...base} tabId="a" memory={memory} page={112} />);
-    render(<Material {...base} tabId="b" memory={memory} page={45} />);
-    expect(memory.get('a')?.page).toBe(112);
-    expect(memory.get('b')?.page).toBe(45);
+    render(<Material {...base} tabId="a" memory={memory} page={124} />);
+    render(<Material {...base} tabId="b" memory={memory} page={57} />);
+    expect(memory.get('a')?.page).toBe(124);
+    expect(memory.get('b')?.page).toBe(57);
     expect(memory.get('a')?.zoom).toBe(1);
   });
 
