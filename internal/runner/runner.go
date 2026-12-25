@@ -316,14 +316,17 @@ func (r *Runner) Ask(ctx context.Context, tx *sql.Tx, kind change.Resource, id s
 
 // Changed is called after a subject's inputs changed and committed (a note
 // edited, a reading corrected): every done step whose inputs no longer hash
-// the same goes out of date, or runs again if it is eager.
+// the same goes out of date, or runs again if it is eager. So does a failed
+// one, its failure resolved as Try again resolves it: what it failed on
+// changed (a problem not found, its reference corrected). A step waiting on
+// the student (a key) stays waiting: its cause is not its inputs.
 func (r *Runner) Changed(ctx context.Context, kind change.Resource, id string) error {
 	type done struct {
-		id, hash string
-		h        *Handler
+		id, hash, state, incident string
+		h                         *Handler
 	}
-	rows, err := r.store.DB.QueryContext(ctx, `SELECT id, name, input_hash FROM steps
-		WHERE subject_kind = ? AND subject_id = ? AND state = 'done' ORDER BY position`, kind, id)
+	rows, err := r.store.DB.QueryContext(ctx, `SELECT id, name, input_hash, state, incident_id FROM steps
+		WHERE subject_kind = ? AND subject_id = ? AND state IN ('done', 'failed') ORDER BY position`, kind, id)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
@@ -331,7 +334,7 @@ func (r *Runner) Changed(ctx context.Context, kind change.Resource, id string) e
 	for rows.Next() {
 		var d done
 		var name string
-		if err := rows.Scan(&d.id, &name, &d.hash); err != nil {
+		if err := rows.Scan(&d.id, &name, &d.hash, &d.state, &d.incident); err != nil {
 			cleanup.Close(rows)
 			return errs.Database.Wrap(err)
 		}
@@ -363,7 +366,17 @@ func (r *Runner) Changed(ctx context.Context, kind change.Resource, id string) e
 			if d.h.Lazy {
 				state = step.StateOutOfDate
 			}
-			if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = ?, attempts = 0 WHERE id = ? AND state = 'done'`, state, d.id); err != nil {
+			res, err := tx.ExecContext(ctx, `UPDATE steps SET state = ?, attempts = 0, incident_id = '', retry_at = ''
+				WHERE id = ? AND state = ?`, state, d.id, d.state)
+			if err != nil {
+				return errs.Database.Wrap(err)
+			}
+			if n, err := res.RowsAffected(); err != nil || n == 0 || d.incident == "" {
+				// Moved on since it was read (a Try again), or no failure.
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE incidents SET state = 'tried_again', resolved_at = ?
+				WHERE id = ? AND state = 'open' AND kind != 'waiting_on_you'`, db.Now(), d.incident); err != nil {
 				return errs.Database.Wrap(err)
 			}
 		}
@@ -695,6 +708,12 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 	var werr error
 	switch {
 	case err == nil:
+		// What read this step's last output goes back to waiting (or out of
+		// date) before this one is done: a step after both would otherwise
+		// see them done and start, one of them made from what is gone.
+		if err := r.Changed(ctx, run.Kind, run.SubjectID); err != nil {
+			slog.Warn("runner: check what read a finishing step", "step", run.StepID, "err", err)
+		}
 		werr = r.store.Write(ctx, change.ActorPSet, "", func(tx *sql.Tx) error {
 			if _, err := tx.ExecContext(ctx, `UPDATE steps SET state = 'done', ended_at = ?, input_hash = ?, incident_id = '' WHERE id = ?`,
 				now, run.hash, run.StepID); err != nil {
@@ -706,9 +725,10 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 			return errs.Database.Of(err)
 		})
 		if werr == nil {
-			// What came after it may have read its output. Not part of the
-			// ending: a sibling whose inputs can't be read is logged, not
-			// retried, or this finished step would hold its slot for good.
+			// Its own inputs may have moved while it ran, and what owns its
+			// subject may read its output. Not part of the ending: inputs
+			// that can't be read are logged, not retried, or this finished
+			// step would hold its slot for good.
 			if err := r.Touched(ctx, store.Thing{Kind: run.Kind, ID: run.SubjectID}); err != nil {
 				slog.Warn("runner: check what read a finished step", "step", run.StepID, "err", err)
 			}
@@ -732,6 +752,15 @@ func (r *Runner) settle(run *Run, err, cause error) error {
 		})
 	default:
 		werr = r.fail(ctx, run, err)
+		if werr == nil && run.hash != "" {
+			// Its inputs may have changed while it ran, which Changed leaves
+			// to the running step; now that it failed, nothing else would run
+			// it again. One that failed before its inputs were read has no
+			// hash to compare, and would run for good.
+			if err := r.Touched(ctx, store.Thing{Kind: run.Kind, ID: run.SubjectID}); err != nil {
+				slog.Warn("runner: check a failed step's inputs", "step", run.StepID, "err", err)
+			}
+		}
 	}
 	return werr
 }
@@ -812,8 +841,9 @@ func (r *Runner) fail(ctx context.Context, run *Run, err error) error {
 		if err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE steps SET state = 'failed', ended_at = ?, incident_id = ? WHERE id = ?`,
-			now, id, run.StepID)
+		// The inputs it failed on: a change to them runs it again (Changed).
+		_, err = tx.ExecContext(ctx, `UPDATE steps SET state = 'failed', ended_at = ?, incident_id = ?, input_hash = ? WHERE id = ?`,
+			now, id, run.hash, run.StepID)
 		return errs.Database.Of(err)
 	})
 }
