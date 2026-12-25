@@ -24,7 +24,7 @@ import { dueClause, minutesText } from '@/units/set-line/dates';
 import { Sparkline } from '@/units/sparkline';
 import { TopBar } from '@/units/top-bar';
 import { ErrorNotice, type ErrorWords } from '@/units/error-notice';
-import { MemoryList } from '@/units/memory';
+import { MemoryArea, type MemoryActions } from '@/units/memory';
 import { SAMPLE_ACTIONS, type CourseActions } from './actions';
 import { ReadRow } from './read';
 import { MaterialRow, NameField, SetRow } from './rows';
@@ -242,6 +242,7 @@ export function CoursePage({
   homeHref = '/',
   settingsHref = '/settings',
   actions = SAMPLE_ACTIONS,
+  memoryActions,
   cantAdd,
   onRetry,
   loading,
@@ -267,6 +268,8 @@ export function CoursePage({
     homeHref?: string;
     settingsHref?: string;
     actions?: CourseActions;
+    /** What the memories’ rows and field do. */
+    memoryActions?: MemoryActions;
     /** Why no material can be added now, said at the button. */
     cantAdd?: string;
     /** Reads the course again; absent when that can't help. */
@@ -598,24 +601,23 @@ export function CoursePage({
                 </div>
 
                 <div className="mt-10">
-                  {/* Hidden with nothing to show (a zero says nothing); the
-                  rows are the Memory unit's own (course-d29). */}
-                  {body.memories.length > 0 && (
-                    <Fold
-                      label={`PSet remembers ${plural(body.memories.length, 'thing', 'things')}`}
-                      defaultOpen={unfolded}
-                    >
-                      <MemoryList
-                        memories={body.memories.map((text, i) => ({
-                          id: `${body.name}-${String(i)}`,
-                          text,
-                          source: 'you',
-                          at: '2026-11-01',
-                        }))}
-                        showAllHref={memoriesHref}
-                      />
-                    </Fold>
-                  )}
+                  {/* Always here, so the first memory has somewhere to be
+                  typed (memory-d9). */}
+                  <Fold
+                    label={
+                      body.memories.length === 0
+                        ? 'Tell PSet how you like things explained'
+                        : `PSet remembers ${plural(body.memories.length, 'thing', 'things')}`
+                    }
+                    defaultOpen={unfolded}
+                  >
+                    <MemoryArea
+                      titled={false}
+                      memories={body.memories}
+                      actions={memoryActions}
+                      showAllHref={memoriesHref}
+                    />
+                  </Fold>
                 </div>
               </>
             )}

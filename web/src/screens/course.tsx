@@ -7,6 +7,7 @@ import { blockedBy, blockedText } from '@/data/actions';
 import { courseData } from '@/data/course';
 import { courseActions } from '@/data/course-actions';
 import { useLiveData } from '@/data/live';
+import { memoryActions } from '@/data/memories';
 import { useNow } from '@/data/now';
 import { useRead } from '@/data/read';
 import {
@@ -14,6 +15,7 @@ import {
   courseDef,
   incidentsList,
   materialsOf,
+  memoriesOf,
   readsOf,
   setsOf,
   useList,
@@ -29,6 +31,7 @@ import {
   filtered,
   HOME,
   MATERIALS,
+  MEMORIES,
   setHref,
   SETTINGS,
 } from './hrefs';
@@ -58,6 +61,7 @@ function CoursePage({ id }: { id: string }) {
   const sets = useList(setsOf(id));
   const materials = useList(materialsOf(id));
   const reads = useList(readsOf(id));
+  const memories = useList(memoriesOf(id));
   const incidents = useList(incidentsList);
   const [spend] = useRead(readSpend);
 
@@ -77,9 +81,11 @@ function CoursePage({ id }: { id: string }) {
             // failed even when the reason could not be read.
             incidents.state === 'ready' ? incidents.items : [],
             spend.state === 'ready' ? spend.value : undefined,
+            // Memories are at the foot: failing to read them fails nothing.
+            memories.state === 'ready' ? memories.items : [],
           )
         : undefined,
-    [course, sets, materials, reads, incidents, spend],
+    [course, sets, materials, reads, incidents, spend, memories],
   );
 
   const conditions = useList(conditionsList);
@@ -126,6 +132,11 @@ function CoursePage({ id }: { id: string }) {
     textbooksHref: filtered(MATERIALS, { course: id, state: 'textbooks' }),
     materialsHref: filtered(MATERIALS, { course: id, state: 'materials' }),
     actions,
+    memoryActions: memoryActions(
+      id,
+      (x) => data?.memories.find((y) => y.id === x)?.text,
+    ),
+    memoriesHref: filtered(MEMORIES, { course: id }),
     cantAdd: blocked && blockedText(blocked),
     // Nothing to try again on a course that isn't there.
     onRetry: removed

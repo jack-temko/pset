@@ -39,6 +39,11 @@ export interface PageMemory {
   /** Where it came from: the student wrote it, or PSet's Ask suggested it. */
   source: 'yours' | 'ask';
   added: Date;
+  courseId?: string;
+  /** The chat it was saved in, while it is there. */
+  chat?: string;
+  /** Saved by Ask and not kept yet. */
+  fresh?: boolean;
 }
 
 export interface PageCourse {

@@ -1,17 +1,26 @@
 import { defineExamples } from '@/design/examples';
 import { PLACEHOLDER } from '@/units/list-page/hrefs';
 import { MemoryArea } from './index';
+import { SAMPLE } from './sample';
 import spec from './spec';
 
-const all = PLACEHOLDER.memories;
+const show = (p: Partial<Parameters<typeof MemoryArea>[0]> = {}) => (
+  <MemoryArea memories={SAMPLE} showAllHref={PLACEHOLDER.memories} {...p} />
+);
 
 export default defineExamples(spec, MemoryArea, {
   states: {
-    'ask-saves': () => <MemoryArea showAllHref={all} />,
-    'from-ask': () => <MemoryArea side="ask" showAllHref={all} />,
-    empty: () => <MemoryArea empty showAllHref={all} />,
-    editing: () => <MemoryArea editing="m7" side="you" showAllHref={all} />,
-    deleted: () => <MemoryArea deleted="m7" side="you" showAllHref={all} />,
+    'ask-saves': () => show(),
+    'from-ask': () => show({ side: 'ask' }),
+    empty: () => show({ memories: [] }),
+    editing: () => show({ editing: 'm7', side: 'you' }),
   },
-  stress: () => <MemoryArea showAllHref={all} />,
+  stress: () =>
+    show({
+      side: 'you',
+      memories: Array.from({ length: 12 }, (_, i) => ({
+        ...SAMPLE[4],
+        id: String(i),
+      })),
+    }),
 });

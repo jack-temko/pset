@@ -5,6 +5,7 @@ import type { Condition, Conditions } from '@/api/gen/condition';
 import type { Course, Courses } from '@/api/gen/course';
 import type { Incident, Incidents, Trace } from '@/api/gen/incident';
 import type { Material, Materials } from '@/api/gen/material';
+import type { Memories, Memory } from '@/api/gen/remember';
 import type {
   Detail,
   Find,
@@ -161,6 +162,27 @@ export const findsOf = (setId: string): ListDef<Find> =>
 export const readingsOf = (setId: string): ListDef<Reading> =>
   inSet('reading', setId, (d) => d.readings);
 
+const courseMemories = (courseId: string): Promise<Memory[]> =>
+  get<Memories>(`/api/courses/${courseId}/memories`).then((r) => r.memories);
+async function everyMemory(): Promise<Memory[]> {
+  const { courses } = await get<Courses>('/api/courses');
+  const each = await Promise.all(courses.map((c) => courseMemories(c.id)));
+  return each
+    .flat()
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt));
+}
+/** A memory has no read of its own: it is found in a list that holds it. */
+function memoryDef(all: () => Promise<Memory[]>): ThingDef<Memory> {
+  return {
+    kind: 'memory',
+    read: async (id) => {
+      const one = (await all()).find((m) => m.id === id);
+      if (one === undefined) throw new ApiError(404, viewOf('request.gone'));
+      return one;
+    },
+  };
+}
+
 /** A course's assignment sheets not added yet: being read, or waiting for the
  *  student. There is no read of one alone, so one is found in its course's. */
 export const readsOf = (courseId: string): ListDef<Read> => {
@@ -194,6 +216,22 @@ export const conditionsList: ListDef<Condition> = {
     },
   },
   read: () => get<Conditions>('/api/conditions').then((r) => r.conditions),
+  covers: () => true,
+};
+
+/** What PSet remembers for a course, newest first. */
+export const memoriesOf = (courseId: string): ListDef<Memory> => ({
+  key: `memories:${courseId}`,
+  thing: memoryDef(() => courseMemories(courseId)),
+  read: () => courseMemories(courseId),
+  covers: (c) => c.courseId === courseId,
+});
+
+/** Every course's memories, newest first. There is no route for them all. */
+export const allMemories: ListDef<Memory> = {
+  key: 'memories',
+  thing: memoryDef(everyMemory),
+  read: everyMemory,
   covers: () => true,
 };
 

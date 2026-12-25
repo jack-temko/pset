@@ -24,6 +24,7 @@ export const materialHref = (
 export const COURSES = '/courses';
 export const ASSIGNMENTS = '/assignments';
 export const MATERIALS = '/materials';
+export const MEMORIES = '/memories';
 export const filtered = (
   page: string,
   by: { course?: string; state?: string },

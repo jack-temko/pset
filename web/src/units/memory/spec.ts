@@ -35,12 +35,6 @@ export default defineSpec({
       when: 'A row’s text becomes a field in the same place, as tall as the wrapped text and growing; Enter saves, Shift+Enter adds a line.',
       text: 'Save',
     },
-    {
-      id: 'deleted',
-      name: 'Forgotten, with Undo',
-      when: 'A row is forgotten at once, no question asked, and stays in its place as one line with Undo for 10 s.',
-      text: 'Forgot “Round to three significant figures”',
-    },
   ],
   stress:
     'A 190 character memory among eleven: it wraps onto three lines, and its field grows with it.',
@@ -90,17 +84,21 @@ export default defineSpec({
     },
   ],
   inputs: [
-    { name: 'empty', does: 'Starts with nothing remembered.' },
+    { name: 'memories', does: 'What is remembered, newest first.' },
+    {
+      name: 'actions',
+      does: 'What adding, saving, keeping and forgetting do.',
+    },
+    {
+      name: 'titled',
+      does: 'With its heading; without it in a fold that names it.',
+    },
     { name: 'side', does: 'Which side of the switch starts chosen.' },
     {
       name: 'showAllHref',
       does: 'Where Show all goes: the list page’s memories.',
     },
     { name: 'editing', does: 'The id of the memory that starts being edited.' },
-    {
-      name: 'deleted',
-      does: 'The id of the memory that starts forgotten, with Undo showing.',
-    },
   ],
   priority: {
     first: 'The add field, then the list.',
@@ -121,6 +119,14 @@ export default defineSpec({
   },
   log: 'web/src/units/memory/log.md',
   decisions: [
+    {
+      id: 'memory-d9',
+      decision:
+        'Forgetting is said in the page’s toast with Undo; the row goes at once. A course’s fold holds the whole area, add field included.',
+      why: 'One place for Undo (undo-toast-d3). A course with no memories had nowhere to add the first. The session’s call, for Jack to judge.',
+      beat: 'An Undo row in the list (memory-d8); the list alone (memory-d7)',
+      date: '2026-12-25',
+    },
     {
       id: 'memory-d1',
       decision:

@@ -2,6 +2,7 @@ import type { Done, Took } from '@/api/gen/action';
 import type { Course } from '@/api/gen/course';
 import type { Incident } from '@/api/gen/incident';
 import type { Material } from '@/api/gen/material';
+import type { Memory } from '@/api/gen/remember';
 import type { Totals } from '@/api/gen/spend';
 import type { Step } from '@/api/gen/step';
 import type {
@@ -24,6 +25,7 @@ import type {
 import { parseDueDate } from '@/units/set-line/dates';
 
 import { dueOf, isFinished, minutesLeftOf } from './home';
+import { memoryRow } from './memories';
 
 /** The course page against the store: what each thing on it says. */
 
@@ -207,7 +209,7 @@ export function waitingOn(
 }
 
 /** Everything the page shows. Gaps 13 and 14: no study or spend by day yet,
- *  so both draw empty; and no memories until track 6. */
+ *  so both draw empty. */
 export function courseData(
   course: Course,
   sets: readonly WorkSet[],
@@ -215,6 +217,7 @@ export function courseData(
   reads: readonly Read[],
   incidents: readonly Incident[],
   spend: { month: Totals; allTime: Totals } | undefined,
+  memories: readonly Memory[] = [],
 ): CourseData {
   const costOf = (t: Totals | undefined) =>
     t?.byCourse.find((c) => c.courseId === course.id)?.total.cost ?? 0;
@@ -231,7 +234,7 @@ export function courseData(
     cost: costOf(spend?.allTime),
     monthCost: costOf(spend?.month),
     costSpark: Array.from({ length: 14 }, () => 0),
-    memories: [],
+    memories: memories.map(memoryRow),
   };
 }
 

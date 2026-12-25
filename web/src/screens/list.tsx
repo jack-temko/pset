@@ -5,10 +5,12 @@ import { materialRow, setRow } from '@/data/course';
 import { courseActions } from '@/data/course-actions';
 import { courseRows, readHome } from '@/data/home';
 import { useLiveData } from '@/data/live';
+import { memoryActions } from '@/data/memories';
 import { useNow } from '@/data/now';
 import { useRead } from '@/data/read';
 import {
   allMaterials,
+  allMemories,
   allSets,
   coursesList,
   incidentsList,
@@ -21,12 +23,13 @@ import type { PageData } from '@/units/list-page/sample';
 import { Frame } from './frame';
 import { courseHref } from './hrefs';
 
-type Kind = 'work' | 'courses' | 'materials';
+type Kind = 'work' | 'courses' | 'materials' | 'memories';
 
 const TITLE: Record<Kind, string> = {
   work: 'Assignments',
   courses: 'Courses',
   materials: 'Materials',
+  memories: 'Memories',
 };
 
 /** The list page on the new backend: every assignment, course or material,
@@ -47,6 +50,7 @@ function List({ kind }: { kind: Kind }) {
   const courses = useList(coursesList);
   const sets = useList(allSets);
   const materials = useList(allMaterials);
+  const memories = useList(allMemories);
   const incidents = useList(incidentsList);
   const [reads] = useRead(readHome);
 
@@ -92,6 +96,29 @@ function List({ kind }: { kind: Kind }) {
         }),
       };
     }
+    if (kind === 'memories') {
+      if (memories.state !== 'ready') return undefined;
+      return {
+        kind,
+        items: memories.items.flatMap((x) => {
+          const course = names.get(x.courseId);
+          return course === undefined
+            ? []
+            : [
+                {
+                  id: x.id,
+                  text: x.text,
+                  course,
+                  courseId: x.courseId,
+                  source:
+                    x.source === 'ask' ? ('ask' as const) : ('yours' as const),
+                  added: new Date(x.createdAt),
+                  fresh: !x.kept,
+                },
+              ];
+        }),
+      };
+    }
     const why = incidents.state === 'ready' ? incidents.items : [];
     return {
       kind,
@@ -102,7 +129,7 @@ function List({ kind }: { kind: Kind }) {
           : [{ ...materialRow(m, why), course, courseId: m.courseId }];
       }),
     };
-  }, [kind, courses, sets, materials, incidents, reads]);
+  }, [kind, courses, sets, materials, memories, incidents, reads]);
 
   const course = query.get('course') ?? undefined;
   const state = query.get('state') ?? undefined;
@@ -114,7 +141,12 @@ function List({ kind }: { kind: Kind }) {
     }),
     [course, state],
   );
-  const failed = [courses, sets, materials]
+  const failed = [
+    courses,
+    sets,
+    materials,
+    ...(kind === 'memories' ? [memories] : []),
+  ]
     .flatMap((l) => (l.state === 'failed' ? [l.error] : []))
     .at(0);
   const actions = courseActions(
@@ -132,6 +164,10 @@ function List({ kind }: { kind: Kind }) {
     today: now,
     courseHref,
     actions,
+    memoryActions: memoryActions(undefined, (id) => {
+      const it = page?.items.find((i) => i.id === id);
+      return it !== undefined && 'text' in it ? it.text : undefined;
+    }),
     failed,
     onRetry: () => {
       window.location.reload();

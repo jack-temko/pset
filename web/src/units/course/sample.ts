@@ -1,6 +1,7 @@
 import { sampleStudy } from '@/design/study-sample';
 import { TODAY } from '@/units/assignment-row/sample';
 import type { StudyDay } from '@/units/heatmap';
+import type { Memory } from '@/units/memory';
 import { parseDueDate } from '@/units/set-line/dates';
 
 export { TODAY };
@@ -95,8 +96,8 @@ export interface CourseData {
   monthCost: number;
   /** The last 14 days' spend, oldest first, for the sparkline. */
   costSpark: readonly number[];
-  /** What PSet remembers about the course, one line each. */
-  memories: readonly string[];
+  /** What PSet remembers about the course, newest first. */
+  memories: readonly Memory[];
 }
 
 /** One course's slice of the sample year, kept for it alone. */
@@ -133,6 +134,14 @@ export const MEMORIES = [
   'Checks the guide only after a first try',
 ];
 
+const remembered = (texts: readonly string[]): Memory[] =>
+  texts.map((text, i) => ({
+    id: `m${String(i)}`,
+    text,
+    source: 'you',
+    at: '2026-10-01',
+  }));
+
 /** The usual course: one set to do, three materials, six finished sets. */
 export const ECE: CourseData = {
   name: 'ECE 210',
@@ -166,7 +175,7 @@ export const ECE: CourseData = {
   costSpark: STUDY.slice(-14).map(
     (d) => (dayMinutes(d) / TOTAL_MINUTES) * COST,
   ),
-  memories: MEMORIES,
+  memories: remembered(MEMORIES),
 };
 
 /** Every set is finished or none has a date. */
@@ -285,5 +294,5 @@ export const STRESS: CourseData = {
   })),
   cost: 1234.5,
   monthCost: 321.5,
-  memories: MEMORIES.map((m) => `${m}: ${LONG}`),
+  memories: remembered(MEMORIES.map((m) => `${m}: ${LONG}`)),
 };
