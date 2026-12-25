@@ -51,6 +51,28 @@ func New(d *sql.DB) *Store {
 	return &Store{DB: d, subs: map[chan struct{}]struct{}{}, live: map[chan Event]struct{}{}}
 }
 
+// Wipe empties the database to what a first launch makes. The log's
+// numbers go on from where they were, one skipped, so a page open anywhere
+// finds its place gone and reads everything again (ErrResync), rather than
+// taking the first new changes for ones it has seen.
+func (s *Store) Wipe(ctx context.Context) error {
+	// Both in the wipe's own transaction: a write between it and either
+	// would have a page stand on a number that is given out again.
+	var last sql.NullInt64
+	err := db.Wipe(ctx, s.DB, Migrations(), func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `SELECT max(seq) FROM sqlite_sequence WHERE name = 'changes'`).Scan(&last)
+		return errs.Database.Of(err)
+	}, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM sqlite_sequence WHERE name = 'changes'`); err != nil {
+			return errs.Database.Wrap(err)
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO sqlite_sequence (name, seq) VALUES ('changes', ?)`, last.Int64+1)
+		return errs.Database.Of(err)
+	})
+	s.wake()
+	return err
+}
+
 // actor is who a write is attributed to: the student, PSet, or the purge,
 // which alone may delete.
 type actor string

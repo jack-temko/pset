@@ -4,7 +4,7 @@
 
 Every error PSet can show. An id is stable; the words are read from the catalog when shown. How to add one, and how a chain of errors is composed, is in `design/backend.md`, Errors.
 
-186 entries.
+192 entries.
 
 | Id | What | Why | Fix | Action | Scope | Owner |
 |---|---|---|---|---|---|---|
@@ -31,6 +31,8 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `condition.scan_reader` | PSet can't read scanned pages on this computer. | Tesseract, the program PSet reads scans with, isn't installed. | Install Tesseract (Settings shows how), then try again. | `open_settings` | inline | condition |
 | `course.name_empty` | Give the course a name. |  |  |  | field | course |
 | `course.name_too_long` | Keep it under {max} characters. |  |  |  | field | course |
+| `day.bad_since` | Say which day to start from, as YYYY-MM-DD. |  |  |  | field | day |
+| `day.bad_zone` | There's no time zone called {zone}. |  |  |  | field | day |
 | `embed.failed` | Ollama couldn't build the book's search. | Ollama answered with an error. It may be out of memory or missing its model. | Settings, under Health, says how to check it, then try again. | `open_settings` | inline | llm |
 | `embed.model_missing` | Ollama doesn't have {model} yet. | PSet searches your materials with it, and Ollama hasn't downloaded it. | Download it from Settings, under Health (about 270 MB). | `open_settings` | inline | health |
 | `embed.unreachable` | PSet couldn't reach Ollama. | Ollama searches your books, and it isn't running or isn't answering. | Settings, under Health, says how to start it. | `open_settings` | inline | llm |
@@ -124,6 +126,9 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `model.unknown` | OpenRouter doesn't know a model PSet uses. | A model PSet relies on was renamed or removed. | Check for a PSet update. | `check_update` | inline | llm |
 | `model.unreachable` | PSet couldn't reach OpenRouter. | The internet connection is down, or OpenRouter didn't answer in time. | Check the internet connection, then try again. | `retry` | inline | llm |
 | `place.bad` | PSet couldn't remember where you were. | The page sent a place it can't keep: {why}. | Reload the page. | `reload` | inline | place |
+| `remember.duplicate` | PSet already remembers that. |  |  |  | field | remember |
+| `remember.empty` | Write what to remember. |  |  |  | field | remember |
+| `remember.too_long` | Keep it to a sentence or two ({max} characters at most). |  |  |  | field | remember |
 | `request.foreign_origin` | PSet refused that change. | PSet takes changes only from its own page. | Make the change from PSet's own page. |  | inline | errs |
 | `request.gone` | That {thing} isn't there. | It was removed, or the page is out of date. | Reload the page to see what is there now. | `reload` | inline | errs |
 | `request.invalid_json` | PSet couldn't read what was sent. | The page and PSet's server are out of step, which happens after an update. | Reload the page and try again. | `reload` | inline | errs |
@@ -138,6 +143,7 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `runner.incident_gone` | That error is no longer there. | It was resolved, or what it was about was removed. |  |  | inline | runner |
 | `settings.key_empty` | Paste your OpenRouter key first. |  |  |  | field | settings |
 | `settings.name_too_long` | Keep it under {max} characters. |  |  |  | field | settings |
+| `settings.reset_meanwhile` | PSet was reset while the key was being tested. Save it again. |  |  |  | field | settings |
 | `settings.test_failed` | Couldn't connect with that key. | PSet couldn't finish the test. | Try again in a minute. | `retry` | inline | settings |
 | `spend.bad_since` | Say when to count from, as an RFC 3339 time. |  |  |  | field | spend |
 | `store.already_undone` | That was already undone. | It was taken back earlier, perhaps from another tab. |  |  | inline | store |

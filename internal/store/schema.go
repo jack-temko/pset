@@ -183,6 +183,11 @@ CREATE TABLE questions (
 	-- Both the student's, undoable (track 5a).
 	find       INTEGER NOT NULL DEFAULT 0,
 	pin_page   INTEGER NOT NULL DEFAULT 0,
+	-- Boxed by hand: the version the student drew on and the boxes, around
+	-- the problem's words and figures. Its find is read off them instead of
+	-- looked for. '' and [] for none; theirs and undoable, like pin_page.
+	boxed_version_id TEXT NOT NULL DEFAULT '',
+	boxes      TEXT NOT NULL DEFAULT '[]',
 	created_at TEXT NOT NULL,
 	removed_at TEXT NOT NULL DEFAULT '',
 	seq        INTEGER NOT NULL DEFAULT 0
@@ -217,7 +222,9 @@ CREATE TABLE readings (
 );
 
 -- A document's owner is a question or a turn, so it has no foreign key: the
--- purge removes documents whose owner is gone.
+-- purge removes documents whose owner is gone. Each owner has one. rounds is
+-- the model's work so far on one being written, for carrying it on after a
+-- restart; the page never sees it.
 CREATE TABLE documents (
 	id         TEXT PRIMARY KEY,
 	owner_kind TEXT NOT NULL CHECK (owner_kind IN ('question', 'turn')),
@@ -228,7 +235,7 @@ CREATE TABLE documents (
 	rounds     TEXT NOT NULL DEFAULT '[]',
 	seq        INTEGER NOT NULL DEFAULT 0
 );
-CREATE INDEX documents_owner ON documents (owner_kind, owner_id);
+CREATE UNIQUE INDEX documents_owner ON documents (owner_kind, owner_id);
 
 CREATE TABLE turns (
 	id         TEXT PRIMARY KEY,
@@ -244,10 +251,15 @@ CREATE TABLE turns (
 );
 CREATE INDEX turns_course ON turns (course_id, created_at);
 
+-- kept is 0 while Ask saved it and the student has not kept or edited it yet;
+-- turn_id is the question it was saved in, for the way back to that chat.
 CREATE TABLE memories (
 	id         TEXT PRIMARY KEY,
 	course_id  TEXT NOT NULL REFERENCES courses (id) ON DELETE CASCADE,
 	text       TEXT NOT NULL,
+	source     TEXT NOT NULL DEFAULT 'you' CHECK (source IN ('you', 'ask')),
+	kept       INTEGER NOT NULL DEFAULT 1,
+	turn_id    TEXT NOT NULL DEFAULT '',
 	created_at TEXT NOT NULL,
 	removed_at TEXT NOT NULL DEFAULT '',
 	seq        INTEGER NOT NULL DEFAULT 0
@@ -291,7 +303,8 @@ CREATE TABLE conditions (
 -- A piece of background work on one thing (D3): its state is the step's
 -- alone, and what it makes lives in its own table (finds, readings,
 -- documents). input_hash is what its inputs were when it last finished: a
--- done step whose inputs still hash the same is never run again.
+-- done step whose inputs still hash the same is never run again. probes is
+-- how often it was let run to find out whether what it waits on is back.
 CREATE TABLE steps (
 	id           TEXT PRIMARY KEY,
 	subject_kind TEXT NOT NULL,
@@ -302,6 +315,7 @@ CREATE TABLE steps (
 	priority     INTEGER NOT NULL DEFAULT 0,
 	input_hash   TEXT NOT NULL DEFAULT '',
 	attempts     INTEGER NOT NULL DEFAULT 0,
+	probes       INTEGER NOT NULL DEFAULT 0,
 	retry_at     TEXT NOT NULL DEFAULT '',
 	incident_id  TEXT NOT NULL DEFAULT '',
 	started_at   TEXT NOT NULL DEFAULT '',
@@ -524,23 +538,24 @@ var (
 			Name: "questions", Kind: change.ResourceQuestion,
 			SetID:    "{r}.set_id",
 			CourseID: "(SELECT course_id FROM sets WHERE id = {r}.set_id)",
-			Student:  []string{"position", "text", "label", "notes", "done_at", "revealed", "removed_at", "find", "pin_page"},
+			Student:  []string{"position", "text", "label", "notes", "done_at", "revealed", "removed_at", "find", "pin_page", "boxed_version_id", "boxes"},
 			PSet:     []string{"set_id", "difficulty"},
 			Meta:     []string{"created_at", "seq"},
 			Removed:  "removed_at",
-			JSON:     []string{"notes", "revealed"},
-			Wire:     map[string]Field{"done_at": {"done", set}, "find": {"find", truth}, "pin_page": {"pinPage", nonzero}},
+			JSON:     []string{"notes", "revealed", "boxes"},
+			Wire:     map[string]Field{"done_at": {"done", set}, "find": {"find", truth}, "pin_page": {"pinPage", nonzero}, "boxed_version_id": {"boxedVersionId", nonempty}},
 			Echo:     setCount,
 		},
 		{
 			Name: "finds", Kind: change.ResourceFind,
 			SetID:    ofQuestion(questionSet, "question_id"),
 			CourseID: ofQuestion(questionCourse, "question_id"),
-			// Boxing a problem by hand says where it is: material, page, boxes.
+			// Only PSet writes a find: boxes the student draws are kept on
+			// the question. Where it is goes with its changes, so the page
+			// can move its link without reading again.
 			Student: []string{"version_id", "page", "boxes", "removed_at"},
 			PSet:    []string{"question_id", "earlier_id", "label", "figures", "statement"},
 			Meta:    []string{"seq"},
-			// A find the student made by boxing is taken back by Undo.
 			Removed: "removed_at",
 			JSON:    []string{"boxes"},
 		},
@@ -586,10 +601,12 @@ var (
 		{
 			Name: "memories", Kind: change.ResourceMemory,
 			CourseID: "{r}.course_id",
-			Student:  []string{"text", "removed_at"},
-			PSet:     []string{"course_id"},
-			Meta:     []string{"created_at", "seq"},
-			Removed:  "removed_at",
+			Student:  []string{"text", "kept", "removed_at"},
+			// created_at moves when Ask corrects one, which Undo takes back.
+			PSet:    []string{"course_id", "source", "turn_id", "created_at"},
+			Meta:    []string{"seq"},
+			Removed: "removed_at",
+			Wire:    map[string]Field{"kept": {"kept", truth}},
 		},
 		{
 			Name: "incidents", Kind: change.ResourceIncident,
@@ -628,8 +645,9 @@ var (
 				" WHEN 'read' THEN (SELECT course_id FROM reads WHERE id = {r}.subject_id) END",
 			PSet: []string{"subject_kind", "subject_id", "name", "position", "state", "attempts", "retry_at",
 				"incident_id", "started_at", "ended_at"},
-			// Which goes first and what its inputs were are the runner's own.
-			Meta: []string{"priority", "input_hash", "created_at", "seq"},
+			// Which goes first, what its inputs were and how often it was
+			// probed are the runner's own.
+			Meta: []string{"priority", "input_hash", "probes", "created_at", "seq"},
 		},
 		{
 			Name: "conditions", Kind: change.ResourceCondition,

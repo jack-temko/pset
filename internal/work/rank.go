@@ -65,8 +65,9 @@ func (s *Service) rankItems(ctx context.Context, setID string) ([]homework.RankI
 
 func (s *Service) rankStep(ctx context.Context, run *runner.Run) error {
 	// Ranked on what was found: a problem still being found would be
-	// ranked on the student's few words. One whose find failed or waits on
-	// the student is ranked as it is, so the ranking never waits for good.
+	// ranked on the student's few words. One whose find failed is ranked
+	// as it is. One waiting for the model (a key, credit, the provider) is
+	// waited for: the ranking needs the same.
 	var finding bool
 	err := s.c.Store.DB.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM steps s JOIN questions q ON q.id = s.subject_id
 		WHERE s.subject_kind = 'question' AND s.name = 'find' AND q.set_id = ? AND q.removed_at = '' AND `+stepsUnder+`)`,

@@ -41,6 +41,10 @@ type Def[In any] struct {
 	// spends on model calls. Removes says it removes the thing it names, so
 	// its reply counts what went with it (Done.Took).
 	Undoable, Costs, Removes bool
+	// Internal says PSet runs it for the student (what Ask remembers when
+	// told to), never the page: it is not listed, and the action route
+	// doesn't know it. Undo takes it back as any other.
+	Internal bool
 	// Undone is what Undo says once it is taken back, and Redone what undoing
 	// that undo says. {name} is the thing's name as it is then.
 	Undone, Redone string
@@ -69,6 +73,10 @@ type Seed struct {
 	SetID, QuestionID string
 	// ReadID is an assignment read, read and waiting for review.
 	ReadID string
+	// VersionID is the material's version, with pages to box on.
+	VersionID string
+	// MemoryID is a memory Ask saved in the course, not kept yet.
+	MemoryID string
 }
 
 // def is a declared action, its input no longer typed.
@@ -77,6 +85,7 @@ type def struct {
 	input          Input
 	undone, redone string
 	removes        bool
+	internal       bool
 	run            func(ctx context.Context, do *Do, raw json.RawMessage) error
 	try            func(Seed) json.RawMessage
 }
@@ -166,7 +175,7 @@ func Add[In any](c *Catalog, d Def[In]) {
 	x := &def{
 		input:  Input{Package: path.Base(in.PkgPath()), Name: in.Name()},
 		entry:  Entry{ID: d.ID, Name: d.Name, Key: d.Key, Needs: needs, Undoable: d.Undoable, Costs: d.Costs},
-		undone: d.Undone, redone: d.Redone, removes: d.Removes,
+		undone: d.Undone, redone: d.Redone, removes: d.Removes, internal: d.Internal,
 		run: func(ctx context.Context, do *Do, raw json.RawMessage) error {
 			var in In
 			dec := json.NewDecoder(bytes.NewReader(raw))
@@ -215,16 +224,34 @@ func (c *Catalog) Inputs() map[string]Input {
 	return out
 }
 
-// Entries is every action, sorted by id.
-func (c *Catalog) Entries() []Entry {
+// Entries is every action the page can run, sorted by id.
+func (c *Catalog) Entries() []Entry { return c.entries(false) }
+
+// All is Entries and the Internal ones, for the catalog's test.
+func (c *Catalog) All() []Entry { return c.entries(true) }
+
+func (c *Catalog) entries(internal bool) []Entry {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 	out := make([]Entry, 0, len(c.defs))
 	for _, d := range c.defs {
-		out = append(out, d.entry)
+		if !d.internal || internal {
+			out = append(out, d.entry)
+		}
 	}
 	slices.SortFunc(out, func(a, b Entry) int { return strings.Compare(a.ID, b.ID) })
 	return out
+}
+
+// fromPage is Run for the action route: an Internal action is unknown to it.
+func (c *Catalog) fromPage(ctx context.Context, id string, input json.RawMessage) (Done, error) {
+	c.mu.RLock()
+	d, ok := c.defs[id]
+	c.mu.RUnlock()
+	if ok && d.internal {
+		return Done{}, Unknown.New()
+	}
+	return c.Run(ctx, id, input)
 }
 
 // Try is the input the catalog's test runs an action with, and whether it
@@ -435,7 +462,9 @@ var names = map[change.Resource]string{
 	change.ResourceCourse:   `SELECT name FROM courses WHERE id = ?`,
 	change.ResourceSet:      `SELECT title FROM sets WHERE id = ?`,
 	change.ResourceMaterial: `SELECT ` + store.MaterialTitle + ` FROM materials m JOIN versions v ON v.id = m.version_id WHERE m.id = ?`,
-	change.ResourceQuestion: `SELECT CASE label WHEN '' THEN text ELSE label END FROM questions WHERE id = ?`,
+	change.ResourceQuestion: `SELECT coalesce(nullif(label, ''), nullif(text, ''),
+		(SELECT nullif(label, '') FROM finds WHERE question_id = questions.id AND removed_at = ''), 'the boxed problem') FROM questions WHERE id = ?`,
+	change.ResourceMemory: `SELECT CASE WHEN length(text) > 60 THEN substr(replace(text, char(10), ' '), 1, 59) || '…' ELSE replace(text, char(10), ' ') END FROM memories WHERE id = ?`,
 }
 
 // Undo takes action back, or with newest the student's newest action not
@@ -545,5 +574,24 @@ func (c *Catalog) name(ctx context.Context, kind change.Resource, id string) str
 	}
 	var n string
 	cleanup.Log(fmt.Sprintf("action: read %s %s's name", kind, id), c.store.DB.QueryRowContext(ctx, q, id).Scan(&n))
-	return n
+	return inSentence(n)
+}
+
+// longName is where a name is cut in what Undo says.
+const longName = 32
+
+// inSentence is any thing's name as it stands in a sentence: its first line,
+// cut short between words, without a full stop of its own. A problem typed
+// out is named by all its words, and a long title is cut the same way.
+func inSentence(name string) string {
+	name, _, _ = strings.Cut(strings.TrimSpace(name), "\n")
+	name = strings.TrimSpace(name)
+	if r := []rune(name); len(r) > longName {
+		cut := string(r[:longName])
+		if i := strings.LastIndex(cut, " "); i > 0 {
+			cut = cut[:i]
+		}
+		return strings.TrimRight(cut, " .,;:…") + "…"
+	}
+	return strings.TrimRight(name, ".…")
 }

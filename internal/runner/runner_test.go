@@ -844,6 +844,210 @@ func TestACallThatWorksHealsTheProvider(t *testing.T) {
 	}
 }
 
+// With everything waiting on the provider, no call would show it is back: a
+// step is let run now and then to find out, one try each time.
+func TestAWaitingStepProbesTheProvider(t *testing.T) {
+	e := newEnv(t, "s1", "s2")
+	e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Text: "ok"} })
+	var down atomic.Bool
+	var s1, s2 atomic.Int32
+	down.Store(true)
+	h := Handler{Name: stepA, Run: func(ctx context.Context, run *Run) error {
+		if run.SubjectID == "s1" {
+			s1.Add(1)
+		} else {
+			s2.Add(1)
+		}
+		if down.Load() {
+			return llm.ModelUnreachable.New()
+		}
+		c, err := run.Client(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = c.ChatOnce(ctx, run.Request(llm.ChatRequest{Model: "fake-chat", Messages: []llm.Message{llm.TextMessage("user", "hi")}}))
+		return err
+	}}
+	r := e.runner(nil, h)
+	r.Probe = 50 * time.Millisecond
+	start(t, r)
+	e.begin(r, "s1")
+	e.begin(r, "s2")
+	deadline := time.Now().Add(5 * time.Second)
+	for s1.Load() < Tries+2 || s2.Load() < Tries {
+		if time.Now().After(deadline) {
+			t.Fatalf("while the provider is down s1 ran %d times and s2 %d", s1.Load(), s2.Load())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := e.count(`SELECT count(*) FROM incidents`); n != 1 {
+		t.Fatalf("%d incidents for one outage", n)
+	}
+	down.Store(false)
+	e.wait("s1", stepA, step.StateDone)
+	e.wait("s2", stepA, step.StateDone)
+	if n := e.count(`SELECT count(*) FROM conditions WHERE id = 'provider' AND holds = 1`); n != 1 {
+		t.Fatal("the provider does not hold again")
+	}
+}
+
+// A step whose first call works and whose next never does heals the provider
+// each time it is let run: it is not run for good, paying each time.
+func TestAStepFailingForItsOwnSakeIsNotProbedForGood(t *testing.T) {
+	e := newEnv(t)
+	e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Text: "ok"} })
+	var ran atomic.Int32
+	h := Handler{Name: stepA, Run: func(ctx context.Context, run *Run) error {
+		ran.Add(1)
+		c, err := run.Client(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err = c.ChatOnce(ctx, run.Request(llm.ChatRequest{Model: "fake-chat", Messages: []llm.Message{llm.TextMessage("user", "hi")}})); err != nil {
+			return err
+		}
+		return llm.ModelUnreachable.New()
+	}}
+	r := e.runner(nil, h)
+	r.Probe = time.Millisecond
+	start(t, r)
+	e.begin(r, "s1")
+	const most = Tries + maxProbes
+	deadline := time.Now().Add(20 * time.Second)
+	for ran.Load() < most {
+		if time.Now().After(deadline) {
+			t.Fatalf("it ran %d times, want %d", ran.Load(), most)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	got := e.step("s1", stepA)
+	for got.state != step.StateWaiting || got.incident == "" {
+		if time.Now().After(deadline) {
+			t.Fatalf("it ended %+v, want waiting on the provider", got)
+		}
+		time.Sleep(5 * time.Millisecond)
+		got = e.step("s1", stepA)
+	}
+	time.Sleep(300 * time.Millisecond) // a further probe would come well within this
+	if n := ran.Load(); n != most {
+		t.Fatalf("it ran %d times, want %d", n, most)
+	}
+	// Try again starts over, probes and all.
+	if err := r.TryAgain(bg, got.incident); err != nil {
+		t.Fatal(err)
+	}
+	for ran.Load() < 2*most {
+		if time.Now().After(deadline) {
+			t.Fatalf("after Try again it ran %d times, want %d", ran.Load(), 2*most)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+// Two or three such steps heal the provider for each other: that lets none of
+// them run for good either, and each still says it is waiting.
+func TestStepsFailingForTheirOwnSakeDoNotHealEachOtherForGood(t *testing.T) {
+	subjects := []string{"s1", "s2", "s3"}
+	e := newEnv(t, subjects...)
+	e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Text: "ok"} })
+	var ran atomic.Int32
+	h := Handler{Name: stepA, Run: func(ctx context.Context, run *Run) error {
+		ran.Add(1)
+		c, err := run.Client(ctx)
+		if err != nil {
+			return err
+		}
+		if _, err = c.ChatOnce(ctx, run.Request(llm.ChatRequest{Model: "fake-chat", Messages: []llm.Message{llm.TextMessage("user", "hi")}})); err != nil {
+			return err
+		}
+		return llm.ModelUnreachable.New()
+	}}
+	r := e.runner(nil, h)
+	r.Probe = time.Millisecond
+	start(t, r)
+	for _, s := range subjects {
+		e.begin(r, s)
+	}
+	spent := fmt.Sprintf(`SELECT count(*) FROM steps WHERE state = 'waiting' AND incident_id != '' AND probes = %d`, maxProbes)
+	deadline := time.Now().Add(20 * time.Second)
+	for e.count(spent) < len(subjects) {
+		if time.Now().After(deadline) {
+			t.Fatalf("after %d runs %d of %d steps have stopped", ran.Load(), e.count(spent), len(subjects))
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n, most := int(ran.Load()), len(subjects)*(Tries+maxProbes); n > most {
+		t.Fatalf("they ran %d times, want %d at most", n, most)
+	}
+	if n := e.count(`SELECT count(*) FROM steps s JOIN incidents i ON i.id = s.incident_id WHERE i.state = 'open'`); n != len(subjects) {
+		t.Fatalf("%d of %d steps wait on an open incident", n, len(subjects))
+	}
+}
+
+// A minute in which some calls work and some don't does not use up a step's
+// tries: once its trouble ends it is done, with no one asking.
+func TestAStepOutlastsABurstOfTroubleBesideWorkingCalls(t *testing.T) {
+	busy := make([]string, 20)
+	for i := range busy {
+		busy[i] = fmt.Sprintf("b%d", i)
+	}
+	e := newEnv(t, append([]string{"s1"}, busy...)...)
+	e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Text: "ok"} })
+	var trouble atomic.Bool
+	trouble.Store(true)
+	h := Handler{Name: stepA, Run: func(ctx context.Context, run *Run) error {
+		if run.SubjectID == "s1" && trouble.Load() {
+			return llm.ModelUnreachable.New()
+		}
+		c, err := run.Client(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = c.ChatOnce(ctx, run.Request(llm.ChatRequest{Model: "fake-chat", Messages: []llm.Message{llm.TextMessage("user", "hi")}}))
+		return err
+	}}
+	r := e.runner(nil, h)
+	r.Probe = time.Minute // so only the calls that work let it run
+	var ahead atomic.Int64
+	r.Now = func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
+	start(t, r)
+	e.begin(r, "s1")
+	for _, s := range busy {
+		e.begin(r, s)
+		e.wait(s, stepA, step.StateDone)
+	}
+	if n := e.count(`SELECT probes FROM steps WHERE subject_id = 's1'`); n >= maxProbes {
+		t.Fatalf("the burst used up %d of its %d tries", n, maxProbes)
+	}
+	trouble.Store(false)
+	ahead.Store(int64(6 * r.Probe))
+	r.Wake()
+	e.wait("s1", stepA, step.StateDone)
+}
+
+// A step waiting out its space after an outage runs as soon as the student
+// opens what it is for; one waiting out a passing failure's own wait doesn't.
+func TestAskingForASpacedStepRunsIt(t *testing.T) {
+	e := newEnv(t, "s1", "s2")
+	r := e.runner(nil, Handler{Name: stepA, Run: func(context.Context, *Run) error { return nil }})
+	later := db.At(time.Now().Add(time.Hour))
+	e.begin(r, "s1")
+	e.begin(r, "s2")
+	e.write(func(tx *sql.Tx) error {
+		_, err := tx.Exec(`UPDATE steps SET state = 'retrying', retry_at = ?, attempts = 1, probes = iif(subject_id = 's1', 3, 0)`, later)
+		return err
+	})
+	start(t, r)
+	e.write(func(tx *sql.Tx) error {
+		return errors.Join(r.Ask(bg, tx, change.ResourceSet, "s1", stepA, PriorityOpened), r.Ask(bg, tx, change.ResourceSet, "s2", stepA, PriorityOpened))
+	})
+	r.Wake()
+	e.wait("s1", stepA, step.StateDone)
+	if got := e.step("s2", stepA); got.state != step.StateRetrying {
+		t.Fatalf("a passing failure's wait was cut short: %+v", got)
+	}
+}
+
 // Shut down while a step waits to be tried again: it keeps its place and
 // its tries, and runs when due after the next start.
 func TestAStepRetryingAcrossARestartRunsWhenDue(t *testing.T) {
@@ -1030,5 +1234,73 @@ func TestARunnerStoppedWhileStartingReturnsNil(t *testing.T) {
 	cancel()
 	if err := New(e.s, Options{}).Run(ctx); err != nil {
 		t.Fatalf("a runner stopped while starting: %v", err)
+	}
+}
+
+// Halted has every step ended, and starts none, while it runs; then the
+// one it cut short runs again, no try spent.
+func TestHaltedRunsWithNoStepRunning(t *testing.T) {
+	e := newEnv(t, "s1", "s2")
+	var ran atomic.Int32
+	var going atomic.Int32
+	h := Handler{Name: stepA, Run: func(ctx context.Context, _ *Run) error {
+		going.Add(1)
+		defer going.Add(-1)
+		if ran.Add(1) == 1 {
+			<-ctx.Done()
+			return ctx.Err()
+		}
+		return nil
+	}}
+	r := e.runner(map[string]int{"": 1}, h)
+	start(t, r)
+	e.begin(r, "s1")
+	e.wait("s1", stepA, step.StateRunning)
+	if err := r.Halted(bg, func() error {
+		e.begin(r, "s2")
+		r.Wake()
+		time.Sleep(50 * time.Millisecond)
+		if n := going.Load(); n != 0 {
+			t.Errorf("%d steps running while stopped", n)
+		}
+		if n := ran.Load(); n != 1 {
+			t.Errorf("a step started while stopped (%d runs)", n)
+		}
+		if got := e.step("s1", stepA); got.state != step.StateWaiting {
+			t.Errorf("the step cut short is %s", got.state)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	e.wait("s1", stepA, step.StateDone)
+	e.wait("s2", stepA, step.StateDone)
+}
+
+// A Halted given up on (the page closed) while steps are still stopping
+// leaves the runner as it was, however many are starting and ending.
+func TestHaltedGivenUpLeavesTheRunnerRunning(t *testing.T) {
+	const sets = 60
+	var ids []string
+	for i := range sets {
+		ids = append(ids, fmt.Sprintf("s%d", i))
+	}
+	e := newEnv(t, ids...)
+	var ran atomic.Int32
+	r := e.runner(map[string]int{"": 2}, ok(stepA, &ran))
+	start(t, r)
+	for _, id := range ids {
+		e.begin(r, id)
+	}
+	gone, cancel := context.WithCancel(bg)
+	cancel()
+	for e.count(`SELECT count(*) FROM steps WHERE state != 'done'`) > 0 {
+		// Either is right: given up on, or nothing was running.
+		if err := r.Halted(gone, func() error { return nil }); err != nil && !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	}
+	if err := r.Halted(bg, func() error { return nil }); err != nil {
+		t.Fatal(err)
 	}
 }

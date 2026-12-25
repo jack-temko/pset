@@ -77,26 +77,28 @@ func Migrate(ctx context.Context, d *sql.DB, migs []Migration) error {
 		if n > 0 {
 			continue
 		}
-		err := Tx(ctx, d, func(tx *sql.Tx) error {
-			if m.SQL != "" {
-				if _, err := tx.ExecContext(ctx, m.SQL); err != nil {
-					return errs.Database.Wrap(err)
-				}
-			}
-			if m.Do != nil {
-				if err := m.Do(ctx, tx); err != nil {
-					return err
-				}
-			}
-			_, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)`,
-				m.Name, time.Now().UTC().Format(time.RFC3339))
-			return errs.Database.Of(err)
-		})
-		if err != nil {
-			return fmt.Errorf("migration %s: %w", m.Name, err)
+		if err := Tx(ctx, d, func(tx *sql.Tx) error { return apply(ctx, tx, m) }); err != nil {
+			return err
 		}
 	}
 	return nil
+}
+
+// apply runs one migration and writes it in the ledger.
+func apply(ctx context.Context, tx *sql.Tx, m Migration) error {
+	if m.SQL != "" {
+		if _, err := tx.ExecContext(ctx, m.SQL); err != nil {
+			return fmt.Errorf("migration %s: %w", m.Name, errs.Database.Wrap(err))
+		}
+	}
+	if m.Do != nil {
+		if err := m.Do(ctx, tx); err != nil {
+			return fmt.Errorf("migration %s: %w", m.Name, err)
+		}
+	}
+	_, err := tx.ExecContext(ctx, `INSERT INTO schema_migrations (name, applied_at) VALUES (?, ?)`,
+		m.Name, time.Now().UTC().Format(time.RFC3339))
+	return errs.Database.Of(err)
 }
 
 // Pending names the migrations not yet applied.
@@ -117,19 +119,53 @@ func Pending(ctx context.Context, d *sql.DB, migs []Migration) ([]string, error)
 	return out, nil
 }
 
-// Wipe drops every table, the ledger included, then migrates afresh: the
-// database a first launch would create. Foreign keys are off while it
-// drops, so the order doesn't matter.
-func Wipe(ctx context.Context, d *sql.DB, migs []Migration) error {
+// Wipe drops every table, the ledger included, and migrates afresh: the
+// database a first launch would create. It is one transaction, so no one
+// sees a database with no tables, and a wipe that fails leaves everything
+// as it was. before and after, when given, run in it before anything is
+// dropped and last.
+func Wipe(ctx context.Context, d *sql.DB, migs []Migration, before, after func(*sql.Tx) error) error {
 	conn, err := d.Conn(ctx)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
 	defer cleanup.Close(conn)
+	// Off while it drops, so the order doesn't matter, and only settable
+	// outside a transaction. The connection goes back to the pool, so it is
+	// on again however this ends.
 	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = OFF`); err != nil {
 		return errs.Database.Wrap(err)
 	}
-	rows, err := conn.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
+	defer func() {
+		_, err := conn.ExecContext(context.WithoutCancel(ctx), `PRAGMA foreign_keys = ON`)
+		cleanup.Log("db: foreign keys on again after a wipe", err)
+	}()
+	tx, err := conn.BeginTx(ctx, nil)
+	if err != nil {
+		return errs.Database.Wrap(err)
+	}
+	if err := wipe(ctx, tx, migs, before, after); err != nil {
+		cleanup.Rollback(tx)
+		return err
+	}
+	if err := tx.Commit(); err != nil {
+		return errs.Database.Wrap(err)
+	}
+	// What was there is gone from the file too, not only from the tables. The
+	// wipe is done by now, whatever this says: failing here would have a
+	// caller stop halfway through a reset.
+	_, err = conn.ExecContext(ctx, `VACUUM`)
+	cleanup.Log("db: shrink the file after a wipe", err)
+	return nil
+}
+
+func wipe(ctx context.Context, tx *sql.Tx, migs []Migration, before, after func(*sql.Tx) error) error {
+	if before != nil {
+		if err := before(tx); err != nil {
+			return err
+		}
+	}
+	rows, err := tx.QueryContext(ctx, `SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'`)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
@@ -138,23 +174,31 @@ func Wipe(ctx context.Context, d *sql.DB, migs []Migration) error {
 		var t string
 		if err := rows.Scan(&t); err != nil {
 			cleanup.Close(rows)
-			return errs.Database.Of(err)
+			return errs.Database.Wrap(err)
 		}
 		tables = append(tables, t)
 	}
 	cleanup.Close(rows)
+	if err := rows.Err(); err != nil {
+		return errs.Database.Wrap(err)
+	}
 	for _, t := range tables {
-		if _, err := conn.ExecContext(ctx, fmt.Sprintf(`DROP TABLE IF EXISTS "%s"`, t)); err != nil {
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf(`DROP TABLE IF EXISTS "%s"`, t)); err != nil {
 			return errs.Database.Wrap(err)
 		}
 	}
-	if _, err := conn.ExecContext(ctx, `PRAGMA foreign_keys = ON`); err != nil {
+	if _, err := tx.ExecContext(ctx, ledger); err != nil {
 		return errs.Database.Wrap(err)
 	}
-	if _, err := conn.ExecContext(ctx, `VACUUM`); err != nil {
-		return errs.Database.Wrap(err)
+	for _, m := range migs {
+		if err := apply(ctx, tx, m); err != nil {
+			return err
+		}
 	}
-	return Migrate(ctx, d, migs)
+	if after == nil {
+		return nil
+	}
+	return after(tx)
 }
 
 // Tx runs fn in a transaction, committing when it returns nil.
