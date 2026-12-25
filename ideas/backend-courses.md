@@ -122,7 +122,7 @@ tool that reports its own cost, fix this in track 5).
   condition healed); a run cut short by shutdown, a crash or a pause is not a try.
 - Healing has explicit triggers only: saving a key (key, credit), a passing health
   check in Settings, Try again on a waiting incident, and any model call that works.
-  No background probe, so out of credit waits for Try again.
+  Since 2026-12-25 also a probe: one waiting step is let run now and then.
 - No Stop: a running step whose subject is removed pauses, and resumes if the
   removal is undone. Ask's "stopped by you" is designed in track 6.
 - All eight conditions clear: a passing failure still failing after three tries
@@ -249,6 +249,9 @@ sheets; then web pages as text materials.
   set ("HW 3 #4") is matched against set titles and positions; else the earlier
   sheets are searched. The evals run on a key Jack pastes in the environment's
   secure form, capped at $5.
+- **5b, part 6: boxing by hand** (branch `box-by-hand`): `question.point_out` and
+  `question.box`; see `design/backend.md`, "Boxing by hand". The boxes are kept on
+  the question, so a find is only ever PSet's (this replaces the note under part 1).
 - **5b, part 5: editing a problem** (branch `edit-question`): `question.edit`;
   see `design/backend.md`, "Editing a problem".
 - **5b, part 4: the worksheet** (branch `worksheet`): `GET /api/sets/{id}/worksheet`;
@@ -267,6 +270,10 @@ sheets; then web pages as text materials.
   only where no live student-made find is, or a student find marks itself.
 
 **6. Ask.** Turns per course on the same documents and stream; memory.
+
+- **Memory** (branch `memory-on-store`): built, `internal/remember`; see
+  `design/backend.md`, "Memory". At the cut-over the old `internal/memory` goes and
+  this package can take its name.
 
 **7. Undo, and the rest.** Built ahead of 4 to 6, in four pull requests: 7a the
 action catalog, its route, Undo and the course actions; 7b places; 7c errors (the

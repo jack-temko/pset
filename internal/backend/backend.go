@@ -14,6 +14,7 @@ import (
 	"github.com/jackt/pset/internal/library"
 	"github.com/jackt/pset/internal/material"
 	"github.com/jackt/pset/internal/place"
+	"github.com/jackt/pset/internal/remember"
 	"github.com/jackt/pset/internal/runner"
 	"github.com/jackt/pset/internal/spend"
 	"github.com/jackt/pset/internal/store"
@@ -52,6 +53,7 @@ type Backend struct {
 	Study     *study.Service
 	Spend     *spend.Service
 	Work      *work.Service
+	Memories  *remember.Service
 }
 
 // New builds every feature on s. With a nil store and no runner it is the
@@ -79,6 +81,7 @@ func New(s *store.Store, o Options) *Backend {
 		Health:    health.New(hc),
 		Study:     study.New(s, c),
 		Spend:     spend.New(s),
+		Memories:  remember.New(s, c),
 	}
 	b.Work = work.New(work.Config{Store: s, Actions: c, Runner: o.Runner, Materials: b.Materials, ChatModel: o.ChatModel, Seconds: b.Study.QuestionSeconds})
 	return b
@@ -97,5 +100,6 @@ func (b *Backend) Routes(mux *http.ServeMux) {
 	b.Health.Routes(mux)
 	b.Study.Routes(mux)
 	b.Spend.Routes(mux)
+	b.Memories.Routes(mux)
 	b.Work.Routes(mux)
 }
