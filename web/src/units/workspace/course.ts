@@ -1,3 +1,5 @@
+import { bookOf } from '@/units/material/sample';
+import { pageLabel } from '@/units/material/types';
 import type { WorkSet } from '@/units/work/sets';
 import type { Tab } from './model';
 
@@ -31,7 +33,7 @@ export function tabLabel(c: Course, t: Tab): { label: string; note?: string } {
   if (t.kind === 'ask') return { label: 'Ask' };
   return {
     label: materialOf(c, t.ref)?.name ?? t.ref,
-    note: `p. ${String(t.page ?? 1)}`,
+    note: pageLabel(bookOf(t.ref), t.page ?? 1),
   };
 }
 

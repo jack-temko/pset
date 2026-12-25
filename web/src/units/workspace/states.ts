@@ -1,17 +1,20 @@
+import { bookOf } from '@/units/material/sample';
+import { pdfOf } from '@/units/material/types';
+
 import * as m from './model';
 
-const start = () => m.openSet('ps4', { ref: 'griffiths', page: 111 });
+const start = () => m.openSet('ps4', { ref: 'griffiths', page: 123 });
 
 const book = (ref: string, page: number): m.Spec => ({
   kind: 'material',
   ref,
-  page,
+  page: pdfOf(bookOf(ref), page),
 });
 
 /** The workspace's design-page states, each as the state it opens in. */
 export const STATES = {
   opening: start,
-  followed: () => m.follow(start(), 1, 'griffiths', 113),
+  followed: () => m.follow(start(), 1, 'griffiths', 125),
   'two-materials': () => {
     const st = m.add(start(), 0, book('notes', 6));
     return m.select(st, st.sides[0][0].id);

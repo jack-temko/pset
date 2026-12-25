@@ -12,6 +12,7 @@ import { CourseScreen } from '@/screens/course';
 import { HomeScreen } from '@/screens/home';
 import { ListScreen } from '@/screens/list';
 import { SettingsScreen } from '@/screens/settings';
+import { WorkspaceScreen } from '@/screens/workspace';
 import { Errors as ErrorCatalog } from '@/pages/errors';
 import { Workspace } from '@/pages/workspace';
 
@@ -45,6 +46,7 @@ export default function App() {
         <Route path="/" element={<HomeScreen />} />
         <Route path="/courses" element={<ListScreen kind="courses" />} />
         <Route path="/courses/:id" element={<CourseScreen />} />
+        <Route path="/courses/:id/work" element={<WorkspaceScreen />} />
         <Route path="/assignments" element={<ListScreen kind="work" />} />
         <Route path="/materials" element={<ListScreen kind="materials" />} />
         <Route path="/settings" element={<SettingsScreen />} />

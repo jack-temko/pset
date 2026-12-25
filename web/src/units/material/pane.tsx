@@ -9,7 +9,7 @@ import {
 } from 'react';
 
 import { Button } from '@/units/button';
-import { ErrorNotice } from '@/units/error-notice';
+import { ErrorNotice, type ErrorWords } from '@/units/error-notice';
 import { Controls, type Api } from './controls';
 import { Contents } from './contents';
 import { sessionMemory, type Memory } from './memory';
@@ -23,6 +23,8 @@ import {
   stepZoom,
 } from './zoom';
 import {
+  lastPrinted,
+  pageLabel,
   pdfOf,
   printedOf,
   type Book,
@@ -52,12 +54,11 @@ const clamp = (n: number, lo: number, hi: number) =>
 /** A page that is still loading, and one that could not be drawn. */
 type Load = 'loading' | 'ready' | 'failed';
 
-/** The section that starts on a printed page, for its heading in the sample. */
-function headingAt(tree: readonly Section[], printed: number | undefined) {
-  if (printed === undefined) return undefined;
+/** The section that starts on a page, for its heading in the sample. */
+function headingAt(tree: readonly Section[], pdf: number) {
   const walk = (list: readonly Section[]): string | undefined => {
     for (const s of list) {
-      if (s.page === printed) return s.title;
+      if (s.page === pdf) return s.title;
       const deeper = s.sections && walk(s.sections);
       if (deeper) return deeper;
     }
@@ -65,11 +66,6 @@ function headingAt(tree: readonly Section[], printed: number | undefined) {
   };
   return walk(tree);
 }
-
-const label = (book: Book, pdf: number) => {
-  const printed = printedOf(book, pdf);
-  return printed === undefined ? `PDF ${String(pdf)}` : `p. ${String(printed)}`;
-};
 
 interface SlotProps {
   book: Book;
@@ -81,6 +77,9 @@ interface SlotProps {
   h: number;
   loadMs: number;
   broken: boolean;
+  /** Where a page's picture is, at about this many pixels wide; the sample
+   *  draws its own. */
+  image?: (pdf: number, width: number) => string;
   /** Pages that have arrived, kept by the pane so scrolling back is calm. */
   loaded: Set<number>;
   flash?: { rect: Rect; n: number };
@@ -89,6 +88,14 @@ interface SlotProps {
   onBox: (box: Box) => void;
   onRemoveBox: (box: Box) => void;
 }
+
+/** The widths page pictures are asked for in: a few, so a resize or a small
+ *  zoom shows the picture it has instead of asking for another. */
+const WIDTHS = [800, 1200, 1600, 2400] as const;
+const stepUp = (w: number) => {
+  const want = w * (window.devicePixelRatio || 1);
+  return WIDTHS.find((x) => x >= want) ?? 2400;
+};
 
 /** One page's place in the scroll: a plain page-shaped box until its image
  *  arrives, then the image fading in (M9); or what failed. */
@@ -102,6 +109,7 @@ function PageSlot({
   h,
   loadMs,
   broken,
+  image,
   loaded,
   flash,
   boxing,
@@ -111,13 +119,15 @@ function PageSlot({
 }: SlotProps) {
   // No wait at all (the sample's 0) is an answer already.
   const [load, setLoad] = useState<Load>(() =>
-    loaded.has(pdf) || loadMs <= 0
+    loaded.has(pdf) || (loadMs <= 0 && image === undefined)
       ? broken && !loaded.has(pdf)
         ? 'failed'
         : 'ready'
       : 'loading',
   );
   const [fade, setFade] = useState(false);
+  /** Which try at the picture this is: a new one asks the server again. */
+  const [tries, setTries] = useState(0);
   const [wasBoxing, setWasBoxing] = useState(boxing);
   const [draft, setDraft] = useState<{
     x0: number;
@@ -133,7 +143,8 @@ function PageSlot({
   }
 
   useEffect(() => {
-    if (load !== 'loading') return;
+    // A real picture says itself when it is in.
+    if (load !== 'loading' || image !== undefined) return;
     const t = setTimeout(
       () => {
         if (broken) setLoad('failed');
@@ -148,7 +159,7 @@ function PageSlot({
     return () => {
       clearTimeout(t);
     };
-  }, [load, broken, loadMs, loaded, pdf]);
+  }, [load, broken, loadMs, loaded, pdf, image]);
 
   const at = (e: ReactPointerEvent<HTMLElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -190,18 +201,40 @@ function PageSlot({
           onBox({ pdf, ...rect });
       }}
     >
-      {load === 'ready' && (
+      {image !== undefined && load !== 'failed' && (
+        <img
+          key={tries}
+          src={`${image(pdf, stepUp(w))}${tries === 0 ? '' : `&try=${String(tries)}`}`}
+          alt={pageLabel(book, pdf)}
+          draggable={false}
+          onLoad={() => {
+            if (load === 'ready') return;
+            loaded.add(pdf);
+            setFade(true);
+            setLoad('ready');
+          }}
+          onError={() => {
+            loaded.delete(pdf);
+            setLoad('failed');
+          }}
+          className={`size-full bg-(--ds-page) ${load === 'loading' ? 'opacity-0' : fade ? 'page-fade' : ''}`}
+        />
+      )}
+      {image === undefined && load === 'ready' && (
         <div className={`size-full ${fade ? 'page-fade' : ''}`}>
           <SamplePage
             book={book}
             pdf={pdf}
             name={name}
-            heading={headingAt(book.contents, printedOf(book, pdf))}
+            heading={headingAt(book.contents, pdf)}
           />
         </div>
       )}
       {load === 'loading' && (
-        <div data-loading className="size-full bg-(--ds-bg-raised)" />
+        <div
+          data-loading
+          className="pointer-events-none absolute inset-0 bg-(--ds-bg-raised)"
+        />
       )}
       {load === 'failed' && (
         // Near the top of the page, and kept in view while the page scrolls by:
@@ -210,13 +243,14 @@ function PageSlot({
           <div className="sticky top-16 w-full max-w-[560px]">
             <ErrorNotice
               error={{
-                what: `Couldn't draw ${label(book, pdf)}`,
+                what: `Couldn't draw ${pageLabel(book, pdf)}`,
                 why: "The picture of this page did not arrive, so it can't be shown. The rest of the material is fine.",
               }}
               actions={[
                 {
                   label: 'Try again',
                   onPress: () => {
+                    setTries((n) => n + 1);
                     setLoad('loading');
                   },
                 },
@@ -288,7 +322,7 @@ export interface MaterialProps {
   tabId: string;
   /** Where the place is kept. */
   memory?: Memory;
-  /** The printed page the tab is on. When it changes, the pane goes there. */
+  /** The PDF page the tab is on. When it changes, the pane goes there. */
   page?: number;
   /** Open on this PDF page instead (a page with no printed number). */
   startPdf?: number;
@@ -306,17 +340,22 @@ export interface MaterialProps {
   status?: 'ready' | 'reading' | 'failed';
   /** About how many minutes the reading in takes. */
   readingMin?: number;
+  /** Where a page's picture is, at about this many pixels wide. Without it
+   *  the pane draws the sample's pages. */
+  image?: (pdf: number, width: number) => string;
+  /** What is wrong with a book that could not be read. */
+  failure?: ErrorWords;
   /** How long a page takes to arrive, in milliseconds (the sample's). */
   loadMs?: number;
   /** PDF pages that cannot be drawn (the sample's). */
   brokenPages?: readonly number[];
-  /** A page link's request (P11): turn to the printed page and flash the
+  /** A page link's request (P11): turn to the PDF page and flash the
    *  box. A new `n` flashes again. */
   flash?: { page: number; box: Rect; n: number };
   /** Boxing mode (M11): what the student is drawing a box around, and the
-   *  printed page to turn to. */
+   *  PDF page to turn to. */
   boxing?: { label: string; page?: number };
-  /** The page you scrolled to changed: its printed number. */
+  /** The page you scrolled to changed: its PDF page. */
   onPage?: (page: number) => void;
   /** Done in boxing mode, with every box drawn. */
   onDone?: (boxes: readonly Box[]) => void;
@@ -348,6 +387,8 @@ export function Material({
   startBoxes,
   status = 'ready',
   readingMin,
+  image,
+  failure,
   loadMs = 120,
   brokenPages = [],
   flash,
@@ -373,11 +414,18 @@ export function Material({
     () => memory.get(tabId)?.loaded ?? new Set<number>(),
   );
   const [left, setLeft] = useState(0);
-  /** The PDF page of the last jump, shown until the student scrolls. */
-  const [pinned, setPinned] = useState<number>();
+  /** The PDF page of the last jump, shown until the student scrolls. Opening
+   *  is the first jump: the scroll is not there yet when the page is asked. */
+  const [pinned, setPinned] = useState<number | undefined>(() =>
+    clamp(startPdf ?? page ?? memory.get(tabId)?.page ?? 1, 1, book.pdfPages),
+  );
   const root = useRef<HTMLDivElement>(null);
 
-  const printedMax = book.printedPages;
+  const printedMax = lastPrinted(book);
+  const inBook = useCallback(
+    (pdf: number) => clamp(pdf, 1, book.pdfPages),
+    [book],
+  );
   const [goTo, setGoTo] = useState<{ text: string } | null>(() =>
     startGoTo ? { text: startGoTo.text } : null,
   );
@@ -402,8 +450,8 @@ export function Material({
     at: (() => {
       const kept = memory.get(tabId);
       if (startPdf !== undefined) return startPdf - 1;
-      if (kept && kept.page === page) return kept.at;
-      return pdfOf(book, clamp(page ?? 1, 1, book.printedPages)) - 1;
+      if (kept && (page === undefined || kept.page === page)) return kept.at;
+      return clamp(page ?? 1, 1, book.pdfPages) - 1;
     })(),
     cy: 0,
     cx: 0,
@@ -471,24 +519,13 @@ export function Material({
       zoom,
       left: el.scrollLeft,
       loaded,
-      page: printedHere ?? reported.current,
+      page: pdfHere,
     });
-    if (printedHere !== undefined && printedHere !== reported.current) {
-      reported.current = printedHere;
-      onPage?.(printedHere);
+    if (pdfHere !== reported.current) {
+      reported.current = pdfHere;
+      onPage?.(pdfHere);
     }
-  }, [
-    top,
-    left,
-    zoom,
-    width,
-    pitch,
-    printedHere,
-    loaded,
-    memory,
-    tabId,
-    onPage,
-  ]);
+  }, [top, left, zoom, width, pitch, pdfHere, loaded, memory, tabId, onPage]);
 
   const toPdf = useCallback((pdf: number, inside = 0) => {
     const el = scroller.current;
@@ -513,8 +550,8 @@ export function Material({
   useEffect(() => {
     if (!ready || page === undefined || page === reported.current) return;
     reported.current = page;
-    toPdf(pdfOf(book, clamp(page, 1, printedMax)));
-  }, [page, ready, book, printedMax, toPdf]);
+    toPdf(inBook(page));
+  }, [page, ready, inBook, toPdf]);
 
   const flashN = flash?.n;
   const flashPage = flash?.page;
@@ -525,8 +562,8 @@ export function Material({
     if (flashed.current === flashN) return;
     flashed.current = flashN;
     reported.current = flashPage;
-    toPdf(pdfOf(book, clamp(flashPage, 1, printedMax)), flashY);
-  }, [flashN, flashPage, flashY, ready, book, printedMax, toPdf]);
+    toPdf(inBook(flashPage), flashY);
+  }, [flashN, flashPage, flashY, ready, inBook, toPdf]);
 
   const boxPage = boxing?.page;
   const boxed2 = useRef<number | undefined>(undefined);
@@ -535,8 +572,8 @@ export function Material({
     if (boxed2.current === boxPage) return;
     boxed2.current = boxPage;
     reported.current = boxPage;
-    toPdf(pdfOf(book, clamp(boxPage, 1, printedMax)));
-  }, [boxPage, ready, book, printedMax, toPdf]);
+    toPdf(inBook(boxPage));
+  }, [boxPage, ready, inBook, toPdf]);
 
   // Zoom (M7). Every way of zooming ends here: the spot at (cx, cy) in the
   // view, the middle by default, stays put.
@@ -687,7 +724,9 @@ export function Material({
       <div className="flex h-full min-h-0 items-center justify-center bg-(--ds-bg) p-8 text-center">
         <p className="ds-body flex max-w-md items-center gap-3 text-(--ds-fg-muted)">
           <span className="ds-shimmer [overflow-wrap:anywhere]">
-            {`Reading ${name}, about ${String(readingMin ?? 2)} min`}
+            {readingMin === undefined
+              ? `Reading ${name}`
+              : `Reading ${name}, about ${String(readingMin)} min`}
           </span>
         </p>
       </div>
@@ -697,12 +736,16 @@ export function Material({
     return (
       <div className="flex h-full min-h-0 items-center justify-center bg-(--ds-bg) p-8">
         <ErrorNotice
-          error={{
-            what: `Couldn't read ${name}`,
-            why: 'The file ended before its last page, so it is probably damaged or only partly downloaded.',
-            fix: 'If it fails again, add it again from a fresh copy.',
-          }}
-          actions={[{ label: 'Read it again', onPress: onRetry }]}
+          error={
+            failure ?? {
+              what: `Couldn't read ${name}`,
+              why: 'The file ended before its last page, so it is probably damaged or only partly downloaded.',
+              fix: 'If it fails again, add it again from a fresh copy.',
+            }
+          }
+          actions={
+            onRetry ? [{ label: 'Read it again', onPress: onRetry }] : []
+          }
         />
       </div>
     );
@@ -795,15 +838,18 @@ export function Material({
           </>
         ) : (
           <>
-            <Button
-              variant="quiet"
-              icon={List}
-              onPress={() => {
-                setContents((o) => !o);
-              }}
-            >
-              Contents
-            </Button>
+            {/* A material whose structure PSet couldn't read has none. */}
+            {book.contents.length > 0 && (
+              <Button
+                variant="quiet"
+                icon={List}
+                onPress={() => {
+                  setContents((o) => !o);
+                }}
+              >
+                Contents
+              </Button>
+            )}
           </>
         )}
       </div>
@@ -812,11 +858,12 @@ export function Material({
           <Contents
             name={name}
             tree={book.contents}
-            printed={printedHere}
+            pdf={pdfHere}
+            numberOf={(p) => printedOf(book, p)}
             beside={beside}
             onPick={(p) => {
               if (!beside) setContents(false);
-              toPdf(pdfOf(book, p));
+              toPdf(p);
             }}
           />
         )}
@@ -862,9 +909,10 @@ export function Material({
                   h={pageH}
                   loadMs={loadMs}
                   broken={brokenPages.includes(pdf)}
+                  image={image}
                   loaded={loaded}
                   flash={
-                    flash && pdfOf(book, flash.page) === pdf
+                    flash?.page === pdf
                       ? { rect: flash.box, n: flash.n }
                       : undefined
                   }

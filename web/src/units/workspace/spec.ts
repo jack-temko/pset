@@ -188,6 +188,14 @@ export default defineSpec({
   log: 'web/src/units/workspace/log.md',
   decisions: [
     {
+      id: 'workspace-d19',
+      decision:
+        'What is open is remembered per course on the server, and each tab its own page, spot and zoom. The address carries only what a link opens, then drops it.',
+      why: 'S8 and W3: remembered per course. An address that also held it would change on every scroll, and a reload would undo what was opened since.',
+      beat: 'The whole state in the address (workspace-d9)',
+      date: '2026-12-25',
+    },
+    {
       id: 'workspace-d1',
       decision:
         'The top bar is the path only, "PSet / Circuits I / Problem set 4", and Settings. Progress lives in the work pane.',
