@@ -135,8 +135,8 @@ type Question struct {
 	// GuideID is its guide, a document holding the hint and the
 	// walkthrough; absent until the guide is first written or asked for.
 	GuideID string `json:"guideId,omitempty"`
-	// Steps is PSet's work on it, in order: find, figures (if it has any),
-	// guide, check. The guide step's state says whether the guide is out of
+	// Steps is PSet's work on it, in order: find, figures (done at once,
+	// with no calls, for a problem without any), guide, check. The guide step's state says whether the guide is out of
 	// date. Never null.
 	Steps []step.Step `json:"steps"`
 	// RemovedAt is when the student removed it (RFC 3339): "Removed 4.62.

@@ -79,6 +79,7 @@ func (s *Service) declareReads() {
 		}})
 		s.c.Runner.Add(runner.Pipeline{Kind: change.ResourceQuestion, Steps: []runner.Handler{
 			{Name: step.NameFind, Model: llm.Finder.Model, Input: findInput, Run: s.findStep},
+			{Name: step.NameFigures, Model: llm.Reader.Model, Input: figuresInput, Run: s.figuresStep},
 		}})
 	}
 }

@@ -146,6 +146,9 @@ func (s *Service) Detail(ctx context.Context, id string) (Detail, error) {
 	if out.Finds, err = s.finds(ctx, id); err != nil {
 		return Detail{}, err
 	}
+	if out.Readings, err = s.readings(ctx, id); err != nil {
+		return Detail{}, err
+	}
 	return out, nil
 }
 
@@ -197,4 +200,5 @@ func (s *Service) Routes(mux *http.ServeMux) {
 		return s.Detail(r.Context(), r.PathValue("id"))
 	}))
 	s.readRoutes(mux)
+	s.figureRoutes(mux)
 }
