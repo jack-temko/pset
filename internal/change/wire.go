@@ -17,6 +17,9 @@ const (
 	// ResourceMaterial is a document with pages in a course: a textbook, a
 	// handout, an assignment sheet.
 	ResourceMaterial Resource = "material"
+	// ResourceVersion is one file of a material, as it was added: its pages
+	// and contents never change, so what was found on it stays put.
+	ResourceVersion Resource = "version"
 	// ResourceSet is a problem set: the work.
 	ResourceSet Resource = "set"
 	// ResourceQuestion is one problem of a set, as the student made it.

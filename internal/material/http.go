@@ -48,9 +48,9 @@ func (s *Service) Routes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /api/materials/{id}/contents", httpx.Reply(func(r *http.Request) (Contents, error) {
 		return s.Contents(r.Context(), r.PathValue("id"))
 	}))
-	// A page, at about ?w= pixels wide. A material's pages never change
-	// under its id, so the browser may keep them for good.
-	mux.HandleFunc("GET /api/materials/{id}/pages/{n}/image", httpx.H(func(w http.ResponseWriter, r *http.Request) error {
+	// A page of a version, at about ?w= pixels wide. A version's pages never
+	// change, so the browser may keep them for good.
+	mux.HandleFunc("GET /api/versions/{id}/pages/{n}/image", httpx.H(func(w http.ResponseWriter, r *http.Request) error {
 		n, err := strconv.Atoi(r.PathValue("n"))
 		if err != nil {
 			return errs.Gone.New("thing", "page")

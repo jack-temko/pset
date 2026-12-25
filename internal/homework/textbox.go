@@ -37,7 +37,7 @@ func (s *Service) wholeText(ctx context.Context, m model, book Book, q row, loc 
 	if number == "" {
 		return pdf.Rect{}, false
 	}
-	reply, err := m.client.ChatOnce(ctx, boxer.Ask(llm.ChatRequest{Messages: []llm.Message{
+	reply, err := m.chatOnce(ctx, boxer.Ask(llm.ChatRequest{Messages: []llm.Message{
 		llm.TextMessage("system", "<hint>BOX</hint>"),
 		{Role: "user", Content: llm.PartsContent(llm.ImagePart(pageURL), llm.TextPart(startsPrompt))},
 	}}))

@@ -28,10 +28,12 @@ func New(s *store.Store) *Service { return &Service{s} }
 
 // The steps whose calls each kind of thing counts, ?1 its id.
 const (
-	materialSteps = `s.subject_kind = 'material' AND s.subject_id = ?1`
+	// A material's import is its versions' steps, every version's.
+	materialSteps = `s.subject_kind = 'version' AND s.subject_id IN (SELECT id FROM versions WHERE material_id = ?1)`
 	setSteps      = `(s.subject_kind = 'set' AND s.subject_id = ?1)
 		OR (s.subject_kind = 'question' AND s.subject_id IN (SELECT id FROM questions WHERE set_id = ?1))`
-	courseSteps = `(s.subject_kind = 'material' AND s.subject_id IN (SELECT id FROM materials WHERE course_id = ?1))
+	courseSteps = `(s.subject_kind = 'version' AND s.subject_id IN
+			(SELECT v.id FROM versions v JOIN materials m ON m.id = v.material_id WHERE m.course_id = ?1))
 		OR (s.subject_kind = 'set' AND s.subject_id IN (SELECT id FROM sets WHERE course_id = ?1))
 		OR (s.subject_kind = 'question' AND s.subject_id IN
 			(SELECT q.id FROM questions q JOIN sets x ON x.id = q.set_id WHERE x.course_id = ?1))
@@ -90,7 +92,7 @@ func (s *Service) read(ctx context.Context, which, id string) (Spend, error) {
 
 // courseOf is SQL for the course of step s's subject.
 const courseOf = `CASE s.subject_kind
-	WHEN 'material' THEN (SELECT course_id FROM materials WHERE id = s.subject_id)
+	WHEN 'version' THEN (SELECT m.course_id FROM versions v JOIN materials m ON m.id = v.material_id WHERE v.id = s.subject_id)
 	WHEN 'set' THEN (SELECT course_id FROM sets WHERE id = s.subject_id)
 	WHEN 'question' THEN (SELECT x.course_id FROM questions q JOIN sets x ON x.id = q.set_id WHERE q.id = s.subject_id)
 	WHEN 'turn' THEN (SELECT course_id FROM turns WHERE id = s.subject_id)

@@ -32,16 +32,18 @@ func newStore(t *testing.T) *store.Store {
 	now := db.Now()
 	stmts := []string{
 		`INSERT INTO courses (id, name, created_at) VALUES ('c1', 'ECE 210', ?1), ('c2', 'MATH 285', ?1)`,
-		`INSERT INTO materials (id, course_id, title, added_at) VALUES ('m1', 'c1', 'Book', ?1), ('m2', 'c2', 'Other', ?1)`,
+		`INSERT INTO materials (id, course_id, title, version_id, added_at) VALUES ('m1', 'c1', 'Book', 'v1', ?1), ('m2', 'c2', 'Other', 'v2', ?1)`,
+		// m1's import was read twice: its first version, then a new one.
+		`INSERT INTO versions (id, material_id, added_at) VALUES ('v0', 'm1', ?1), ('v1', 'm1', ?1), ('v2', 'm2', ?1)`,
 		`INSERT INTO sets (id, course_id, title, created_at) VALUES ('s1', 'c1', 'Set 4', ?1)`,
 		`INSERT INTO questions (id, set_id, position, text, created_at) VALUES ('q1', 's1', 0, '2.1', ?1)`,
 		`INSERT INTO turns (id, course_id, question, created_at) VALUES ('t1', 'c1', 'why?', ?1)`,
 		`INSERT INTO steps (id, subject_kind, subject_id, name, position, state, created_at) VALUES
-			('st-m1', 'material', 'm1', 'contents', 0, 'done', ?1),
+			('st-m1', 'version', 'v1', 'contents', 0, 'done', ?1),
 			('st-s1', 'set', 's1', 'rank', 0, 'done', ?1),
 			('st-q1', 'question', 'q1', 'find', 0, 'done', ?1),
 			('st-t1', 'turn', 't1', 'answer', 0, 'done', ?1),
-			('st-m2', 'material', 'm2', 'contents', 0, 'done', ?1)`,
+			('st-m2', 'version', 'v2', 'contents', 0, 'done', ?1)`,
 		// Each step's calls: one counted call of 100 tokens and $0.01 for the
 		// material's, a fallback's answer on the question, a failed call nobody
 		// reported usage for on the set, and the other course's call.
@@ -116,6 +118,23 @@ func TestACoursesAndAMaterialsSpend(t *testing.T) {
 	if m.Total.Calls != 1 || m.Total.Tokens != 100 || len(m.Models) != 1 {
 		t.Fatalf("the material %+v", m)
 	}
+	// A version the material had before still counts toward it.
+	if err := svc.s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO steps (id, subject_kind, subject_id, name, position, state, created_at) VALUES ('st-v0', 'version', 'v0', 'contents', 0, 'done', ?)`, db.Now()); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO calls (step_id, attempt, at, model, answered, prompt_tokens, completion_tokens, cost, ms, counted, error_id) VALUES
+			('st-v0', 1, ?, 'a/writer', 'a/writer', 5, 0, 0.001, 10, 1, '')`, db.Now())
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := svc.Material(bg, "m1"); err != nil || m.Total.Calls != 2 {
+		t.Fatalf("the material with its old version's call %+v %v", m.Total, err)
+	}
+	if c, err := svc.Course(bg, "c1"); err != nil || c.Total.Calls != 6 {
+		t.Fatalf("the course with an old version's call %+v %v", c.Total, err)
+	}
 	none, err := svc.Material(bg, "nothing")
 	if err != nil || none.Models == nil || len(none.Models) != 0 || none.Total.Calls != 0 {
 		t.Fatalf("nothing called: %+v %v", none, err)
@@ -149,7 +168,7 @@ func TestSpendSince(t *testing.T) {
 	week := time.Now().Add(-7 * 24 * time.Hour)
 	if err := s.Write(bg, change.ActorPSet, "", func(tx *sql.Tx) error {
 		if _, err := tx.Exec(`INSERT INTO steps (id, subject_kind, subject_id, name, position, state, created_at) VALUES
-			('st-gone', 'material', 'm-gone', 'contents', 0, 'done', ?)`, db.Now()); err != nil {
+			('st-gone', 'version', 'v-gone', 'contents', 0, 'done', ?)`, db.Now()); err != nil {
 			return err
 		}
 		_, err := tx.Exec(`INSERT INTO calls (step_id, attempt, at, model, answered, prompt_tokens, completion_tokens, cost, ms, counted, error_id) VALUES

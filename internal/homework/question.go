@@ -315,7 +315,7 @@ func (s *Service) readFigures(ctx context.Context, m model, book Book, q row, fo
 			content.AppendPart(llm.TextPart("The tutor working from an earlier reading questioned this point: " + focus +
 				"\nLook at it in the figures closely and read what they show. The earlier reading may have been right."))
 		}
-		return m.client.ChatOnce(ctx, llm.Reader.Ask(llm.ChatRequest{ReasoningEffort: effort, Messages: []llm.Message{
+		return m.chatOnce(ctx, llm.Reader.Ask(llm.ChatRequest{ReasoningEffort: effort, Messages: []llm.Message{
 			llm.TextMessage("system", system),
 			{Role: "user", Content: content},
 		}}))
@@ -465,6 +465,17 @@ func (s *Service) write(ctx context.Context, m model, book Book, q row) error {
 type model struct {
 	client *llm.Client
 	name   string
+	// wrap, when set, is given every request first: the new backend's step
+	// runner keys each call to its step so (craft.go).
+	wrap func(llm.ChatRequest) llm.ChatRequest
+}
+
+// chatOnce asks once, through wrap.
+func (m model) chatOnce(ctx context.Context, req llm.ChatRequest) (string, error) {
+	if m.wrap != nil {
+		req = m.wrap(req)
+	}
+	return m.client.ChatOnce(ctx, req)
 }
 
 // pageImage is a page as a data URL for the model to look at.
@@ -631,6 +642,10 @@ const guideRounds = 10
 // setActivity shows what the writer is doing on the walkthrough's working
 // line.
 func (s *Service) setActivity(ctx context.Context, id, label string) {
+	if s.c.Activity != nil {
+		s.c.Activity(label)
+		return
+	}
 	if _, err := s.c.DB.ExecContext(ctx, `UPDATE questions SET activity = ? WHERE id = ?`, label, id); err != nil {
 		return
 	}

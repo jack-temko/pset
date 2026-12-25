@@ -17,6 +17,7 @@ export type ActionId =
   | "material.remove"
   | "material.rename"
   | "material.textbook"
+  | "material.version"
   | "question.add"
   | "question.done"
   | "question.move"
@@ -111,6 +112,13 @@ export const ACTIONS: Record<ActionId, Entry> = {
     needs: [],
     undoable: true,
     costs: false,
+  },
+  "material.version": {
+    id: "material.version",
+    name: "Upload a new version",
+    needs: ["pdf_reader"],
+    undoable: true,
+    costs: true,
   },
   "question.add": {
     id: "question.add",
@@ -232,6 +240,7 @@ export interface ActionInputs {
   "material.remove": material.Remove;
   "material.rename": material.Rename;
   "material.textbook": material.Textbook;
+  "material.version": material.NewVersion;
   "question.add": work.AddQuestions;
   "question.done": work.QuestionMark;
   "question.move": work.QuestionMove;

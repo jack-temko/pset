@@ -330,8 +330,9 @@ POST /api/uploads             multipart, field file -> {id, name}: a PDF staged 
                               material.add, kept a day
 GET  /api/courses/{id}/materials   the course's materials not removed, with their steps
 GET  /api/materials/{id}      one material, removed or not (a set may still use it)
-GET  /api/materials/{id}/contents  its contents as a tree of headings
-GET  /api/materials/{id}/pages/{n}/image?w=   a page as a JPEG, cached for good
+GET  /api/materials/{id}/contents  its current version's contents as a tree of headings
+GET  /api/versions/{id}/pages/{n}/image?w=   a page of a version (current or not) as a
+                              JPEG, cached for good: a version never changes
 GET  /api/courses/{id}/sets   a course's sets, due soonest first, undated last
 GET  /api/sets                every course's sets not turned in, for Home
 GET  /api/sets/{id}           a set's detail: its questions in order (finds and
@@ -386,6 +387,30 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   old homework's rules and words are kept (titles, dates, caps, notes); its pure
   reference and notes parsing is copied, until the cut-over deletes the old.
 
+- **Finds** (`internal/work/find.go`, track 5b): a looked-up question's `find` step
+  starts in the write that adds it (`question.add`, `read.import`). It tries, in
+  order: text naming an earlier set ("HW 3 #4", "problem 4 of homework 3") is that
+  set's problem, by its label or its place (a title naming the number as the set's,
+  "HW 3", wins over one where it is just a number); the course's textbooks, the one
+  this set's other problems were found in first, then the others oldest first (a
+  reference only where the book's numbering places it; an unplaceable one is first
+  rewritten by the model in the book's form); a label no textbook had is the newest
+  earlier set's problem with it; the three newest earlier sets' sheets, searched,
+  never the set's own. "Earlier" is a set added before this one, so two sets never
+  point at each other. A pinned page is looked at in the first textbook only, and
+  nothing else is tried. The two rules call no model. While a textbook is still
+  being read in, or an earlier problem it names is still being found, the step
+  waits and looks again (`runner.Later`: no try counted, no failure said); an
+  earlier problem looked up and not found is not built on. The looking
+  is the old finder's own ladder, exported from `internal/homework` (`craft.go`)
+  with its model calls keyed to the step, over material versions served as books
+  (`material.Service.Books`). A find is on a version (`versionId`) or an earlier
+  question (`earlierId`, its statement and figures copied), with its printed
+  label, its box and figures; nothing found fails the step as `work.not_found`
+  (cant), saying how to point it out. A question's find is read with its set's
+  detail. Not yet: two textbooks that both place a reference show both for the
+  student to pick (D11); the step takes the first that finds it.
+
 - **Time spent** (`internal/study`): the old activity on courses, in the store's
   `study` table (not logged; it goes with its course). Overlapping stretches count
   once; a removed course's time is left out. `time.clear` forgets it all (not
@@ -425,9 +450,29 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   several textbooks: ideas/dependencies-grill.md, D8 and D9), and search
   (a vector per page from the local Ollama; without it, words alone). Their craft is
   the old import's, called through `internal/library/craft.go`. Removing a material
-  pauses its import; undoing the removal resumes it. Files live in
-  `materials/<id>.pdf`; a daily sweep drops those the purge took and uploads past a
-  day.
+  pauses its import; undoing the removal resumes it.
+
+  **A material is the stable thing; each file is a version** (2026-12-02,
+  ideas/material-sources-grill.md, D7). A version holds the file and everything
+  read from it (pages, contents, search, page facts, numbering) and never changes;
+  the material holds what the student sees and sets (title, textbook, the sheet
+  links) and names its current version (`versionId`). The five steps run on the
+  version. `material.version {id, uploadId}` ("Upload a new version") adds a
+  version and moves the material to it in one undoable action: the version it
+  replaces is marked removed, so its steps pause, and it is kept, with its pages and
+  file, while anything (a find) is on it; Undo moves the material back. The same
+  file as the current version changes nothing, and a file that is already another
+  material in the course is refused, as adding it twice is. What the import finds
+  (the title read off the pages, whether it is a textbook) is the version's; the
+  material keeps only the student's own rename and shelf, and shows those once set,
+  else its version's (`store.MaterialTitle`, `MaterialTextbook`), so Undo of a new
+  version is exact. A new version starts with the shelf and numbering of the one
+  it replaces, until its own detection runs: a textbook stays one, with its
+  numbering, while a new version is read in, and if its detection fails. Page
+  images are served by
+  version, so an old find keeps showing the page it was found on. Files live in
+  `materials/<version id>.pdf`; a daily sweep drops those the purge took and
+  uploads past a day.
 
 - **Places** (`internal/place`): where the student was, how they laid it out and
   what they had not sent, one per owner, kind and tab, by the rule in

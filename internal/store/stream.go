@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -182,7 +183,7 @@ FROM changes WHERE seq > ? ORDER BY seq LIMIT ?`, seq, limit)
 			return nil, errs.Data.Wrap(err)
 		}
 		for col, v := range vals {
-			if !t.isStudent(col) {
+			if !t.isStudent(col) || slices.Contains(t.Reread, col) {
 				n.partial = true
 				break
 			}
