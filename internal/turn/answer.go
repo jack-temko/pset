@@ -165,6 +165,11 @@ func (a *answer) write(ctx context.Context) error {
 	err = loop.Run(ctx, msgs)
 	a.w.Finish()
 	a.replaced(ctx)
+	if err == nil && a.kept {
+		// Nothing that can be read: the earlier answer stands, not answered
+		// again.
+		return agent.ErrNoAnswer
+	}
 	return err
 }
 
@@ -188,7 +193,7 @@ func (a *answer) begin(ctx context.Context, versionID string) error {
 // replaced drops an earlier run's tools and book once this run's first block
 // has taken the place of its answer.
 func (a *answer) replaced(ctx context.Context) {
-	if a.kept && a.w.Len() > 0 {
+	if a.kept && !a.w.Holds() {
 		a.kept = false
 		cleanup.Log("ask: save what replaced an earlier answer", a.saveTools(ctx))
 	}

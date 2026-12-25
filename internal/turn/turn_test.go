@@ -431,6 +431,11 @@ func TestATryThatFailsKeepsTheEarlierAnswer(t *testing.T) {
 	e.must("ask.retry", Retry{ID: id})
 	e.until("it failed a third time", func() bool { return e.count(`SELECT count(*) FROM incidents`) == 3 })
 	same("failed after a tool")
+	// Cut in its first block, all it has is a fragment.
+	e.model.Script(llmtest.Reply{Text: `{"type":"para","text":"Half a sen`})
+	e.must("ask.retry", Retry{ID: id})
+	e.until("it failed a fourth time", func() bool { return e.count(`SELECT count(*) FROM incidents`) == 4 })
+	same("cut mid-block")
 	// One that writes replaces all three.
 	e.model.Script(llmtest.Reply{ToolCalls: []llm.ToolCall{call("c1", "compute", `{"expression":"3+3"}`)}}, llmtest.Reply{Text: answered})
 	e.must("ask.retry", Retry{ID: id})
