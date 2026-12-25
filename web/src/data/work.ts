@@ -66,8 +66,12 @@ export function problemOf(
   /** The page the student said, as the first textbook numbers it. */
   pinText: (pdf: number) => string,
 ): ProblemData {
+  const found = foundOf(q, find, incidents);
+  // While it is looked up again, the find is of what it was before.
   const at =
-    find?.materialId !== undefined && find.page !== undefined
+    found.status === 'ready' &&
+    find?.materialId !== undefined &&
+    find.page !== undefined
       ? {
           page: find.page,
           pageText: pageText(find.materialId, find.page),
@@ -104,7 +108,7 @@ export function problemOf(
     })),
     parts: [],
     reading: reading && { lines: reading.lines, doubts: reading.doubts },
-    found: foundOf(q, find, incidents),
+    found,
     done: q.done,
     started: (q.seconds ?? 0) > 0 || q.revealed.length > 0,
     minutes: Math.round((q.seconds ?? 0) / 60),

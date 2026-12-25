@@ -137,6 +137,19 @@ describe('a set as the pane draws it', () => {
     expect(made.problems[1].page).toBeUndefined();
   });
 
+  it('has no page while it is looked up again: the find is of what it was', () => {
+    const [again] = workSet(
+      set,
+      [question({ steps: [step({ state: 'waiting' })] })],
+      [find],
+      [],
+      [],
+      () => 'p. 83',
+    ).problems;
+    expect(again.found.status).toBe('queued');
+    expect(again.page).toBeUndefined();
+  });
+
   it('puts math back as it was typed', () => {
     expect(typed([{ t: 'a ' }, { m: 'x^2' }])).toBe('a \\(x^2\\)');
   });
