@@ -984,6 +984,47 @@ func TestStepsFailingForTheirOwnSakeDoNotHealEachOtherForGood(t *testing.T) {
 	}
 }
 
+// A minute in which some calls work and some don't does not use up a step's
+// tries: once its trouble ends it is done, with no one asking.
+func TestAStepOutlastsABurstOfTroubleBesideWorkingCalls(t *testing.T) {
+	busy := make([]string, 20)
+	for i := range busy {
+		busy[i] = fmt.Sprintf("b%d", i)
+	}
+	e := newEnv(t, append([]string{"s1"}, busy...)...)
+	e.model.Fallback(func(llm.ChatRequest) llmtest.Reply { return llmtest.Reply{Text: "ok"} })
+	var trouble atomic.Bool
+	trouble.Store(true)
+	h := Handler{Name: stepA, Run: func(ctx context.Context, run *Run) error {
+		if run.SubjectID == "s1" && trouble.Load() {
+			return llm.ModelUnreachable.New()
+		}
+		c, err := run.Client(ctx)
+		if err != nil {
+			return err
+		}
+		_, err = c.ChatOnce(ctx, run.Request(llm.ChatRequest{Model: "fake-chat", Messages: []llm.Message{llm.TextMessage("user", "hi")}}))
+		return err
+	}}
+	r := e.runner(nil, h)
+	r.Probe = time.Minute // so only the calls that work let it run
+	var ahead atomic.Int64
+	r.Now = func() time.Time { return time.Now().Add(time.Duration(ahead.Load())) }
+	start(t, r)
+	e.begin(r, "s1")
+	for _, s := range busy {
+		e.begin(r, s)
+		e.wait(s, stepA, step.StateDone)
+	}
+	if n := e.count(`SELECT probes FROM steps WHERE subject_id = 's1'`); n >= maxProbes {
+		t.Fatalf("the burst used up %d of its %d tries", n, maxProbes)
+	}
+	trouble.Store(false)
+	ahead.Store(int64(6 * r.Probe))
+	r.Wake()
+	e.wait("s1", stepA, step.StateDone)
+}
+
 // Shut down while a step waits to be tried again: it keeps its place and
 // its tries, and runs when due after the next start.
 func TestAStepRetryingAcrossARestartRunsWhenDue(t *testing.T) {

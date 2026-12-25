@@ -32,6 +32,8 @@ step makes lives in its own table.
   let run every five minutes to find out (`probe`). A step let run by a probe or by
   another's working call gets one try, and at most `maxProbes` of them, each probe's
   wait twice the last: it may be failing for its own sake, and paying each time.
+  Those by a working call are spaced too, up to half an hour (`spaced`), so a burst
+  of trouble beside work that goes on doesn't use them up.
   After that it waits for Try again.
 - **Out of date.** `Changed(subject)` re-hashes its done steps: an eager step
   whose inputs changed runs again, a lazy one goes `out_of_date` until asked. A

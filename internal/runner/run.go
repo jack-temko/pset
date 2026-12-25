@@ -25,6 +25,8 @@ type Run struct {
 	// healed is the runner's count of each condition's Holds as this run
 	// started.
 	healed map[string]int
+	// brought is the same for the times someone brought it back.
+	brought map[string]int
 }
 
 // Client is the model client, built once for the whole run. Without a

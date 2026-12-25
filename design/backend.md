@@ -379,7 +379,8 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   wait on credit or the provider, the runner lets the oldest of them try every five
   minutes (`probe`), so an outage ends by itself; one step is let try eight times
   (about twenty hours), each wait twice the last, as it may be failing for its own
-  sake, and being let run by another step's working call counts as one. Each fix PSet
+  sake, and being let run by another step's working call counts as one and is spaced (up to
+  half an hour), so a short burst of trouble doesn't use them up. Each fix PSet
   can make is an action: `health.make_data_folder`, `health.get_embeddings`. An
   action refused for a missing condition (`action.blocked`) carries them as fields of
   its view (`condition`, `fixAction`), so the page can offer the fix and watch the
