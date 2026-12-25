@@ -372,6 +372,9 @@ offers Undo only when the action's reply carries an `action`.
    with the catalog). Not blocking: the keys can be drafted in the palette's design
    pass, then written into the catalog. A6's test that no two actions share a key on one screen
    comes with them, on whichever side writes the keys.
+   Drafted on the page instead (`web/src/lib/shortcuts.ts`, 2026-12-25), since most
+   keys are for things that are no action (next problem, open the hint). A test fails
+   if the catalog ever names one differently.
 5. **No catalog entry for the page's own failures.** `POST /api/incidents` takes a
    chain of catalog ids, but the catalog has none for what only the page sees: a
    crash, a promise nobody caught, a dead stream (`store.no_streaming` is the one

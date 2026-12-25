@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
 
 import { get } from '@/api/client';
@@ -27,6 +27,7 @@ import {
   tabMemory,
   type Asked,
 } from '@/data/workspace';
+import { CommandsContext } from '@/lib/commands';
 import { ErrorNotice } from '@/units/error-notice';
 import type { Memory } from '@/units/material/memory';
 import { pageLabel, type Rect } from '@/units/material/types';
@@ -275,13 +276,19 @@ function Open({
 
   // Study time goes to what the student last touched: a problem in the
   // work, or reading in a material.
-  const touched = useRef<m.Side>(undefined);
+  // The side last touched also takes the keys, when both hold an assignment.
+  const [touched, setTouched] = useState<m.Side>();
+  const keyed =
+    touched !== undefined && m.openTab(st, touched)?.kind === 'set'
+      ? touched
+      : m.openTab(st, 1)?.kind === 'set'
+        ? 1
+        : 0;
+  const sink = useContext(CommandsContext);
   const problem = useRef(new Map<string, string | undefined>());
   useStudyTime(courseId, (): Doing | undefined => {
     const tab =
-      (touched.current === undefined
-        ? undefined
-        : m.openTab(st, touched.current)) ??
+      (touched === undefined ? undefined : m.openTab(st, touched)) ??
       m.showing(st).find((t) => t.kind === 'set') ??
       m.showing(st).at(0);
     if (tab === undefined) return undefined;
@@ -372,13 +379,13 @@ function Open({
           <div
             className="h-full"
             onPointerDownCapture={() => {
-              touched.current = side;
+              setTouched(side);
             }}
             onKeyDownCapture={() => {
-              touched.current = side;
+              setTouched(side);
             }}
             onWheelCapture={() => {
-              touched.current = side;
+              setTouched(side);
             }}
           >
             {tab.kind === 'material' ? (
@@ -394,27 +401,31 @@ function Open({
                 }}
               />
             ) : tab.kind === 'set' ? (
-              <WorkTab
-                key={tab.ref}
-                id={tab.ref}
-                memory={work}
-                pageText={(ref, pdf) => {
-                  const mat = matOf(ref);
-                  return mat === undefined
-                    ? `PDF ${String(pdf)}`
-                    : pageLabel(bookOf(mat), pdf);
-                }}
-                onOpenFind={(find) => {
-                  openFind(side, find);
-                }}
-                onProblem={(q) => {
-                  problem.current.set(tab.ref, q);
-                }}
-                onBackToCourse={() => void navigate(courseHref(courseId))}
-                onRemoved={() => {
-                  setState((s) => m.close(s, tab.id));
-                }}
-              />
+              <CommandsContext.Provider
+                value={side === keyed ? sink : undefined}
+              >
+                <WorkTab
+                  key={tab.ref}
+                  id={tab.ref}
+                  memory={work}
+                  pageText={(ref, pdf) => {
+                    const mat = matOf(ref);
+                    return mat === undefined
+                      ? `PDF ${String(pdf)}`
+                      : pageLabel(bookOf(mat), pdf);
+                  }}
+                  onOpenFind={(find) => {
+                    openFind(side, find);
+                  }}
+                  onProblem={(q) => {
+                    problem.current.set(tab.ref, q);
+                  }}
+                  onBackToCourse={() => void navigate(courseHref(courseId))}
+                  onRemoved={() => {
+                    setState((s) => m.close(s, tab.id));
+                  }}
+                />
+              </CommandsContext.Provider>
             ) : null}
           </div>
         )}

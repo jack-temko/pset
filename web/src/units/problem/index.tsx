@@ -1,6 +1,8 @@
 import { Check, MessageCircle } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 
+import { useCommands } from '@/lib/commands';
+import { KEYS } from '@/lib/shortcuts';
 import { MoreMenu, type MenuItem } from '@/units/menu';
 import { Button } from '@/units/button';
 import { ErrorNotice } from '@/units/error-notice';
@@ -265,6 +267,23 @@ export function Problem({
     setOpen((o) => (o.includes(k) ? o.filter((x) => x !== k) : [...o, k]));
   };
   const ready = problem.found.status === 'ready';
+  // A help step has its key once there is something in it.
+  useCommands(
+    HELP_KINDS.flatMap((k) =>
+      ready && problem.help?.[k].status === 'ready'
+        ? [
+            {
+              id: `help.${k}`,
+              name: `${open.includes(k) ? 'Close' : 'Open'} the ${k}`,
+              key: KEYS.work[`help.${k}`],
+              run: () => {
+                toggle(k);
+              },
+            },
+          ]
+        : [],
+    ),
+  );
   const finding = problem.found.status === 'finding';
   const queued = problem.found.status === 'queued';
   const waits = problem.found.status === 'waits';

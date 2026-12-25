@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 
 import { ApiError, get, viewOf } from '@/api/client';
+import type { Condition, Conditions } from '@/api/gen/condition';
 import type { Course, Courses } from '@/api/gen/course';
 import type { Incident, Incidents, Trace } from '@/api/gen/incident';
 import type { Material, Materials } from '@/api/gen/material';
@@ -178,6 +179,22 @@ export const readsOf = (courseId: string): ListDef<Read> => {
     read,
     covers: (c) => c.courseId === courseId,
   };
+};
+
+/** What PSet depends on, and whether each holds. */
+export const conditionsList: ListDef<Condition> = {
+  key: 'conditions',
+  thing: {
+    kind: 'condition',
+    read: async (id) => {
+      const { conditions } = await get<Conditions>('/api/conditions');
+      const one = conditions.find((c) => c.id === id);
+      if (one === undefined) throw new ApiError(404, viewOf('request.gone'));
+      return one;
+    },
+  },
+  read: () => get<Conditions>('/api/conditions').then((r) => r.conditions),
+  covers: () => true,
 };
 
 /** Settings' list: what is open, then what resolved in the last week. */

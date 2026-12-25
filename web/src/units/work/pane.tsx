@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 
+import { useCommands } from '@/lib/commands';
+import { KEYS } from '@/lib/shortcuts';
 import { MoreMenu, type MenuItem } from '@/units/menu';
 import { Button } from '@/units/button';
 import { Problem, type Fix, type ProblemCan } from '@/units/problem';
@@ -246,6 +248,144 @@ export function Loaded({
         break;
     }
   };
+
+  const near = (by: -1 | 1) => problems.at(Math.max(0, index + by));
+  const K = KEYS.work;
+  useCommands([
+    ...(here
+      ? [
+          {
+            id: 'question.done',
+            name: here.done ? 'Mark not done' : 'Mark done',
+            key: K['question.done'],
+            run: () => {
+              if (here.found.status === 'ready') mark(here.id, !here.done);
+            },
+          },
+          {
+            id: 'problem.next',
+            name: 'Next problem',
+            key: K['problem.next'],
+            run: () => {
+              const to = near(1);
+              if (summary) return;
+              if (index < problems.length - 1 && to) go(to.id);
+              else setSummary(true);
+            },
+          },
+          {
+            id: 'problem.previous',
+            name: 'Previous problem',
+            key: K['problem.previous'],
+            run: () => {
+              // From the summary, back is the problem it came after.
+              const to = summary ? here : near(-1);
+              if (to) go(to.id);
+            },
+          },
+        ]
+      : []),
+    ...(here && !summary
+      ? [
+          ...(here.page !== undefined && onOpenPage
+            ? [
+                {
+                  id: 'problem.page',
+                  name: 'Show it on its page',
+                  key: K['problem.page'],
+                  run: () => {
+                    if (here.page !== undefined) onOpenPage(here.page, here.id);
+                  },
+                },
+              ]
+            : []),
+          {
+            id: 'question.notes',
+            name: 'Edit the note',
+            key: K['question.notes'],
+            run: () => {
+              setOpen('note');
+            },
+          },
+          {
+            id: 'question.move.up',
+            name: 'Move the problem earlier',
+            key: K['question.move.up'],
+            run: () => onMove?.(here.id, -1),
+          },
+          {
+            id: 'question.move.down',
+            name: 'Move the problem later',
+            key: K['question.move.down'],
+            run: () => onMove?.(here.id, 1),
+          },
+          {
+            id: 'question.remove',
+            name: 'Remove the problem',
+            key: K['question.remove'],
+            run: () => onRemove?.(here.id),
+          },
+        ]
+      : []),
+    ...(problems.length > 0
+      ? [
+          {
+            id: 'summary',
+            name: 'Summary',
+            key: K.summary,
+            run: () => {
+              setSummary(true);
+            },
+          },
+        ]
+      : []),
+    {
+      id: 'question.add',
+      name: 'Add problems',
+      key: K['question.add'],
+      run: () => {
+        setOpen('add');
+      },
+    },
+    {
+      id: 'set.edit',
+      name: 'Edit the assignment’s name and due date',
+      key: K['set.edit'],
+      run: () => {
+        setOpen('edit');
+      },
+    },
+    {
+      id: 'set.print',
+      name: 'Print worksheet',
+      key: K['set.print'],
+      run: () => onPrint?.(),
+    },
+    {
+      id: 'set.turn_in',
+      name: turnedIn ? 'Take back the assignment' : 'Turn in',
+      key: K['set.turn_in'],
+      run: turnedIn ? takeBack : wantTurnIn,
+    },
+    {
+      id: 'set.remove',
+      name: 'Remove the assignment',
+      key: K['set.remove'],
+      run: () => onDelete?.(),
+    },
+    ...problems.map((p, i) => ({
+      id: `problem:${p.id}`,
+      name:
+        p.label === `Problem ${String(i + 1)}`
+          ? p.label
+          : `Problem ${String(i + 1)}, ${p.label}`,
+      group: 'Problems',
+      onSearch: true,
+      run: () => {
+        go(p.id);
+      },
+    })),
+  ]);
 
   const adding = open === 'add' && (
     <AddProblems

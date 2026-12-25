@@ -3,12 +3,14 @@ import { useNavigate, useParams } from 'react-router-dom';
 
 import { get, viewOf } from '@/api/client';
 import type { Totals } from '@/api/gen/spend';
+import { blockedBy, blockedText } from '@/data/actions';
 import { courseData } from '@/data/course';
 import { courseActions } from '@/data/course-actions';
 import { useLiveData } from '@/data/live';
 import { useNow } from '@/data/now';
 import { useRead } from '@/data/read';
 import {
+  conditionsList,
   courseDef,
   incidentsList,
   materialsOf,
@@ -80,6 +82,12 @@ function CoursePage({ id }: { id: string }) {
     [course, sets, materials, reads, incidents, spend],
   );
 
+  const conditions = useList(conditionsList);
+  const blocked =
+    conditions.state === 'ready'
+      ? blockedBy('material.add', conditions.items)
+      : undefined;
+
   const actions = courseActions(
     {
       courseId: id,
@@ -118,6 +126,7 @@ function CoursePage({ id }: { id: string }) {
     textbooksHref: filtered(MATERIALS, { course: id, state: 'textbooks' }),
     materialsHref: filtered(MATERIALS, { course: id, state: 'materials' }),
     actions,
+    cantAdd: blocked && blockedText(blocked),
     // Nothing to try again on a course that isn't there.
     onRetry: removed
       ? undefined
