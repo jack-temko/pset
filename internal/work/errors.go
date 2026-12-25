@@ -5,6 +5,15 @@ import "github.com/jackt/pset/internal/errs"
 // What the student's typing is refused for, said under the field: the old
 // homework's words, under the work's ids.
 var (
+	// notFound is a find that looked everywhere it could: the student points
+	// it out, gives its page, or writes it out.
+	notFound = errs.Define(errs.Entry{
+		ID:   "work.not_found",
+		Kind: errs.KindCant,
+		What: "Couldn't find {name}.",
+		Why:  "PSet looked in the course's textbooks and earlier assignments and didn't see it.",
+		Fix:  "Show where it is on the page, give its printed page, or write it out.",
+	})
 	titleEmpty = errs.Define(errs.Entry{
 		ID:    "work.title_empty",
 		Kind:  errs.KindYourInput,

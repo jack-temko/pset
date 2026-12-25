@@ -117,7 +117,7 @@ func (s *Service) captions(ctx context.Context, m model, book Book, page int, fi
 		content.AppendPart(llm.TextPart(fmt.Sprintf("Figure %d:", i+1)))
 		content.AppendPart(llm.ImagePart("data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(crop)))
 	}
-	reply, err := m.client.ChatOnce(ctx, llm.Reader.Ask(llm.ChatRequest{ReasoningEffort: "low", Messages: []llm.Message{
+	reply, err := m.chatOnce(ctx, llm.Reader.Ask(llm.ChatRequest{ReasoningEffort: "low", Messages: []llm.Message{
 		llm.TextMessage("system", captionPrompt),
 		{Role: "user", Content: content},
 	}}))
@@ -183,7 +183,7 @@ func (s *Service) findFigure(ctx context.Context, m model, book Book, from int, 
 	if len(order) == 0 {
 		return figure{}, false
 	}
-	reply, err := m.client.ChatOnce(ctx, llm.Finder.Ask(llm.ChatRequest{Messages: []llm.Message{
+	reply, err := m.chatOnce(ctx, llm.Finder.Ask(llm.ChatRequest{Messages: []llm.Message{
 		llm.TextMessage("system", figurePrompt),
 		{Role: "user", Content: content},
 	}}))
