@@ -170,6 +170,7 @@ export type ErrorId =
   | "work.bad_due_date"
   | "work.bad_pin_page"
   | "work.bad_reveal"
+  | "work.check_failed"
   | "work.draft_too_long"
   | "work.edit_many_problems"
   | "work.no_drafts"
@@ -179,6 +180,9 @@ export type ErrorId =
   | "work.note_too_long"
   | "work.nothing_to_add"
   | "work.pdf_unreadable"
+  | "work.reading_empty"
+  | "work.reading_line_too_long"
+  | "work.reading_too_long"
   | "work.reply_unreadable"
   | "work.title_empty"
   | "work.title_too_long"
@@ -1424,6 +1428,15 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     status: 422,
     owner: "work",
   },
+  "work.check_failed": {
+    what: "Couldn't check the answers for {name}.",
+    why: "The check that solves it apart didn't finish. The guide is there, unchecked.",
+    fix: "Try again.",
+    action: "retry",
+    scope: "inline",
+    status: 422,
+    owner: "work",
+  },
   "work.draft_too_long": {
     what: "Keep each question under {max} characters.",
     scope: "field",
@@ -1481,6 +1494,24 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     why: "PSet couldn't get any text or pages out of it.",
     fix: "Upload a clearer copy of the sheet.",
     scope: "inline",
+    status: 422,
+    owner: "work",
+  },
+  "work.reading_empty": {
+    what: "Write at least one line.",
+    scope: "field",
+    status: 422,
+    owner: "work",
+  },
+  "work.reading_line_too_long": {
+    what: "Keep each line under {max} characters.",
+    scope: "field",
+    status: 422,
+    owner: "work",
+  },
+  "work.reading_too_long": {
+    what: "Keep it to {max} lines.",
+    scope: "field",
     status: 422,
     owner: "work",
   },

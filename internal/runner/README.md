@@ -43,7 +43,8 @@ step makes lives in its own table.
   of trouble beside work that goes on doesn't use them up.
   After that it waits for Try again.
 - **Out of date.** `Changed(subject)` re-hashes its done steps: an eager step
-  whose inputs changed runs again, a lazy one goes `out_of_date` until asked. A
+  whose inputs changed runs again, a lazy one goes `out_of_date` until asked, and
+  back to `done`, unrun, if its inputs are again what it was made from (Undo). A
   step that finishes checks again, in case its inputs moved while it ran.
   What read its last output is put back just before it is done, so a step after
   both never starts on one made from what is gone.
@@ -56,6 +57,9 @@ step makes lives in its own table.
 - **Not ready.** A step that returns `Later(wait, reason)` runs again after the
   wait, with no try counted and no failure said; the reason is its activity
   ("Waiting for the problems to be found").
+- **Nothing to work on.** A lazy step that returns `NotAsked(reason)` goes back to
+  `not_asked`, with no failure said, until it is asked again: a guide's check when
+  the guide failed.
 - **Model calls.** One client for the whole run (`Run.Client`), reading the key
   saved now. `Run.Request` keys each call to its step in the `calls` table: a
   step's usage is the sum of its calls, and they go with it.

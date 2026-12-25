@@ -20,6 +20,7 @@ import (
 	"github.com/jackt/pset/internal/cleanup"
 	"github.com/jackt/pset/internal/db"
 	"github.com/jackt/pset/internal/doc"
+	"github.com/jackt/pset/internal/document"
 	"github.com/jackt/pset/internal/homework"
 	"github.com/jackt/pset/internal/llm"
 	"github.com/jackt/pset/internal/llm/llmtest"
@@ -91,6 +92,9 @@ var rankAnswer atomic.Int32
 // finds any problem but one about kettles on the first image it's shown,
 // and the Reader writes it out.
 func finder(req llm.ChatRequest) llmtest.Reply {
+	if r, ok := guideReply(req); ok {
+		return r
+	}
 	sys := req.Messages[0].Content.Text()
 	switch {
 	case strings.Contains(sys, "You find one homework problem"):
@@ -161,7 +165,7 @@ func newFindEnv(t *testing.T) *findEnv {
 	})
 	e.r.Backoff = []time.Duration{10 * time.Millisecond}
 	e.c.OnTouched(e.r.Touched)
-	e.svc = New(Config{Store: s, Actions: e.c, Runner: e.r, Materials: shelf{}, ChatModel: "fake-chat"})
+	e.svc = New(Config{Store: s, Actions: e.c, Runner: e.r, Materials: shelf{}, ChatModel: "fake-chat", Documents: document.New(s)})
 	e.write(`INSERT INTO courses (id, name, created_at) VALUES ('c1', 'ECE 210', ?)`, db.Now())
 	e.write(`INSERT INTO materials (id, course_id, version_id, added_at) VALUES ('m1', 'c1', 'v1', '1')`)
 	e.write(`INSERT INTO versions (id, material_id, title, textbook, added_at) VALUES ('v1', 'm1', 'Hayt', 1, '1')`)

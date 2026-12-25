@@ -499,6 +499,30 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   material version it points into; and a later set's problem that was built on it
   keeps the statement it copied until it is found again itself.
 
+- **Guides** (`internal/work/guide.go`, track 5c): the question's `guide` step, the
+  old writer word for word (`homework.WriteGuide`), into its document. It is lazy:
+  after each action or undo, the first three problems not done of the set it
+  touched have theirs asked for, unless the set is turned in; `question.guide`
+  (opening a problem) asks for any other, ahead of those. It goes out of date when
+  the problem's text, label, notes, find or a corrected reading changes, or the
+  student's preferences; nothing is spent until `question.guide` with `rewrite`,
+  and Undo brings it back in date. A reading PSet made is not part of that: it
+  follows from the find, and the writer may have it made again as it writes
+  (`check_reading`). It reads the version the problem was found in, else the
+  course's first textbook, else nothing but the problem. Cut short by a restart, it
+  carries on from its last tool round, unless the problem changed since.
+- **The check** (`check` step): the guide asks for it as it starts, so the Checker's
+  own solve runs beside the writing. Once the guide is written its final answers
+  are compared. Where they differ the guide is written again once, off the page,
+  and takes the old one's place whole; `corrected` names the blocks that changed in
+  the parts whose answer changed, of the help the student had opened. A guide
+  written again meanwhile is never written over: the check starts over on that one.
+  A check that can't run fails its step (`work.check_failed`) and leaves the guide.
+  Checks have a limit of their own, since they mostly wait.
+- **Correcting a reading** (`reading.correct`): the student's lines in place of
+  PSet's, undoable. No figures step writes over them, and the guide takes them as
+  the problem.
+
 - **Boxing by hand** (`internal/work/box.go`, track 5b): the student draws boxes on
   a version's pages, around a problem's words and figures, to show where one is
   (`question.point_out`) or to add one (`question.box`). The boxes are the student's

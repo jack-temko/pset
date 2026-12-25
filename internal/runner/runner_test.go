@@ -386,6 +386,93 @@ func TestAFullDiskWaitsOnDiskSpace(t *testing.T) {
 	}
 }
 
+// A lazy step out of date is done again, unrun, once its inputs are what it
+// was made from; one that failed has nothing to go back to.
+func TestAnInputPutBackBringsALazyStepBackInDate(t *testing.T) {
+	e := newEnv(t)
+	var fails atomic.Bool
+	var ran atomic.Int32
+	r := e.runner(nil, Handler{Name: stepA, Lazy: true, Input: func(_ context.Context, d *sql.DB, id string) (string, error) {
+		var title string
+		err := d.QueryRow(`SELECT title FROM sets WHERE id = ?`, id).Scan(&title)
+		return title, err
+	}, Run: func(context.Context, *Run) error {
+		ran.Add(1)
+		if fails.Load() {
+			return errs.Unexpected.New()
+		}
+		return nil
+	}})
+	start(t, r)
+	e.begin(r, "s1")
+	ask := func() {
+		e.write(func(tx *sql.Tx) error { return r.Ask(bg, tx, change.ResourceSet, "s1", stepA, PriorityOwn) })
+		r.Wake()
+	}
+	title := func(v string) {
+		e.write(func(tx *sql.Tx) error { _, err := tx.Exec(`UPDATE sets SET title = ? WHERE id = 's1'`, v); return err })
+		if err := r.Changed(bg, change.ResourceSet, "s1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	title("one")
+	ask()
+	e.wait("s1", stepA, step.StateDone)
+	for _, c := range []struct {
+		title string
+		want  step.State
+	}{{"two", step.StateOutOfDate}, {"three", step.StateOutOfDate}, {"one", step.StateDone}, {"two", step.StateOutOfDate}} {
+		title(c.title)
+		if got := e.step("s1", stepA).state; got != c.want {
+			t.Fatalf("with the title %q the step is %s, want %s", c.title, got, c.want)
+		}
+	}
+	if ran.Load() != 1 {
+		t.Fatalf("it ran %d times, want 1", ran.Load())
+	}
+	fails.Store(true)
+	ask()
+	e.wait("s1", stepA, step.StateFailed)
+	title("one")
+	title("two")
+	if got := e.step("s1", stepA).state; got != step.StateOutOfDate {
+		t.Fatalf("back on what it failed on, it is %s", got)
+	}
+}
+
+// A lazy step with nothing to work on goes back to not asked, with no
+// failure said, and runs when asked again.
+func TestAStepCanGoBackToNotAsked(t *testing.T) {
+	e := newEnv(t)
+	var there atomic.Bool
+	r := e.runner(nil, Handler{Name: stepA, Lazy: true, Run: func(context.Context, *Run) error {
+		if !there.Load() {
+			return NotAsked("nothing to check")
+		}
+		return nil
+	}})
+	start(t, r)
+	e.begin(r, "s1")
+	ask := func() {
+		e.write(func(tx *sql.Tx) error { return r.Ask(bg, tx, change.ResourceSet, "s1", stepA, PriorityOwn) })
+		r.Wake()
+	}
+	ask()
+	deadline := time.Now().Add(5 * time.Second)
+	for e.count(`SELECT count(*) FROM steps WHERE state = 'not_asked' AND ended_at != ''`) != 1 {
+		if time.Now().After(deadline) {
+			t.Fatalf("the step is %s", e.step("s1", stepA).state)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if n := e.count(`SELECT count(*) FROM incidents`); n != 0 {
+		t.Fatalf("%d failures said", n)
+	}
+	there.Store(true)
+	ask()
+	e.wait("s1", stepA, step.StateDone)
+}
+
 // A step made again puts back the one that read it before it is done
 // itself, so a third after both never starts between the two.
 func TestAStepMadeAgainPutsBackWhatReadItFirst(t *testing.T) {

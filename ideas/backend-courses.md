@@ -251,6 +251,11 @@ sheets; then web pages as text materials.
   set ("HW 3 #4") is matched against set titles and positions; else the earlier
   sheets are searched. The evals run on a key Jack pastes in the environment's
   secure form, capped at $5.
+- **5c, part 2: guides and their check** (branch `guides`): the question's `guide`
+  and `check` steps, three ahead, `question.guide` and `reading.correct`; see
+  `design/backend.md`, "Guides". Not run against real models yet: the guide eval is
+  still owed (rule 1). A course's preferences are read through
+  `work.Config.Preferences`, unset until memory lands on the store.
 - **5c, part 1: documents** (branch `documents`): `internal/document`, its writer
   and `GET /api/documents/{id}`; see `design/backend.md`, "Documents".
 - **5b, part 6: boxing by hand** (branch `box-by-hand`): `question.point_out` and

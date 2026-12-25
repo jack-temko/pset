@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"reflect"
 	"slices"
@@ -306,7 +307,7 @@ func (s *Service) guideStep(ctx context.Context, run *runner.Run) error {
 	if ctx.Err() != nil {
 		// PSet is closing, or the problem was removed: it carries on from
 		// its last round, the document still being written.
-		return ctx.Err()
+		return fmt.Errorf("stopped: %w", ctx.Err())
 	}
 	if err != nil {
 		cleanup.Log("guide: end the document", w.Stop())
@@ -376,7 +377,7 @@ func (s *Service) guideDone(ctx context.Context, questionID string) (bool, error
 		}
 		select {
 		case <-ctx.Done():
-			return false, ctx.Err()
+			return false, fmt.Errorf("stopped: %w", ctx.Err())
 		case <-time.After(guideLook):
 		}
 	}
@@ -430,7 +431,7 @@ func (s *Service) checkStep(ctx context.Context, run *runner.Run) error {
 		Activity:    run.Activity,
 	}, d.Blocks, solved)
 	if ctx.Err() != nil {
-		return ctx.Err()
+		return fmt.Errorf("stopped: %w", ctx.Err())
 	}
 	if err != nil {
 		return s.checkErr(ctx, b, err)
@@ -514,7 +515,7 @@ func correctedBlocks(before, after []doc.Block, revealed []Reveal) []int {
 		return slices.Contains(revealed, RevealWalkthrough)
 	}
 	var out, part []int
-	any := false
+	fixed := false
 	for i, b := range after {
 		if !had[string(b)] && read(b) {
 			part = append(part, i)
@@ -528,13 +529,13 @@ func correctedBlocks(before, after []doc.Block, revealed []Reveal) []int {
 		// A part ends with its answer.
 		for _, a := range doc.Answers([]doc.Block{b}) {
 			if was, ok := answers[a.Label]; !ok || was != doc.Plain(a.Text) {
-				any = true
+				fixed = true
 				out = append(out, part...)
 			}
 		}
 		part = nil
 	}
-	if any {
+	if fixed {
 		out = append(out, part...)
 	}
 	slices.Sort(out)

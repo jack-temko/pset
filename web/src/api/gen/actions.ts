@@ -32,6 +32,7 @@ export type ActionId =
   | "question.box"
   | "question.done"
   | "question.edit"
+  | "question.guide"
   | "question.move"
   | "question.notes"
   | "question.point_out"
@@ -40,6 +41,7 @@ export type ActionId =
   | "read.dismiss"
   | "read.import"
   | "read.start"
+  | "reading.correct"
   | "set.add"
   | "set.due"
   | "set.remove"
@@ -217,6 +219,13 @@ export const ACTIONS: Record<ActionId, Entry> = {
     undoable: true,
     costs: false,
   },
+  "question.guide": {
+    id: "question.guide",
+    name: "Write the guide",
+    needs: [],
+    undoable: false,
+    costs: true,
+  },
   "question.move": {
     id: "question.move",
     name: "Move problem",
@@ -271,6 +280,13 @@ export const ACTIONS: Record<ActionId, Entry> = {
     name: "Read an assignment",
     needs: [],
     undoable: false,
+    costs: false,
+  },
+  "reading.correct": {
+    id: "reading.correct",
+    name: "Correct the reading",
+    needs: [],
+    undoable: true,
     costs: false,
   },
   "set.add": {
@@ -343,6 +359,7 @@ export interface ActionInputs {
   "question.box": work.QuestionBox;
   "question.done": work.QuestionMark;
   "question.edit": work.QuestionEdit;
+  "question.guide": work.QuestionGuide;
   "question.move": work.QuestionMove;
   "question.notes": work.QuestionNotes;
   "question.point_out": work.QuestionPointOut;
@@ -351,6 +368,7 @@ export interface ActionInputs {
   "read.dismiss": work.DismissRead;
   "read.import": work.ImportRead;
   "read.start": work.StartRead;
+  "reading.correct": work.CorrectReading;
   "set.add": work.AddSet;
   "set.due": work.SetDue;
   "set.remove": work.RemoveSet;

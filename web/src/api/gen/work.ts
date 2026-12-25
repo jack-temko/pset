@@ -752,6 +752,24 @@ export interface QuestionBox {
   boxes: Box[];
 }
 /**
+ * QuestionGuide asks for a question's guide, ahead of the ones PSet
+ * writes on its own: sent when the student opens it. One already
+ * written, being written, failed or out of date is left as it is, unless
+ * Rewrite, which writes a failed or out of date one again.
+ */
+export interface QuestionGuide {
+  id: string;
+  rewrite: boolean;
+}
+/**
+ * CorrectReading sets how a question's figures read, one fact a line,
+ * as the student says. A guide already written is then out of date.
+ */
+export interface CorrectReading {
+  questionId: string;
+  lines: string[];
+}
+/**
  * RemoveQuestion removes a question.
  */
 export interface RemoveQuestion {
