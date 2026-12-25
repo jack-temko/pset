@@ -574,9 +574,9 @@ func (c *Catalog) name(ctx context.Context, kind change.Resource, id string) str
 // longName is where a name is cut in what Undo says.
 const longName = 32
 
-// inSentence is a name as it stands in a sentence: a problem typed out is
-// named by its words, so its first line, cut short between words, without a
-// full stop of its own.
+// inSentence is any thing's name as it stands in a sentence: its first line,
+// cut short between words, without a full stop of its own. A problem typed
+// out is named by all its words, and a long title is cut the same way.
 func inSentence(name string) string {
 	name, _, _ = strings.Cut(strings.TrimSpace(name), "\n")
 	name = strings.TrimSpace(name)

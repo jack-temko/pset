@@ -93,7 +93,8 @@ export interface Day {
   done: number /* int */;
   /**
    * Left is how many problems were not done as the day ended (or now, for
-   * today), in assignments due within seven days of it. It is worked out
+   * today), in assignments due on it or in the seven days after: one that
+   * was overdue by then is not counted. It is worked out
    * from the assignments as they are now: one whose due date moved counts
    * by its new date, and what was removed since is not counted.
    */

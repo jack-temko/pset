@@ -85,3 +85,17 @@ func TestAfter(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// The day the clocks go forward is 23 hours long.
+func TestTheClocksGoingForward(t *testing.T) {
+	d, err := Query(query("2026-03-05", "America/Chicago"), at(t, "2026-03-10T18:00:00Z"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(d.Until(at(t, "2026-03-10T18:00:00Z")), " "); got != "2026-03-05 2026-03-06 2026-03-07 2026-03-08 2026-03-09 2026-03-10" {
+		t.Fatalf("the days are %s", got)
+	}
+	if n := d.Ends("2026-03-07").Sub(d.Ends("2026-03-06")); n != 23*time.Hour {
+		t.Errorf("the day the clocks go forward is %s long", n)
+	}
+}
