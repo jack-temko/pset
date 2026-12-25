@@ -3,8 +3,10 @@ package homework
 import (
 	"context"
 	"errors"
+	"log/slog"
 
 	"github.com/jackt/pset/internal/doc"
+	"github.com/jackt/pset/internal/errs"
 	"github.com/jackt/pset/internal/llm"
 	"github.com/jackt/pset/internal/pdf"
 )
@@ -117,4 +119,49 @@ func (f figure) PageOf(problemPage int) int {
 		return f.Page
 	}
 	return problemPage
+}
+
+// RankItem is a problem as a set's ranking reads it: its label, its words
+// (the statement found, else the student's text), the professor's notes and
+// how many figures it has.
+type RankItem struct {
+	ID        string
+	Label     string
+	Text      string
+	Statement []doc.Run
+	Notes     [][]doc.Run
+	Figures   int
+}
+
+// Rank is how hard each problem of a set is against the others, 1 to 5,
+// as the old ranking scored it: one cheap Reader call over the whole set,
+// else (an answer that doesn't check out, or a call that failed for good)
+// the heuristic from each statement's length, parts and figures. A failure
+// that passes or waits on the student (a key, credit) is returned, for
+// the caller to retry or wait on: the heuristic is a fallback, not a
+// ranking to keep for an outage.
+func Rank(ctx context.Context, m FindModel, items []RankItem) (map[string]int, error) {
+	qs := make([]Question, len(items))
+	for i, it := range items {
+		qs[i] = Question{ID: it.ID, Label: it.Label, Text: it.Text, Statement: it.Statement, Notes: it.Notes, Figures: make([]Figure, it.Figures)}
+	}
+	if len(qs) == 1 {
+		return map[string]int{qs[0].ID: 3}, nil
+	}
+	reply, err := m.chatOnce(ctx, llm.Reader.Ask(llm.ChatRequest{ReasoningEffort: "low", Messages: []llm.Message{
+		llm.TextMessage("system", rankPrompt),
+		llm.TextMessage("user", rankList(qs)),
+	}}))
+	if err == nil {
+		scores, perr := parseRank(reply, qs)
+		if perr == nil {
+			return scores, nil
+		}
+		err = perr
+	}
+	if kind, _ := errs.KindOf(err); ctx.Err() != nil || kind == errs.KindPassing || kind == errs.KindWaitingOnYou {
+		return nil, err
+	}
+	slog.Warn("rank: no answer to use, ranking by the heuristic", "err", err)
+	return heuristicScores(qs), nil
 }

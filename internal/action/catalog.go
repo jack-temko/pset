@@ -81,9 +81,56 @@ type def struct {
 // Catalog is every action a student can take, declared once: what the
 // palette lists, what the one action route runs, and what Undo says.
 type Catalog struct {
-	store *store.Store
-	mu    sync.RWMutex
-	defs  map[string]*def
+	store   *store.Store
+	mu      sync.RWMutex
+	defs    map[string]*def
+	touched func(context.Context, ...store.Thing) error
+}
+
+// OnTouched gives the catalog what to call after an action or an undo
+// commits, with every thing it changed: main gives it the runner's
+// Touched, so what is built from them runs again. Set once, before the
+// catalog runs anything.
+func (c *Catalog) OnTouched(fn func(context.Context, ...store.Thing) error) {
+	c.touched = fn
+}
+
+// touch tells OnTouched's function what a committed write changed: the
+// things on the change log under its action id (an undoable action, an
+// undo), and the thing it acted on. A failure is logged: the write
+// committed, and what it holds up only runs late.
+func (c *Catalog) touch(ctx context.Context, actionID string, kind change.Resource, id string) {
+	if c.touched == nil {
+		return
+	}
+	var things []store.Thing
+	if kind != "" {
+		things = append(things, store.Thing{Kind: kind, ID: id})
+	}
+	if actionID != "" {
+		rows, err := c.store.DB.QueryContext(ctx, `SELECT DISTINCT kind, res_id FROM changes WHERE action_id = ? AND echo = 0`, actionID)
+		if err != nil {
+			cleanup.Log("action: read what a write changed", err)
+			return
+		}
+		for rows.Next() {
+			var t store.Thing
+			if err := rows.Scan(&t.Kind, &t.ID); err != nil {
+				cleanup.Close(rows)
+				cleanup.Log("action: read what a write changed", err)
+				return
+			}
+			things = append(things, t)
+		}
+		cleanup.Close(rows)
+		if err := rows.Err(); err != nil {
+			cleanup.Log("action: read what a write changed", err)
+			return
+		}
+	}
+	if len(things) > 0 {
+		cleanup.Log("action: look again at what a write changed", c.touched(ctx, things...))
+	}
 }
 
 // New is an empty catalog over the store.
@@ -319,6 +366,11 @@ func (c *Catalog) Run(ctx context.Context, id string, input json.RawMessage) (Do
 	}
 	var out Done
 	if do.changed {
+		mine := ""
+		if do.undoable {
+			mine = do.id
+		}
+		c.touch(ctx, mine, do.kind, do.resID)
 		out.Kind, out.ID = do.kind, do.resID
 		if do.undoable {
 			out.Action = do.id
@@ -441,6 +493,7 @@ func (c *Catalog) undo(ctx context.Context, action string) (Undone, error) {
 		return Undone{}, err
 	}
 	out := Undone{Action: action, Undo: asNew, Entry: entry, Kind: change.Resource(kind), ID: resID, Seq: seq}
+	c.touch(ctx, asNew, out.Kind, resID)
 	// What it says: the entry's own sentence, in the thing's name; plainer
 	// when the action or the name can't be read.
 	out.Said = "Took that back."

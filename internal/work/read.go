@@ -81,6 +81,9 @@ func (s *Service) declareReads() {
 			{Name: step.NameFind, Model: llm.Finder.Model, Input: findInput, Run: s.findStep},
 			{Name: step.NameFigures, Model: llm.Reader.Model, Input: figuresInput, Run: s.figuresStep},
 		}})
+		s.c.Runner.Add(runner.Pipeline{Kind: change.ResourceSet, Steps: []runner.Handler{
+			{Name: step.NameRank, Model: llm.Reader.Model, Input: rankInput, Run: s.rankStep},
+		}})
 	}
 }
 
@@ -470,6 +473,9 @@ func (s *Service) importGroup(ctx context.Context, tx *sql.Tx, courseID, sheet s
 		if _, err := tx.ExecContext(ctx, `INSERT INTO sets (id, course_id, title, due, sheet_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
 			id, courseID, title, due, sheet, db.Now()); err != nil {
 			return false, errs.Database.Wrap(err)
+		}
+		if err := s.startRank(ctx, tx, id); err != nil {
+			return false, err
 		}
 		drafts, err := cleanDrafts(rows)
 		if err != nil {

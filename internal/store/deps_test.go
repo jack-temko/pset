@@ -2,6 +2,7 @@ package store
 
 import (
 	"database/sql"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -263,5 +264,31 @@ func TestHiddenByIsTheNearestOwner(t *testing.T) {
 	must(t, err)
 	if by != change.ResourceCourse {
 		t.Fatalf("a problem's guide, only its course removed, is hidden by %q", by)
+	}
+}
+
+// Owners is the owns-chain up from a thing, nearest first, through the
+// owner its kind column names; a removal changes nothing in it.
+func TestOwnersAreTheChainUp(t *testing.T) {
+	s := open(t)
+	world(t, s)
+	write(t, s, `UPDATE sets SET removed_at = ? WHERE id = 's2'`, db.Now())
+	cases := []struct {
+		kind change.Resource
+		id   string
+		want []Thing
+	}{
+		{change.ResourceFind, "f2", []Thing{{change.ResourceQuestion, "q2"}, {change.ResourceSet, "s2"}, {change.ResourceCourse, "c"}}},
+		{change.ResourceDocument, "g1", []Thing{{change.ResourceQuestion, "q1"}, {change.ResourceSet, "s1"}, {change.ResourceCourse, "c"}}},
+		{change.ResourceDocument, "a", []Thing{{change.ResourceTurn, "t"}, {change.ResourceCourse, "c"}}},
+		{change.ResourceCourse, "c", nil},
+		{change.ResourceQuestion, "gone", nil},
+	}
+	for _, c := range cases {
+		got, err := s.Owners(bg, c.kind, c.id)
+		must(t, err)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("owners of %s %s: %v, want %v", c.kind, c.id, got, c.want)
+		}
 	}
 }
