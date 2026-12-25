@@ -753,3 +753,42 @@ func TestAResyncOntoAnEmptyLogSaysZero(t *testing.T) {
 		t.Fatalf("the resync's data is %s, want its seq", raw)
 	}
 }
+
+// Wiped, the store is a first launch's, and a page open before finds its
+// place gone rather than missing what comes after.
+func TestAWipeIsAFirstLaunchToAPageLeftOpen(t *testing.T) {
+	s := open(t)
+	add := func(id string) {
+		t.Helper()
+		if err := s.Write(bg, change.ActorStudent, "a-"+id, func(tx *sql.Tx) error {
+			_, err := tx.Exec(`INSERT INTO courses (id, name, created_at) VALUES (?, 'Signals', '1')`, id)
+			return err
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("w1")
+	before, err := s.Latest(bg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Wipe(bg); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := s.DB.QueryRow(`SELECT count(*) FROM courses`).Scan(&n); err != nil || n != 0 {
+		t.Fatalf("%d courses survived (%v)", n, err)
+	}
+	if _, err := s.Since(bg, before, 10); !errors.Is(err, ErrResync) {
+		t.Fatalf("a page up to date before the wipe: %v, want a resync", err)
+	}
+	at, err := s.Latest(bg)
+	if err != nil || at <= before {
+		t.Fatalf("the log stands at %d after %d (%v)", at, before, err)
+	}
+	add("w2")
+	cs, err := s.Since(bg, at, 10)
+	if err != nil || len(cs) != 1 || cs[0].ID != "w2" {
+		t.Fatalf("after the wipe the log gives %+v (%v)", cs, err)
+	}
+}

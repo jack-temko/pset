@@ -25,10 +25,12 @@ go run ./tools/findertest -addr http://127.0.0.1:8420 [-book title] [-cases file
 go run ./tools/assignmenttest -addr http://127.0.0.1:8420 [-doc name] [-keep] [-out dir] [-wait 20m]
 ```
 
-`findertest` reads `tools/findertest/cases.json`: for each book (by
-sha256) it makes a homework set, adds the references, waits for each to be
-found, compares the page with the known answer, and removes the set, so no
-guide is written. `assignmenttest -keep` leaves the reads in the Homework
+`findertest` runs on the new backend: read the books into a course first
+(their titles are how it finds them). For each book in
+`tools/findertest/cases.json` it makes an assignment, adds the references,
+waits for each find to end, compares the page with the known answer, says how
+long it took and what it cost, and removes the assignment. It fails when none
+of the books is in a course. `assignmenttest -keep` leaves the reads in the Homework
 list to look over in the app; `-out` writes each document out; `-doc`
 (like `findertest`'s `-book`) runs only those whose name contains it.
 Reads are otherwise dismissed afterwards, so nothing is added.

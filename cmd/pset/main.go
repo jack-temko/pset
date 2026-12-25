@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -150,6 +151,7 @@ func serve(addr, dir string, open bool, log *slog.Logger) error {
 	}
 	defer cleanup.Close(work.DB)
 	var cfg *settings.Service
+	var checkHealth func()
 	steps := runner.New(work, runner.Options{
 		DataDir: dir,
 		Key: func(ctx context.Context) (string, error) {
@@ -169,10 +171,11 @@ func serve(addr, dir string, open bool, log *slog.Logger) error {
 	idle := oldwork.Idle{}
 
 	cfg = settings.New(settings.Config{
-		DB: d, Saved: work.DB, DataDir: dir, DBPath: dbPath, Version: Version,
+		DB: d, Store: work, StorePath: storePath, DataDir: dir, DBPath: dbPath, Version: Version,
 		Migrations: migrations,
 		Dialer:     settings.LiveDialer{},
-		Keep:       []string{storePath},
+		Halted:     steps.Halted,
+		Checked:    func() { checkHealth() },
 		Heal: func(ctx context.Context, id condition.ID) {
 			if err := steps.Holds(ctx, string(id)); err != nil {
 				log.Warn("runner: heal", "condition", id, "err", err)
@@ -263,11 +266,9 @@ func serve(addr, dir string, open bool, log *slog.Logger) error {
 	// What PSet depends on is checked once as it starts (A2 of
 	// ideas/actions-conditions-place-grill.md), and again each time Settings
 	// opens; Ollama can take its timeout, so the server does not wait.
-	checksDone := make(chan struct{})
-	go func() {
-		features.Health.AtStart(runCtx)
-		close(checksDone)
-	}()
+	var checks sync.WaitGroup
+	checkHealth = func() { checks.Go(func() { features.Health.AtStart(runCtx) }) }
+	checkHealth()
 	purgeDone := make(chan struct{})
 	go func() {
 		purgeDaily(runCtx, work, features.Materials, log)
@@ -310,13 +311,13 @@ func serve(addr, dir string, open bool, log *slog.Logger) error {
 	}
 	// A purge in flight finishes before the store closes.
 	<-purgeDone
-	<-checksDone
 	endHandlers()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); errors.Is(err, context.DeadlineExceeded) {
 		cleanup.Log("close the server", srv.Close())
 	}
+	checks.Wait()
 	return nil
 }
 

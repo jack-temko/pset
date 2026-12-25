@@ -130,7 +130,9 @@ const (
 	// the log no longer holds (it keeps a week, or was emptied): read
 	// everything on screen again, from its seq.
 	EventResync = "resync"
-	// EventBlockStart carries a BlockStart.
+	// EventBlockStart carries a BlockStart. A block event at an index says
+	// the document ends there: whatever the page holds from that index on is
+	// from an earlier try, or from a guide being written again, and goes.
 	EventBlockStart = "document.block.start"
 	// EventBlockText carries a BlockText.
 	EventBlockText = "document.block.text"
