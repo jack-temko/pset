@@ -9,6 +9,7 @@ import (
 
 	"github.com/jackt/pset/internal/action"
 	"github.com/jackt/pset/internal/course"
+	"github.com/jackt/pset/internal/document"
 	"github.com/jackt/pset/internal/health"
 	"github.com/jackt/pset/internal/incident"
 	"github.com/jackt/pset/internal/library"
@@ -52,6 +53,7 @@ type Backend struct {
 	Health    *health.Service
 	Study     *study.Service
 	Spend     *spend.Service
+	Documents *document.Service
 	Work      *work.Service
 	Memories  *remember.Service
 }
@@ -82,6 +84,7 @@ func New(s *store.Store, o Options) *Backend {
 		Study:     study.New(s, c),
 		Spend:     spend.New(s),
 		Memories:  remember.New(s, c),
+		Documents: document.New(s),
 	}
 	b.Work = work.New(work.Config{Store: s, Actions: c, Runner: o.Runner, Materials: b.Materials, ChatModel: o.ChatModel, Seconds: b.Study.QuestionSeconds})
 	return b
@@ -101,5 +104,6 @@ func (b *Backend) Routes(mux *http.ServeMux) {
 	b.Study.Routes(mux)
 	b.Spend.Routes(mux)
 	b.Memories.Routes(mux)
+	b.Documents.Routes(mux)
 	b.Work.Routes(mux)
 }

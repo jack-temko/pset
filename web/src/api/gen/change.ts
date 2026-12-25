@@ -187,7 +187,9 @@ export const EventOpen = "open";
  */
 export const EventResync = "resync";
 /**
- * EventBlockStart carries a BlockStart.
+ * EventBlockStart carries a BlockStart. A block event at an index says
+ * the document ends there: whatever the page holds from that index on is
+ * from an earlier try, or from a guide being written again, and goes.
  */
 export const EventBlockStart = "document.block.start";
 /**
