@@ -4,7 +4,7 @@
 
 Everything a student can do, as the catalog declares it. Each runs through `POST /api/actions/{action}`; the undoable ones are taken back by `POST /api/undo`. A key is corrected in the action's declaration, and this table follows.
 
-27 actions.
+29 actions.
 
 | Id | Name | Key | Needs | Undoable | Costs |
 |---|---|---|---|---|---|
@@ -16,6 +16,7 @@ Everything a student can do, as the catalog declares it. Each runs through `POST
 | `incident.dismiss` | Dismiss |  |  | yes |  |
 | `incident.try_again` | Try again |  |  |  | yes |
 | `material.add` | Add material |  | `pdf_reader` | yes | yes |
+| `material.check` | Check again |  | `pdf_reader` | yes | yes |
 | `material.remove` | Remove material |  |  | yes |  |
 | `material.rename` | Rename material |  |  | yes |  |
 | `material.textbook` | Move between Textbooks and Materials |  |  | yes |  |
@@ -26,9 +27,10 @@ Everything a student can do, as the catalog declares it. Each runs through `POST
 | `question.notes` | Edit notes |  |  | yes |  |
 | `question.remove` | Remove problem |  |  | yes |  |
 | `question.reveal` | Show help |  |  | yes |  |
+| `read.check` | Check the sheet again |  |  | yes | yes |
 | `read.dismiss` | Dismiss |  |  | yes |  |
 | `read.import` | Add the homework |  |  | yes |  |
-| `read.start` | Read an assignment |  |  |  |  |
+| `read.start` | Read an assignment |  |  | yes | yes |
 | `set.add` | Add assignment |  |  | yes |  |
 | `set.due` | Change due date |  |  | yes |  |
 | `set.remove` | Remove assignment |  |  | yes |  |

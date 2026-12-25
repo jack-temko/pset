@@ -8,6 +8,19 @@ import type { Step } from './step'
 // source: wire.go
 
 /**
+ * Origin is where a material came from.
+ */
+/**
+ * OriginUpload is a file the student uploaded.
+ */
+export const OriginUpload = "upload";
+/**
+ * OriginWeb is a web address, which can be checked again
+ * (material.check).
+ */
+export const OriginWeb = "web";
+export type Origin = typeof OriginUpload | typeof OriginWeb;
+/**
  * Material is a document with pages in one course, as the course screen
  * lists it and the material pane shows it. Page numbers on the wire are PDF
  * pages; PageRuns turns them into printed ones.
@@ -30,6 +43,15 @@ export interface Material {
    * the student renames it.
    */
   title: string;
+  /**
+   * Origin is where it came from. A web page has pages like any other
+   * material; only its address, and checking it again, set it apart.
+   */
+  origin: Origin;
+  /**
+   * URL is the web address it came from; absent for an upload.
+   */
+  url?: string;
   /**
    * VersionID is its current version: the file its pages, contents and
    * steps are of. Its page images are served by version, so a newer version
@@ -168,12 +190,23 @@ export interface Upload {
   name: string;
 }
 /**
- * Add adds a staged upload to a course as a material, and starts
- * reading it in.
+ * Add adds a staged upload, or a web address (a page or a PDF), to a
+ * course as a material, and starts reading it in: one of UploadID and
+ * URL. An address the course already has is that material, moved to what
+ * the address gives now.
  */
 export interface Add {
   courseId: string;
-  uploadId: string;
+  uploadId?: string;
+  url?: string;
+}
+/**
+ * Check opens a web material's address again, and makes what it gives
+ * now the material's current version. When nothing changed, nothing does,
+ * and the reply names nothing.
+ */
+export interface Check {
+  id: string;
 }
 /**
  * NewVersion makes a staged upload the material's current version: a

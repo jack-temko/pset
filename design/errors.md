@@ -4,7 +4,7 @@
 
 Every error PSet can show. An id is stable; the words are read from the catalog when shown. How to add one, and how a chain of errors is composed, is in `design/backend.md`, Errors.
 
-173 entries.
+184 entries.
 
 | Id | What | Why | Fix | Action | Scope | Owner |
 |---|---|---|---|---|---|---|
@@ -108,6 +108,7 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `library.runs_empty` | Say where printed page 1 is. |  |  |  | field | library |
 | `library.title_empty` | A book needs a title. |  |  |  | field | library |
 | `material.duplicate` | {title} is already in this course. | This is the same file as a material the course already has. | Open the one the course has. |  | inline | material |
+| `material.no_address` | {title} has no web address to check. | It was uploaded, not added from the web. | Upload a new version instead. |  | inline | material |
 | `material.not_pdf` | That isn't a PDF. |  |  |  | field | material |
 | `material.pages_unread` | Some pages couldn't be read. | PSet's text reader, Tesseract, failed on {count} ({list}). | Try again, or check that Tesseract works in Settings. | `retry` | inline | material |
 | `material.pdf_empty` | This PDF has no pages. | The file opened but holds nothing to read. | Try a different copy of the file. |  | inline | material |
@@ -166,6 +167,16 @@ Every error PSet can show. An id is stable; the words are read from the catalog 
 | `update.source_build` | PSet can't update itself here. | This is a build from source. | Update it by pulling and rebuilding. |  | inline | update |
 | `update.unreadable_release` | Couldn't look for an update. | GitHub's answer wasn't in a shape PSet can read. | Try again later. If it keeps happening, copy the details and report it. | `retry` | inline | update |
 | `update.unsupported_system` | PSet can't update itself here. | Updating itself isn't supported on this system. | Run the installer for the new version instead. |  | inline | update |
+| `webpage.bad_address` | That isn't a web page's address. |  |  |  | field | webpage |
+| `webpage.cut_off` | Couldn't read that page. | The page's answer broke off. | Try again. | `retry` | inline | webpage |
+| `webpage.empty` | That page has no text to read. | It may be an image, or built with scripts PSet doesn't run. | Open it in your browser, save it as a PDF and upload it. |  | inline | webpage |
+| `webpage.not_a_page` | That address isn't a web page or a PDF. | PSet reads web pages and PDFs from an address. | Open it in your browser, save it as a PDF and upload it. |  | inline | webpage |
+| `webpage.not_public` | PSet only opens pages on the public internet. | That address is on this computer or a private network. | Save the page as a PDF and upload it. |  | inline | webpage |
+| `webpage.refused` | That page wouldn't open. | The site answered {status}. | Check the address, or save the page as a PDF and upload it. |  | inline | webpage |
+| `webpage.sign_in` | That page needs you to sign in. | PSet opens pages without your account, so it only sees the sign-in page. | Open it in your browser, save it as a PDF and upload it. |  | inline | webpage |
+| `webpage.too_big` | That page is too big to bring in. | PSet takes up to {max} from a web address. | Save it as a PDF and upload it. |  | inline | webpage |
+| `webpage.too_many_redirects` | That page wouldn't open. | It kept sending PSet on to another address, which usually means it is behind a login. | Save the page as a PDF and upload it. |  | inline | webpage |
+| `webpage.unreachable` | Couldn't reach that page. | The address didn't answer, or the internet connection is down. | Check the address and the connection, then try again. | `retry` | inline | webpage |
 | `work.bad_due_date` | That isn't a date. |  |  |  | field | work |
 | `work.bad_reveal` | There's no help step called {stage}. |  |  |  | field | work |
 | `work.draft_too_long` | Keep each question under {max} characters. |  |  |  | field | work |

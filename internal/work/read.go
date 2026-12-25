@@ -34,10 +34,14 @@ import (
 	"github.com/jackt/pset/internal/store"
 )
 
-// Materials is where a read keeps its sheet: an upload adopted as a
-// material in the read's own write, and the file it was kept as.
+// Materials is where a read keeps its sheet: an upload or a web address
+// brought in as a material in the read's own write, and the file it was kept
+// as.
 type Materials interface {
-	Adopt(uploadID string) (*material.Adopted, error)
+	Bring(ctx context.Context, uploadID, url string) (*material.Adopted, error)
+	// Again brings in what a sheet is now: a new upload of it, or, with
+	// none, what its web address gives.
+	Again(ctx context.Context, materialID, uploadID string) (*material.Adopted, error)
 	File(ctx context.Context, materialID string) (string, error)
 	// Books is the material versions as the finder reads books.
 	Books() homework.Library
@@ -56,8 +60,16 @@ const (
 func (s *Service) declareReads() {
 	a := s.c.Actions
 	action.Add(a, action.Def[StartRead]{
-		ID: "read.start", Name: "Read an assignment",
+		ID: "read.start", Name: "Read an assignment", Undoable: true, Costs: true,
+		Undone: "Took back the reading.", Redone: "Reading it again.",
 		Run: s.startRead,
+		Try: func(sd action.Seed) StartRead { return StartRead{CourseID: sd.CourseID, UploadID: sd.UploadID} },
+	})
+	action.Add(a, action.Def[CheckRead]{
+		ID: "read.check", Name: "Check the sheet again", Undoable: true, Costs: true,
+		Undone: "The sheet is back to the version before.", Redone: "Put the new version of the sheet back.",
+		Run: s.checkRead,
+		Try: func(sd action.Seed) CheckRead { return CheckRead{SheetID: sd.WebMaterialID} },
 	})
 	action.Add(a, action.Def[DismissRead]{
 		ID: "read.dismiss", Name: "Dismiss", Undoable: true,
@@ -84,40 +96,74 @@ func (s *Service) declareReads() {
 	}
 }
 
-// startRead keeps the uploaded sheet as a material (the same file the
-// course already has is that one) and the read, in one write, and starts
-// reading. Starting a read spends on a model call, and is not undone: the
-// read is dismissed instead.
+// startRead keeps the sheet, uploaded or from a web address, as a material
+// (the same file or address the course already has is that one) and the
+// read, in one write, and starts reading. It is the student's to undo, since
+// it may move a sheet the course has to a new version: Undo takes the
+// reading back with it.
 func (s *Service) startRead(ctx context.Context, do *action.Do, in StartRead) error {
 	if s.c.Materials == nil {
 		return errs.Unexpected.Wrap(errors.New("work: reads need the materials"))
 	}
-	up, err := s.c.Materials.Adopt(in.UploadID)
+	up, err := s.c.Materials.Bring(ctx, in.UploadID, in.URL)
 	if err != nil {
 		return err
 	}
 	id := uuid.NewString()
 	err = do.Write(ctx, change.ResourceRead, id, func(tx *sql.Tx) error {
-		if in.SetID != "" {
-			if err := inCourse(ctx, tx, in.SetID, in.CourseID); err != nil {
-				return err
-			}
-		}
 		sheet, err := up.Insert(ctx, tx, in.CourseID, true)
 		if err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO reads (id, course_id, source, sheet_id, set_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
-			id, in.CourseID, up.Name(), sheet, in.SetID, db.Now()); err != nil {
-			return errs.Database.Wrap(err)
-		}
-		if s.c.Runner == nil {
-			return nil
-		}
-		return s.c.Runner.Start(ctx, tx, change.ResourceRead, id)
+		return s.addRead(ctx, tx, id, up.Name(), sheet, in.CourseID, in.SetID)
 	})
 	up.Settle(err)
 	return err
+}
+
+// checkRead brings in what a sheet is now (its web address opened again, or
+// a new upload of it) as the sheet's new version, and reads it for review,
+// in one write. A sheet that has not changed is not read again: nothing is
+// written and nothing spent.
+func (s *Service) checkRead(ctx context.Context, do *action.Do, in CheckRead) error {
+	if s.c.Materials == nil {
+		return errs.Unexpected.Wrap(errors.New("work: reads need the materials"))
+	}
+	up, err := s.c.Materials.Again(ctx, in.SheetID, in.UploadID)
+	if err != nil {
+		return err
+	}
+	id := uuid.NewString()
+	err = do.Write(ctx, change.ResourceRead, id, func(tx *sql.Tx) error {
+		if err := up.Replace(ctx, tx, in.SheetID); err != nil {
+			return err
+		}
+		var courseID string
+		if err := tx.QueryRowContext(ctx, `SELECT course_id FROM materials WHERE id = ?`, in.SheetID).Scan(&courseID); err != nil {
+			return errs.Database.Wrap(err)
+		}
+		return s.addRead(ctx, tx, id, up.Name(), in.SheetID, courseID, in.SetID)
+	})
+	up.Settle(err)
+	return err
+}
+
+// addRead adds a read of a sheet, for the set it updates if it names one,
+// and starts reading.
+func (s *Service) addRead(ctx context.Context, tx *sql.Tx, id, source, sheetID, courseID, setID string) error {
+	if setID != "" {
+		if err := inCourse(ctx, tx, setID, courseID); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO reads (id, course_id, source, sheet_id, set_id, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+		id, courseID, source, sheetID, setID, db.Now()); err != nil {
+		return errs.Database.Wrap(err)
+	}
+	if s.c.Runner == nil {
+		return nil
+	}
+	return s.c.Runner.Start(ctx, tx, change.ResourceRead, id)
 }
 
 // inCourse fails Gone unless the set is there and in the course: a read

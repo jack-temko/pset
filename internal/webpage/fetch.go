@@ -199,7 +199,11 @@ func or[T comparable](v, otherwise T) T {
 // since servers mislabel them), not by where it came from.
 func read(body []byte, contentType string, from *url.URL) (Page, error) {
 	if bytes.Contains(body[:min(len(body), 1024)], []byte("%PDF-")) {
-		return Page{Name: path.Base(from.Path), PDF: body}, nil
+		name := path.Base(from.Path)
+		if name == "." || name == "/" {
+			name = from.Host
+		}
+		return Page{Name: name, PDF: body}, nil
 	}
 	kind, _, err := mime.ParseMediaType(contentType)
 	if err != nil {

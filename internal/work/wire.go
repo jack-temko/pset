@@ -465,12 +465,24 @@ type Draft struct {
 
 // The reads' action inputs.
 type (
-	// StartRead reads an uploaded assignment sheet (a PDF staged by POST
-	// /api/uploads), keeping it as a material: for a set, when SetID names
-	// the one it updates.
+	// StartRead reads an assignment sheet, keeping it as a material: an
+	// upload (a PDF staged by POST /api/uploads) or a web address (a page or
+	// a PDF), one of UploadID and URL; for a set, when SetID names the one it
+	// updates. A sheet the course already has is that one, moved to what the
+	// address gives now.
 	StartRead struct {
 		CourseID string `json:"courseId"`
-		UploadID string `json:"uploadId"`
+		UploadID string `json:"uploadId,omitempty"`
+		URL      string `json:"url,omitempty"`
+		SetID    string `json:"setId,omitempty"`
+	}
+	// CheckRead checks a sheet again: its web address, or, with UploadID, a
+	// new upload of it. What changed becomes the sheet's new version and is
+	// read for review; when nothing did, nothing happens and the reply names
+	// nothing.
+	CheckRead struct {
+		SheetID  string `json:"sheetId"`
+		UploadID string `json:"uploadId,omitempty"`
 		SetID    string `json:"setId,omitempty"`
 	}
 	// DismissRead drops a read without adding anything.

@@ -724,13 +724,27 @@ export interface Draft {
   find: boolean;
 }
 /**
- * StartRead reads an uploaded assignment sheet (a PDF staged by POST
- * /api/uploads), keeping it as a material: for a set, when SetID names
- * the one it updates.
+ * StartRead reads an assignment sheet, keeping it as a material: an
+ * upload (a PDF staged by POST /api/uploads) or a web address (a page or
+ * a PDF), one of UploadID and URL; for a set, when SetID names the one it
+ * updates. A sheet the course already has is that one, moved to what the
+ * address gives now.
  */
 export interface StartRead {
   courseId: string;
-  uploadId: string;
+  uploadId?: string;
+  url?: string;
+  setId?: string;
+}
+/**
+ * CheckRead checks a sheet again: its web address, or, with UploadID, a
+ * new upload of it. What changed becomes the sheet's new version and is
+ * read for review; when nothing did, nothing happens and the reply names
+ * nothing.
+ */
+export interface CheckRead {
+  sheetId: string;
+  uploadId?: string;
   setId?: string;
 }
 /**

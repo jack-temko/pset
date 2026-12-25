@@ -102,6 +102,7 @@ export type ErrorId =
   | "library.runs_empty"
   | "library.title_empty"
   | "material.duplicate"
+  | "material.no_address"
   | "material.not_pdf"
   | "material.pages_unread"
   | "material.pdf_empty"
@@ -160,6 +161,16 @@ export type ErrorId =
   | "update.source_build"
   | "update.unreadable_release"
   | "update.unsupported_system"
+  | "webpage.bad_address"
+  | "webpage.cut_off"
+  | "webpage.empty"
+  | "webpage.not_a_page"
+  | "webpage.not_public"
+  | "webpage.refused"
+  | "webpage.sign_in"
+  | "webpage.too_big"
+  | "webpage.too_many_redirects"
+  | "webpage.unreachable"
   | "work.bad_due_date"
   | "work.bad_reveal"
   | "work.draft_too_long"
@@ -912,6 +923,14 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     status: 409,
     owner: "material",
   },
+  "material.no_address": {
+    what: "{title} has no web address to check.",
+    why: "It was uploaded, not added from the web.",
+    fix: "Upload a new version instead.",
+    scope: "inline",
+    status: 409,
+    owner: "material",
+  },
   "material.not_pdf": {
     what: "That isn't a PDF.",
     scope: "field",
@@ -1352,6 +1371,86 @@ export const ERRORS: Record<ErrorId, CatalogEntry> = {
     scope: "inline",
     status: 422,
     owner: "update",
+  },
+  "webpage.bad_address": {
+    what: "That isn't a web page's address.",
+    scope: "field",
+    status: 422,
+    owner: "webpage",
+  },
+  "webpage.cut_off": {
+    what: "Couldn't read that page.",
+    why: "The page's answer broke off.",
+    fix: "Try again.",
+    action: "retry",
+    scope: "inline",
+    status: 502,
+    owner: "webpage",
+  },
+  "webpage.empty": {
+    what: "That page has no text to read.",
+    why: "It may be an image, or built with scripts PSet doesn't run.",
+    fix: "Open it in your browser, save it as a PDF and upload it.",
+    scope: "inline",
+    status: 422,
+    owner: "webpage",
+  },
+  "webpage.not_a_page": {
+    what: "That address isn't a web page or a PDF.",
+    why: "PSet reads web pages and PDFs from an address.",
+    fix: "Open it in your browser, save it as a PDF and upload it.",
+    scope: "inline",
+    status: 422,
+    owner: "webpage",
+  },
+  "webpage.not_public": {
+    what: "PSet only opens pages on the public internet.",
+    why: "That address is on this computer or a private network.",
+    fix: "Save the page as a PDF and upload it.",
+    scope: "inline",
+    status: 422,
+    owner: "webpage",
+  },
+  "webpage.refused": {
+    what: "That page wouldn't open.",
+    why: "The site answered {status}.",
+    fix: "Check the address, or save the page as a PDF and upload it.",
+    scope: "inline",
+    status: 422,
+    owner: "webpage",
+  },
+  "webpage.sign_in": {
+    what: "That page needs you to sign in.",
+    why: "PSet opens pages without your account, so it only sees the sign-in page.",
+    fix: "Open it in your browser, save it as a PDF and upload it.",
+    scope: "inline",
+    status: 422,
+    owner: "webpage",
+  },
+  "webpage.too_big": {
+    what: "That page is too big to bring in.",
+    why: "PSet takes up to {max} from a web address.",
+    fix: "Save it as a PDF and upload it.",
+    scope: "inline",
+    status: 422,
+    owner: "webpage",
+  },
+  "webpage.too_many_redirects": {
+    what: "That page wouldn't open.",
+    why: "It kept sending PSet on to another address, which usually means it is behind a login.",
+    fix: "Save the page as a PDF and upload it.",
+    scope: "inline",
+    status: 422,
+    owner: "webpage",
+  },
+  "webpage.unreachable": {
+    what: "Couldn't reach that page.",
+    why: "The address didn't answer, or the internet connection is down.",
+    fix: "Check the address and the connection, then try again.",
+    action: "retry",
+    scope: "inline",
+    status: 502,
+    owner: "webpage",
   },
   "work.bad_due_date": {
     what: "That isn't a date.",

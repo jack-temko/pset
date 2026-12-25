@@ -36,6 +36,9 @@ CREATE TABLE materials (
 	-- (ideas/material-sources-grill.md, D7). The student's, so Undo of a new
 	-- version moves it back.
 	version_id TEXT NOT NULL DEFAULT '',
+	-- The web address it came from, for checking it again; empty for an
+	-- upload (ideas/material-sources-grill.md, D4). The student gave it.
+	url        TEXT NOT NULL DEFAULT '',
 	-- The student's own shelf (1 Textbooks), once textbook_set.
 	textbook   INTEGER NOT NULL DEFAULT 0,
 	-- 1 once the student renamed it: its title is theirs from then on. The
@@ -58,7 +61,12 @@ CREATE INDEX materials_course ON materials (course_id);
 CREATE TABLE versions (
 	id          TEXT PRIMARY KEY,
 	material_id TEXT NOT NULL REFERENCES materials (id) ON DELETE CASCADE,
+	-- What tells one version's file from another's: the file's own hash, or
+	-- for a web page its text's, which is all that is kept of it.
 	file_hash   TEXT NOT NULL DEFAULT '',
+	-- What it was read from: a pdf, or a page's html, whose file is a PDF
+	-- PSet wrote from its text (D8).
+	format      TEXT NOT NULL DEFAULT 'pdf',
 	-- What reading this file in found, which the material shows unless the
 	-- student set their own (store.MaterialTitle, store.MaterialTextbook):
 	-- its name (the file's, then the one read off its pages), and whether
@@ -458,22 +466,22 @@ var (
 		{
 			Name: "materials", Kind: change.ResourceMaterial,
 			CourseID: "{r}.course_id",
-			Student:  []string{"title", "textbook", "removed_at", "renamed", "textbook_set", "version_id"},
+			Student:  []string{"title", "textbook", "removed_at", "renamed", "textbook_set", "version_id", "url"},
 			PSet:     []string{"course_id"},
 			Meta:     []string{"added_at", "seq"},
 			Removed:  "removed_at",
 			Wire:     map[string]Field{"textbook": {"textbook", truth}},
 			// The title and shelf the page shows are the student's own or
 			// the version's, whichever holds: their columns alone are not
-			// what the page has.
-			Reread: []string{"title", "textbook", "renamed", "textbook_set"},
+			// what the page has. Its address says its origin too.
+			Reread: []string{"title", "textbook", "renamed", "textbook_set", "url"},
 		},
 		{
 			Name: "versions", Kind: change.ResourceVersion,
 			CourseID: "(SELECT course_id FROM materials WHERE id = {r}.material_id)",
 			// Replacing a version removes it, in the student's action.
 			Student: []string{"removed_at"},
-			PSet:    []string{"material_id", "file_hash", "title", "textbook", "page_count", "aspect", "page_runs", "problems", "pages_read", "kind", "page_width"},
+			PSet:    []string{"material_id", "file_hash", "format", "title", "textbook", "page_count", "aspect", "page_runs", "problems", "pages_read", "kind", "page_width"},
 			Meta:    []string{"added_at", "seq"},
 			Removed: "removed_at",
 			JSON:    []string{"page_runs", "problems"},

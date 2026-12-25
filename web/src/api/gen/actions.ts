@@ -14,6 +14,7 @@ export type ActionId =
   | "incident.dismiss"
   | "incident.try_again"
   | "material.add"
+  | "material.check"
   | "material.remove"
   | "material.rename"
   | "material.textbook"
@@ -24,6 +25,7 @@ export type ActionId =
   | "question.notes"
   | "question.remove"
   | "question.reveal"
+  | "read.check"
   | "read.dismiss"
   | "read.import"
   | "read.start"
@@ -88,6 +90,13 @@ export const ACTIONS: Record<ActionId, Entry> = {
   "material.add": {
     id: "material.add",
     name: "Add material",
+    needs: ["pdf_reader"],
+    undoable: true,
+    costs: true,
+  },
+  "material.check": {
+    id: "material.check",
+    name: "Check again",
     needs: ["pdf_reader"],
     undoable: true,
     costs: true,
@@ -162,6 +171,13 @@ export const ACTIONS: Record<ActionId, Entry> = {
     undoable: true,
     costs: false,
   },
+  "read.check": {
+    id: "read.check",
+    name: "Check the sheet again",
+    needs: [],
+    undoable: true,
+    costs: true,
+  },
   "read.dismiss": {
     id: "read.dismiss",
     name: "Dismiss",
@@ -180,8 +196,8 @@ export const ACTIONS: Record<ActionId, Entry> = {
     id: "read.start",
     name: "Read an assignment",
     needs: [],
-    undoable: false,
-    costs: false,
+    undoable: true,
+    costs: true,
   },
   "set.add": {
     id: "set.add",
@@ -237,6 +253,7 @@ export interface ActionInputs {
   "incident.dismiss": incident.Dismiss;
   "incident.try_again": incident.TryAgain;
   "material.add": material.Add;
+  "material.check": material.Check;
   "material.remove": material.Remove;
   "material.rename": material.Rename;
   "material.textbook": material.Textbook;
@@ -247,6 +264,7 @@ export interface ActionInputs {
   "question.notes": work.QuestionNotes;
   "question.remove": work.RemoveQuestion;
   "question.reveal": work.QuestionReveal;
+  "read.check": work.CheckRead;
   "read.dismiss": work.DismissRead;
   "read.import": work.ImportRead;
   "read.start": work.StartRead;

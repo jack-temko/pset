@@ -78,6 +78,11 @@ func (s *Service) examine(ctx context.Context, run *runner.Run) error {
 	}
 	pages := library.SplitPages(text, meta.PageCount)
 	kind := library.Classify(pages)
+	if m.format == formatHTML {
+		// PSet wrote its text itself: however short, there is none to
+		// recognize.
+		kind = "digital"
+	}
 	aspect := 0.0
 	if meta.PageWidth > 0 {
 		aspect = meta.PageHeight / meta.PageWidth
