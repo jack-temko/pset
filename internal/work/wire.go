@@ -31,6 +31,9 @@ type Set struct {
 	Total int `json:"total"`
 	// Done is how many of them the student has marked done.
 	Done int `json:"done"`
+	// FinishedAt is when the last problem was marked done (RFC 3339); absent
+	// while one is not, or there are none.
+	FinishedAt string `json:"finishedAt,omitempty"`
 	// Bar is one entry per question, in order, for the set's progress bar.
 	// Never null.
 	Bar []BarEntry `json:"bar"`

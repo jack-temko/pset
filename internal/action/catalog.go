@@ -571,5 +571,24 @@ func (c *Catalog) name(ctx context.Context, kind change.Resource, id string) str
 	}
 	var n string
 	cleanup.Log(fmt.Sprintf("action: read %s %s's name", kind, id), c.store.DB.QueryRowContext(ctx, q, id).Scan(&n))
-	return n
+	return inSentence(n)
+}
+
+// longName is where a name is cut in what Undo says.
+const longName = 32
+
+// inSentence is any thing's name as it stands in a sentence: its first line,
+// cut short between words, without a full stop of its own. A problem typed
+// out is named by all its words, and a long title is cut the same way.
+func inSentence(name string) string {
+	name, _, _ = strings.Cut(strings.TrimSpace(name), "\n")
+	name = strings.TrimSpace(name)
+	if r := []rune(name); len(r) > longName {
+		cut := string(r[:longName])
+		if i := strings.LastIndex(cut, " "); i > 0 {
+			cut = cut[:i]
+		}
+		return strings.TrimRight(cut, " .,;:…") + "…"
+	}
+	return strings.TrimRight(name, ".…")
 }
