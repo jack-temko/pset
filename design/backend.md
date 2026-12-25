@@ -334,6 +334,7 @@ GET  /api/materials/{id}/contents  its current version's contents as a tree of h
 GET  /api/versions/{id}/pages/{n}/image?w=   a page of a version (current or not) as a
                               JPEG, cached for good: a version never changes
 GET  /api/courses/{id}/sets   a course's sets, due soonest first, undated last
+GET  /api/courses/{id}/memories   how the student wants answers in it, newest first
 GET  /api/sets                every course's sets not turned in, for Home
 GET  /api/sets/{id}           a set's detail: its questions in order, their finds
                               and their figures' readings
@@ -353,6 +354,9 @@ GET  /api/health              every condition, in condition.All's order, checked
 POST /api/time                a stretch of study {id, courseId, kind, started, ended,
                               questionId?}: the same id again only moves its end on
 GET  /api/time?since=         the week's minutes by kind and by course
+GET  /api/time/days?since=&tz=&courseId=   study by day: minutes by course, problems
+                              done and left; a day ends at 4 am in tz (internal/day)
+GET  /api/spend/days?since=&tz=&courseId=  what the calls of each such day cost
 GET  /api/courses/{id}/spend  what the model calls cost, by model: a course's,
 GET  /api/materials/{id}/spend   a material's import, a set's (its problems'
 GET  /api/sets/{id}/spend        included)
@@ -374,7 +378,12 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   store's database and Ollama's search model are checked at start and each time
   Settings opens, and kept as conditions through the runner (`Holds`, `Lacks`): an
   action that needs a missing one is refused before the student tries. The key,
-  credit, provider and disk space are learned from calls and writes. Each fix PSet
+  credit, provider and disk space are learned from calls and writes. While steps
+  wait on credit or the provider, the runner lets the oldest of them try every five
+  minutes (`probe`), so an outage ends by itself; one step is let try eight times
+  (about twenty hours), each wait twice the last, as it may be failing for its own
+  sake, and being let run by another step's working call counts as one and is spaced (up to
+  half an hour), so a short burst of trouble doesn't use them up. Each fix PSet
   can make is an action: `health.make_data_folder`, `health.get_embeddings`. An
   action refused for a missing condition (`action.blocked`) carries them as fields of
   its view (`condition`, `fixAction`), so the page can offer the fix and watch the
@@ -406,7 +415,9 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   nothing else is tried. The two rules call no model. While a textbook is still
   being read in, or an earlier problem it names is still being found, the step
   waits and looks again (`runner.Later`: no try counted, no failure said), also
-  when what it waits for is itself waiting on the key, credit or the provider;
+  when what it waits for is itself waiting on the key, credit or the provider. A
+  reference no textbook places also waits for any material still being read in that
+  may turn out a textbook (known once its numbering is read);
   an earlier problem looked up and not found is not built on. A find that fails
   leaves the problem with no find and no reading (one the student corrected
   stays): what an earlier text or pin led to is not shown for it. The looking
@@ -441,6 +452,15 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   material version it points into; and a later set's problem that was built on it
   keeps the statement it copied until it is found again itself.
 
+- **Boxing by hand** (`internal/work/box.go`, track 5b): the student draws boxes on
+  a version's pages, around a problem's words and figures, to show where one is
+  (`question.point_out`) or to add one (`question.box`). The boxes are the student's
+  and live on the question (`boxed_version_id`, `boxes`), as a pinned page does; the
+  find stays PSet's, read off them by one Reader call and never searched for. So
+  Undo takes back only the question's own values and the find follows from its
+  input. Editing the problem drops the boxes and looks it up. A problem added by
+  boxing has no text or label of its own: the page shows its find's.
+
 - **Worksheet** (`internal/work/worksheet.go`, track 5b): the old printable
   worksheet, a Letter sheet a problem with room to work: a problem found is its
   words cropped from the page (its boxes) with its figures, one on an earlier
@@ -461,6 +481,24 @@ DELETE /api/places/{id}       a draft sent: the place emptied, purged later
   problem added, removed, brought back by Undo or found again ranks the set
   again (`Runner.Touched`). The score is the question's `difficulty`, 0 until ranked; a set
   made before ranking landed has no rank step.
+
+- **Memory** (`internal/remember`, track 6): how the student wants answers, a
+  sentence or two per memory, on a course. `memory.add`, `memory.edit` and
+  `memory.remove` are the student's; `memory.keep` takes one Ask saved off the
+  list's New side (`kept`), and editing it does too. Ask saves through the catalog
+  as well (`memory.save`, C4 of the actions grill; `Internal`, so the page neither
+  lists it nor can run it), so its row's Undo takes back what it did, a correction
+  (`replaces`) included, until the student keeps or edits that memory: then Undo
+  that first, as for any two changes to one thing. A corrected memory counts as the
+  newest. A memory from Ask names
+  its question (`turnId`) while that is there. A sentence the course already has
+  (case, spacing and punctuation aside) is refused under the field; Ask is told it
+  is already remembered. A New memory is followed at once: New only marks it for a
+  look. Prompts take the student's own first, then Ask's newest first, to 60 or
+  4,000 characters: `Preferences(ctx, courseID)`, or `Notebook(courseID)` as the
+  model's loop reads and writes them (`agent.Memory`). The old `internal/memory`
+  stays for the old screens until the cut-over. `GET /api/courses/{id}/memories`
+  is newest first.
 
 - **Time spent** (`internal/study`): the old activity on courses, in the store's
   `study` table (not logged; it goes with its course). Overlapping stretches count

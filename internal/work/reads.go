@@ -49,24 +49,31 @@ func (s *Service) setsWhere(ctx context.Context, where string, args ...any) (Set
 // fill gives a set what it carries about its questions and its steps.
 func (s *Service) fill(ctx context.Context, t *Set) error {
 	t.Bar, t.Steps = []BarEntry{}, []step.Step{}
-	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT done_at != '', difficulty FROM questions
+	last := "" // the latest a problem was marked done: stamps sort as text
+	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT done_at, difficulty FROM questions
 		WHERE set_id = ? AND removed_at = '' ORDER BY position, created_at, id`, t.ID)
 	if err != nil {
 		return errs.Database.Wrap(err)
 	}
 	for rows.Next() {
 		var b BarEntry
-		if err := rows.Scan(&b.Done, &b.Weight); err != nil {
+		var doneAt string
+		if err := rows.Scan(&doneAt, &b.Weight); err != nil {
 			return errs.Database.Of(errors.Join(err, rows.Close()))
 		}
+		b.Done = doneAt != ""
 		t.Total++
 		if b.Done {
 			t.Done++
+			last = max(last, doneAt)
 		}
 		t.Bar = append(t.Bar, b)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return errs.Database.Wrap(err)
+	}
+	if t.Total > 0 && t.Done == t.Total {
+		t.FinishedAt = last
 	}
 	if s.c.Runner != nil {
 		steps, err := s.c.Runner.Steps(ctx, change.ResourceSet, t.ID)
@@ -102,20 +109,21 @@ func (s *Service) Detail(ctx context.Context, id string) (Detail, error) {
 	}
 	out := Detail{Set: got.Sets[0], Questions: []Question{}, Finds: []Find{}, Readings: []Reading{}}
 	rows, err := s.c.Store.DB.QueryContext(ctx, `SELECT id, seq, set_id, position, text, label, notes, done_at != '', revealed,
-		difficulty, find, pin_page, removed_at FROM questions WHERE set_id = ? AND removed_at = '' ORDER BY position, created_at, id`, id)
+		difficulty, find, pin_page, boxed_version_id, boxes, removed_at FROM questions WHERE set_id = ? AND removed_at = '' ORDER BY position, created_at, id`, id)
 	if err != nil {
 		return Detail{}, errs.Database.Wrap(err)
 	}
 	var ids []string
 	for rows.Next() {
 		var q Question
-		var notes, revealed string
+		var notes, revealed, boxes string
 		if err := rows.Scan(&q.ID, &q.Seq, &q.SetID, &q.Position, &q.Text, &q.Label, &notes, &q.Done, &revealed,
-			&q.Difficulty, &q.Find, &q.PinPage, &q.RemovedAt); err != nil {
+			&q.Difficulty, &q.Find, &q.PinPage, &q.BoxedVersionID, &boxes, &q.RemovedAt); err != nil {
 			return Detail{}, errs.Database.Of(errors.Join(err, rows.Close()))
 		}
 		q.Notes, q.Revealed, q.Images, q.Steps = [][]doc.Run{}, []Reveal{}, []Image{}, []step.Step{}
-		if err := errors.Join(json.Unmarshal([]byte(notes), &q.Notes), json.Unmarshal([]byte(revealed), &q.Revealed)); err != nil {
+		if err := errors.Join(json.Unmarshal([]byte(notes), &q.Notes), json.Unmarshal([]byte(revealed), &q.Revealed),
+			json.Unmarshal([]byte(boxes), &q.Boxes)); err != nil {
 			return Detail{}, errs.Data.Of(errors.Join(err, rows.Close()))
 		}
 		out.Questions = append(out.Questions, q)
