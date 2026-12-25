@@ -1,18 +1,11 @@
 import { Plus } from 'lucide-react';
-import {
-  useEffect,
-  useRef,
-  useState,
-  type DragEvent,
-  type ReactNode,
-} from 'react';
+import { useRef, useState, type DragEvent } from 'react';
 
 import { Arrives } from '@/design/arrives';
 import type { Waits } from '@/design/loading';
 import { money, plural } from '@/lib/format';
 import { Button } from '@/units/button';
 import { BarChart } from '@/units/bar-chart';
-import { DangerDialog } from '@/units/danger-dialog';
 import { Fold } from '@/units/fold';
 import { Heatmap } from '@/units/heatmap';
 import { studyDay } from '@/units/heatmap/day';
@@ -22,183 +15,82 @@ import { WEEKS } from '@/units/home/options';
 import { changeOf, homeStats } from '@/units/home/stats';
 import { List, LIST_CAP } from '@/units/list';
 import { countBeside } from '@/units/list/count';
-import { ListRow, UndoRow, UNDO_ROW_MS } from '@/units/list-row';
-import { MoreMenu } from '@/units/menu';
-import { ProgressBar } from '@/units/progress-bar';
+import { NewRow } from '@/units/list-row/new-row';
+import { Menu, MoreMenu, MENU_WIDTH } from '@/units/menu';
 import { SectionHeading } from '@/units/section-heading';
-import { dueBadge } from '@/units/set-line/badge';
-import {
-  dueClause,
-  dueText,
-  minutesText,
-  timeLeft,
-} from '@/units/set-line/dates';
+import { dueClause, minutesText } from '@/units/set-line/dates';
 import { Sparkline } from '@/units/sparkline';
-import { TextField } from '@/units/text-field';
 import { TopBar } from '@/units/top-bar';
-import { ErrorNotice } from '@/units/error-notice';
+import { ErrorNotice, type ErrorWords } from '@/units/error-notice';
 import { MemoryList } from '@/units/memory';
-import type { CourseData, CourseMaterial, CourseSet } from './sample';
-
-/** The work row's aside: the progress bar, then the row's menu. */
-const WORK_ASIDE = 'clamp(200px, 24cqw, 360px)';
-
-let nextId = 0;
-
-/** How long a deleted row waits for Undo. */
+import { SAMPLE_ACTIONS, type CourseActions } from './actions';
+import { ReadRow } from './read';
+import { MaterialRow, NameField, SetRow } from './rows';
+import type { CourseData, CourseSet } from './sample';
 
 /** To do by due date, undated last; the finished apart. */
 function split(sets: readonly CourseSet[]) {
   const stamp = (s: CourseSet) => s.due?.getTime() ?? Infinity;
   return {
     todo: sets
-      .filter((s) => s.done < s.total || s.readingMinutes !== undefined)
+      .filter((s) => s.finished !== true)
       .sort((a, b) => stamp(a) - stamp(b)),
-    done: sets.filter(
-      (s) => s.done >= s.total && s.readingMinutes === undefined,
-    ),
+    done: sets.filter((s) => s.finished === true),
   };
 }
 
-interface Pending {
-  kind: 'set' | 'material';
-  id: string;
-  name: string;
-}
+/** Only PDFs for now: what the server can read in. */
+const PDF = '.pdf,application/pdf';
 
-/** The name being changed, in the title's place: Enter or leaving saves,
- *  Escape cancels. */
-function NameField({
-  value,
-  inline,
-  onDone,
-  onCancel,
+/** Add assignment asks which: a sheet to read, or an empty one to type its
+ *  problems into (course-d35). */
+function AddAssignment({
+  onSheet,
+  onEmpty,
 }: {
-  value: string;
-  inline: 'row' | 'heading';
-  onDone: (name: string) => void;
-  onCancel: () => void;
+  onSheet: () => void;
+  onEmpty: () => void;
 }) {
-  const [name, setName] = useState(value);
+  const [at, setAt] = useState<{ x: number; y: number }>();
+  const box = useRef<HTMLDivElement>(null);
   return (
-    <TextField
-      label="Name"
-      value={name}
-      onChange={setName}
-      onCommit={onDone}
-      onCancel={onCancel}
-      inline={inline}
-      autoFocus
-    />
-  );
-}
-
-function WorkRow({
-  set,
-  today,
-  finished,
-  titleField,
-  onPick,
-}: {
-  set: CourseSet;
-  today: Date;
-  /** A finished set offers only what works: Delete. */
-  finished?: boolean;
-  titleField?: ReactNode;
-  onPick: (id: string) => void;
-}) {
-  const reading = set.readingMinutes;
-  const time = set.minutesLeft === undefined ? '' : timeLeft(set.minutesLeft);
-  return (
-    <ListRow
-      title={set.name}
-      titleField={titleField}
-      href="#"
-      rowLink
-      label={reading === undefined ? dueBadge(set.due, today) : undefined}
-      status={reading === undefined && set.due && dueText(set.due, today).text}
-      meta={
-        reading !== undefined
-          ? [
-              <span key="reading" className="ds-shimmer">
-                {`Reading, about ${String(reading)} min`}
-              </span>,
-            ]
-          : time
-            ? [time]
-            : finished
-              ? [plural(set.total, 'problem', 'problems')]
-              : []
-      }
-      aside={
-        <div className="flex items-center gap-3">
-          <div className="min-w-0 flex-1">
-            {/* A finished row is all done: a full bar would say nothing. */}
-            {reading === undefined && !finished && (
-              <ProgressBar done={set.done} total={set.total} />
-            )}
-          </div>
-          <MoreMenu
-            label={`More for ${set.name}`}
-            items={
-              finished
-                ? [{ id: 'delete', label: 'Delete', danger: true }]
-                : [
-                    { id: 'open', label: 'Open' },
-                    { id: 'rename', label: 'Rename' },
-                    { id: 'delete', label: 'Delete', danger: true },
-                  ]
-            }
-            onSelect={onPick}
-          />
-        </div>
-      }
-      asideWidth={WORK_ASIDE}
-    />
-  );
-}
-
-function MaterialRow({
-  material,
-  titleField,
-  onPick,
-}: {
-  material: CourseMaterial;
-  titleField?: ReactNode;
-  onPick: (id: string) => void;
-}) {
-  const reading = material.readingMinutes;
-  return (
-    <ListRow
-      title={material.name}
-      titleField={titleField}
-      href="#"
-      rowLink
-      meta={[
-        material.kind,
-        reading === undefined ? (
-          plural(material.pages, 'page', 'pages')
-        ) : (
-          <span key="reading" className="ds-shimmer">
-            {`Reading, about ${String(reading)} min`}
-          </span>
-        ),
-      ]}
-      aside={
-        <div className="flex justify-end">
-          <MoreMenu
-            label={`More for ${material.name}`}
-            items={[
-              { id: 'open', label: 'Open' },
-              { id: 'rename', label: 'Rename' },
-              { id: 'remove', label: 'Remove' },
-            ]}
-            onSelect={onPick}
-          />
-        </div>
-      }
-      asideWidth={32}
-    />
+    <div ref={box} data-menu-trigger>
+      <Button
+        icon={Plus}
+        onPress={() => {
+          const r = box.current?.getBoundingClientRect();
+          setAt((was) =>
+            was || !r
+              ? undefined
+              : { x: r.right - MENU_WIDTH, y: r.bottom + 4 },
+          );
+        }}
+      >
+        Add assignment
+      </Button>
+      {at && (
+        <Menu
+          at={at}
+          label="Add assignment"
+          groups={[
+            {
+              items: [
+                { id: 'sheet', label: 'From an assignment sheet' },
+                { id: 'empty', label: 'Type the problems yourself' },
+              ],
+            },
+          ]}
+          onClose={() => {
+            setAt(undefined);
+          }}
+          onPick={(id) => {
+            setAt(undefined);
+            if (id === 'sheet') onSheet();
+            else onEmpty();
+          }}
+        />
+      )}
+    </div>
   );
 }
 
@@ -334,17 +226,20 @@ export function CoursePage({
   unfolded,
   workHref,
   materialsHref,
+  textbooksHref = materialsHref,
   memoriesHref = '#',
   homeHref = '/',
   settingsHref = '/settings',
+  actions = SAMPLE_ACTIONS,
+  onRetry,
   loading,
 }: Waits<
   {
     /** The course's name, from the link that was clicked; drawn while the
      *  course loads. */
     name?: string;
-    /** The read failed: the page says so and offers Try again. */
-    failed?: boolean;
+    /** Why the course could not be read: said under its name. */
+    failed?: ErrorWords;
     /** The moment due dates count from. */
     today: Date;
     /** Opens every fold (the design page only). */
@@ -353,81 +248,32 @@ export function CoursePage({
     workHref: string;
     /** Where Materials' "Show all" goes. */
     materialsHref: string;
+    /** Where Textbooks' "Show all" goes; Materials' when left out. */
+    textbooksHref?: string;
     /** Where the memories' "Show all" goes. */
     memoriesHref?: string;
     homeHref?: string;
     settingsHref?: string;
+    actions?: CourseActions;
+    /** Reads the course again. */
+    onRetry?: () => void;
   },
   { course: CourseData }
 >) {
-  const [seen, setSeen] = useState(course);
-  const [name, setName] = useState(course?.name ?? known ?? '');
-  const [sets, setSets] = useState(course?.sets ?? []);
-  const [materials, setMaterials] = useState(course?.materials ?? []);
-  const [memories, setMemories] = useState(course?.memories ?? []);
   const [side, setSide] = useState('todo');
-  const [renaming, setRenaming] = useState<string>();
-  const [confirming, setConfirming] = useState(false);
-  const [pending, setPending] = useState<Pending>();
+  const [renaming, setRenaming] = useState(false);
+  const [naming, setNaming] = useState(false);
   const [dropping, setDropping] = useState(false);
-  const workPicker = useRef<HTMLInputElement>(null);
-  const materialPicker = useRef<HTMLInputElement>(null);
-  const pendingRef = useRef<Pending>(undefined);
-  const timer = useRef<number>(undefined);
+  const sheets = useRef<HTMLInputElement>(null);
+  const files = useRef<HTMLInputElement>(null);
 
-  // The page follows the course it is given when that changes.
-  if (seen !== course && course !== undefined) {
-    setSeen(course);
-    setName(course.name);
-    setSets(course.sets);
-    setMaterials(course.materials);
-    setMemories(course.memories);
-    setRenaming(undefined);
-    setConfirming(false);
-    setPending(undefined);
-  }
-
-  // The ref follows the state; it is what the timer and the handlers read.
-  useEffect(() => {
-    pendingRef.current = pending;
-  }, [pending]);
-
-  useEffect(
-    () => () => {
-      window.clearTimeout(timer.current);
-    },
-    [],
-  );
-
-  /** Lets go of the deleted row: it is gone for good. */
-  const settle = () => {
-    window.clearTimeout(timer.current);
-    const p = pendingRef.current;
-    pendingRef.current = undefined;
-    setPending(undefined);
-    if (!p) return;
-    if (p.kind === 'set') setSets((all) => all.filter((x) => x.id !== p.id));
-    else setMaterials((all) => all.filter((x) => x.id !== p.id));
-  };
-  const mark = (p: Pending) => {
-    settle();
-    pendingRef.current = p;
-    setPending(p);
-    timer.current = window.setTimeout(settle, UNDO_ROW_MS);
-  };
-  const undo = () => {
-    window.clearTimeout(timer.current);
-    pendingRef.current = undefined;
-    setPending(undefined);
-  };
-  const rename = (id: string) => {
-    settle();
-    setRenaming(id);
-  };
-
+  const name = course?.name ?? known ?? '';
   // What is drawn past the name: the course, once it is in and read.
-  const body = loading === true || failed === true ? undefined : course;
-  const { todo, done } = split(sets);
+  const body = loading === true || failed !== undefined ? undefined : course;
+  const { todo, done } = split(body?.sets ?? []);
+  const reads = body?.reads ?? [];
+  const textbooks = (body?.materials ?? []).filter((m) => m.textbook === true);
+  const others = (body?.materials ?? []).filter((m) => m.textbook !== true);
   const switchProps =
     done.length > 0
       ? {
@@ -442,77 +288,30 @@ export function CoursePage({
   const shownSide = done.length > 0 ? side : 'todo';
   if (side !== shownSide) setSide(shownSide);
 
-  const addedMaterials = (files: readonly string[]) => {
-    if (files.length === 0) return;
-    settle();
-    setMaterials((all) => [
-      ...all,
-      ...files.map((f, i) => ({
-        id: `new-${String(nextId++)}-${String(i)}`,
-        name: f,
-        kind: 'New file',
-        pages: 0,
-        readingMinutes: 2,
-      })),
-    ]);
-  };
-  const addedWork = (files: readonly string[]) => {
-    if (files.length === 0) return;
-    settle();
-    setSets((all) => [
-      ...all,
-      ...files.map((f, i) => ({
-        id: `new-${String(nextId++)}-${String(i)}`,
-        name: f,
-        done: 0,
-        total: 0,
-        readingMinutes: 2,
-      })),
-    ]);
-  };
-  const names = (list: FileList | null) =>
-    Array.from(list ?? [], (f) => f.name);
   const onDrop = (e: DragEvent) => {
     e.preventDefault();
     setDropping(false);
-    addedMaterials(names(e.dataTransfer.files));
+    const dropped = Array.from(e.dataTransfer.files);
+    if (body && dropped.length > 0) actions.addMaterials(dropped);
   };
-
-  const nameField = (id: string, value: string, apply: (n: string) => void) =>
-    renaming === id ? (
-      <NameField
-        value={value}
-        inline="row"
-        onDone={(n) => {
-          apply(n.trim() || value);
-          setRenaming(undefined);
-        }}
-        onCancel={() => {
-          setRenaming(undefined);
-        }}
-      />
-    ) : undefined;
-
-  const setRow = (s: CourseSet, finished: boolean) =>
-    pending?.kind === 'set' && pending.id === s.id ? (
-      <UndoRow key={s.id} text={`Deleted ${s.name}`} onUndo={undo} />
-    ) : (
-      <WorkRow
-        key={s.id}
-        set={s}
-        today={today}
-        finished={finished}
-        titleField={nameField(s.id, s.name, (n) => {
-          setSets((all) =>
-            all.map((x) => (x.id === s.id ? { ...x, name: n } : x)),
-          );
-        })}
-        onPick={(id) => {
-          if (id === 'rename') rename(s.id);
-          if (id === 'delete') mark({ kind: 'set', id: s.id, name: s.name });
-        }}
-      />
-    );
+  const picker = (
+    ref: React.RefObject<HTMLInputElement | null>,
+    add: (picked: readonly File[]) => void,
+  ) => (
+    <input
+      ref={ref}
+      type="file"
+      accept={PDF}
+      multiple
+      hidden
+      onChange={(e) => {
+        const picked = Array.from(e.target.files ?? []);
+        e.target.value = '';
+        if (picked.length > 0) add(picked);
+      }}
+    />
+  );
+  const shownSets = shownSide === 'done' ? done : todo;
 
   return (
     <div>
@@ -534,231 +333,222 @@ export function CoursePage({
           }}
           onDrop={onDrop}
         >
-          <input
-            ref={workPicker}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              addedWork(names(e.target.files));
-              e.target.value = '';
-            }}
-          />
-          <input
-            ref={materialPicker}
-            type="file"
-            multiple
-            hidden
-            onChange={(e) => {
-              addedMaterials(names(e.target.files));
-              e.target.value = '';
-            }}
-          />
-          <>
-            <div className="ds-room-display">
-              <div className="flex min-w-0 items-start justify-between gap-4">
-                {renaming === 'course' ? (
-                  <div className="min-w-0 flex-1">
-                    <NameField
-                      value={name}
-                      inline="heading"
-                      onDone={(n) => {
-                        setName(n.trim() || name);
-                        setRenaming(undefined);
-                      }}
-                      onCancel={() => {
-                        setRenaming(undefined);
-                      }}
-                    />
-                  </div>
-                ) : (
-                  <h1 className="ds-display min-w-0 text-(--ds-fg) [overflow-wrap:anywhere]">
-                    {name}
-                  </h1>
-                )}
-                <div className="shrink-0 pt-2">
-                  <MoreMenu
-                    label={`More for ${name}`}
-                    items={[
-                      { id: 'rename', label: 'Rename' },
-                      { id: 'delete', label: 'Delete course', danger: true },
-                    ]}
-                    onSelect={(id) => {
-                      if (id === 'rename') rename('course');
-                      else {
-                        settle();
-                        setConfirming(true);
-                      }
+          {picker(sheets, actions.addSheets)}
+          {picker(files, actions.addMaterials)}
+          <div className="ds-room-display">
+            <div className="flex min-w-0 items-start justify-between gap-4">
+              {renaming ? (
+                <div className="min-w-0 flex-1">
+                  <NameField
+                    value={name}
+                    inline="heading"
+                    onRename={actions.rename}
+                    onClose={() => {
+                      setRenaming(false);
                     }}
                   />
                 </div>
-              </div>
-              <Arrives screen="course" ready={body !== undefined}>
-                {body && (
-                  <p className="ds-body mt-2 min-h-(--ds-body-line) text-(--ds-fg-muted) [overflow-wrap:anywhere]">
-                    {standing(todo, today)}
-                  </p>
-                )}
-              </Arrives>
-            </div>
-            <Arrives screen="course" ready={loading !== true}>
-              {failed === true && (
-                <ErrorNotice
-                  error={{
-                    what: `Couldn't load ${name === '' ? 'this course' : name}`,
-                    why: "PSet couldn't read this course from your library. Nothing in it was lost.",
-                    chain: ['course.load'],
-                  }}
-                  actions={[{ label: 'Try again' }]}
-                />
+              ) : (
+                <h1 className="ds-display min-w-0 text-(--ds-fg) [overflow-wrap:anywhere]">
+                  {name}
+                </h1>
               )}
+              <div className="shrink-0 pt-2">
+                <MoreMenu
+                  label={`More for ${name}`}
+                  items={[
+                    { id: 'rename', label: 'Rename' },
+                    { id: 'remove', label: 'Remove course', danger: true },
+                  ]}
+                  onSelect={(id) => {
+                    if (id === 'rename') setRenaming(true);
+                    else actions.remove();
+                  }}
+                />
+              </div>
+            </div>
+            <Arrives screen="course" ready={body !== undefined}>
               {body && (
-                <>
-                  {confirming && (
-                    <DangerDialog
-                      title={`Delete ${name}`}
-                      message={`This deletes ${plural(sets.length, 'assignment', 'assignments')} and ${plural(materials.length, 'material', 'materials')}.`}
-                      word={name}
-                      confirmLabel="Delete course"
-                      onConfirm={() => {
-                        setConfirming(false);
-                        settle();
-                        setSets([]);
-                        setMaterials([]);
-                      }}
-                      onCancel={() => {
-                        setConfirming(false);
-                      }}
-                    />
-                  )}
-
-                  {/* The work first, then the stats box, then memories
-                  (course-d31): the assignment is above the fold. */}
-                  <div className="space-y-10">
-                    <div>
-                      <SectionHeading
-                        count={
-                          done.length === 0 && todo.length > 0
-                            ? countBeside(todo.length)
-                            : undefined
-                        }
-                        button={
-                          <AddButton
-                            label="Add assignment"
-                            onPick={() => {
-                              workPicker.current?.click();
-                            }}
-                          />
-                        }
-                      >
-                        Assignments
-                      </SectionHeading>
-                      <div className="mt-3">
-                        <List
-                          {...switchProps}
-                          state={shownSide}
-                          onState={setSide}
-                          cap={LIST_CAP}
-                          showAllHref={workHref}
-                          empty={
-                            sets.length === 0
-                              ? 'No assignments yet. Add an assignment sheet.'
-                              : shownSide === 'done'
-                                ? 'Nothing done yet'
-                                : 'Nothing to do'
-                          }
-                        >
-                          {shownSide === 'done'
-                            ? done.map((s) => setRow(s, true))
-                            : todo.map((s) => setRow(s, false))}
-                        </List>
-                      </div>
-                    </div>
-
-                    <div>
-                      <SectionHeading
-                        count={countBeside(materials.length)}
-                        button={
-                          <AddButton
-                            label="Add material"
-                            onPick={() => {
-                              materialPicker.current?.click();
-                            }}
-                          />
-                        }
-                      >
-                        Materials
-                      </SectionHeading>
-                      <div className="mt-3">
-                        <List
-                          cap={LIST_CAP}
-                          showAllHref={materialsHref}
-                          empty="No materials yet. Add a textbook or slides."
-                        >
-                          {materials.map((m) =>
-                            pending?.kind === 'material' &&
-                            pending.id === m.id ? (
-                              <UndoRow
-                                key={m.id}
-                                text={`Deleted ${m.name}. Its work stays.`}
-                                onUndo={undo}
-                              />
-                            ) : (
-                              <MaterialRow
-                                key={m.id}
-                                material={m}
-                                titleField={nameField(m.id, m.name, (n) => {
-                                  setMaterials((all) =>
-                                    all.map((x) =>
-                                      x.id === m.id ? { ...x, name: n } : x,
-                                    ),
-                                  );
-                                })}
-                                onPick={(id) => {
-                                  if (id === 'rename') rename(m.id);
-                                  if (id === 'remove')
-                                    mark({
-                                      kind: 'material',
-                                      id: m.id,
-                                      name: m.name,
-                                    });
-                                }}
-                              />
-                            ),
-                          )}
-                        </List>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="mt-16">
-                    <Stats course={body} today={today} />
-                  </div>
-
-                  <div className="mt-10">
-                    {/* Hidden with nothing to show (a zero says nothing); the rows
-                    are the Memory unit's own (course-d29). */}
-                    {memories.length > 0 && (
-                      <Fold
-                        label={`PSet remembers ${plural(memories.length, 'thing', 'things')}`}
-                        defaultOpen={unfolded}
-                      >
-                        <MemoryList
-                          memories={memories.map((text, i) => ({
-                            id: `${body.name}-${String(i)}`,
-                            text,
-                            source: 'you',
-                            at: '2026-11-01',
-                          }))}
-                          showAllHref={memoriesHref}
-                        />
-                      </Fold>
-                    )}
-                  </div>
-                </>
+                <p className="ds-body mt-2 min-h-(--ds-body-line) text-(--ds-fg-muted) [overflow-wrap:anywhere]">
+                  {standing(todo, today)}
+                </p>
               )}
             </Arrives>
-          </>
+          </div>
+          <Arrives screen="course" ready={loading !== true}>
+            {failed && (
+              <ErrorNotice
+                error={failed}
+                actions={[{ label: 'Try again', onPress: onRetry }]}
+              />
+            )}
+            {body && (
+              <>
+                {/* The work first, then the stats box, then memories
+                (course-d31): the assignment is above the fold. */}
+                <div className="space-y-10">
+                  <div>
+                    <SectionHeading
+                      count={
+                        done.length === 0 && todo.length > 0
+                          ? countBeside(todo.length)
+                          : undefined
+                      }
+                      button={
+                        <AddAssignment
+                          onSheet={() => {
+                            sheets.current?.click();
+                          }}
+                          onEmpty={() => {
+                            setNaming(true);
+                          }}
+                        />
+                      }
+                    >
+                      Assignments
+                    </SectionHeading>
+                    {/* Sheets on their way in sit apart, over the list: they
+                    are not assignments yet (course-d36). */}
+                    {reads.length > 0 && (
+                      <div className="mt-3">
+                        <List>
+                          {reads.map((r) => (
+                            <ReadRow
+                              // Read again, its lines are new: start over.
+                              key={`${r.id}-${String(r.groups !== undefined)}`}
+                              read={r}
+                              today={today}
+                              actions={actions}
+                            />
+                          ))}
+                        </List>
+                      </div>
+                    )}
+                    <div className="mt-3">
+                      <List
+                        {...switchProps}
+                        state={shownSide}
+                        onState={setSide}
+                        cap={naming ? LIST_CAP + 1 : LIST_CAP}
+                        showAllHref={workHref}
+                        empty={
+                          body.sets.length === 0
+                            ? 'No assignments yet. Add an assignment sheet.'
+                            : shownSide === 'done'
+                              ? 'Nothing done yet'
+                              : 'Nothing to do'
+                        }
+                      >
+                        {naming && (
+                          <NewRow
+                            key="new"
+                            label="Assignment name"
+                            placeholder="Name, such as Problem set 4"
+                            onAdd={actions.addSet}
+                            onClose={() => {
+                              setNaming(false);
+                            }}
+                          />
+                        )}
+                        {shownSets.map((s) => (
+                          <SetRow
+                            key={s.id}
+                            set={s}
+                            today={today}
+                            actions={actions}
+                          />
+                        ))}
+                      </List>
+                    </div>
+                  </div>
+
+                  {textbooks.length > 0 && (
+                    <div>
+                      <SectionHeading count={countBeside(textbooks.length)}>
+                        Textbooks
+                      </SectionHeading>
+                      <div className="mt-3">
+                        <List cap={LIST_CAP} showAllHref={textbooksHref}>
+                          {textbooks.map((m) => (
+                            <MaterialRow
+                              key={m.id}
+                              material={m}
+                              actions={actions}
+                            />
+                          ))}
+                        </List>
+                      </div>
+                    </div>
+                  )}
+
+                  <div>
+                    <SectionHeading
+                      count={countBeside(others.length)}
+                      button={
+                        <AddButton
+                          label="Add material"
+                          onPick={() => {
+                            files.current?.click();
+                          }}
+                        />
+                      }
+                    >
+                      Materials
+                    </SectionHeading>
+                    {body.waiting && (
+                      <div className="mt-2">
+                        <ErrorNotice variant="line" error={body.waiting} />
+                      </div>
+                    )}
+                    <div className="mt-3">
+                      <List
+                        cap={LIST_CAP}
+                        showAllHref={materialsHref}
+                        empty={
+                          textbooks.length === 0
+                            ? 'No materials yet. Add a textbook or slides.'
+                            : 'Nothing besides the textbooks yet'
+                        }
+                      >
+                        {others.map((m) => (
+                          <MaterialRow
+                            key={m.id}
+                            material={m}
+                            actions={actions}
+                          />
+                        ))}
+                      </List>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="mt-16">
+                  <Stats course={body} today={today} />
+                </div>
+
+                <div className="mt-10">
+                  {/* Hidden with nothing to show (a zero says nothing); the
+                  rows are the Memory unit's own (course-d29). */}
+                  {body.memories.length > 0 && (
+                    <Fold
+                      label={`PSet remembers ${plural(body.memories.length, 'thing', 'things')}`}
+                      defaultOpen={unfolded}
+                    >
+                      <MemoryList
+                        memories={body.memories.map((text, i) => ({
+                          id: `${body.name}-${String(i)}`,
+                          text,
+                          source: 'you',
+                          at: '2026-11-01',
+                        }))}
+                        showAllHref={memoriesHref}
+                      />
+                    </Fold>
+                  )}
+                </div>
+              </>
+            )}
+          </Arrives>
         </div>
       </div>
     </div>

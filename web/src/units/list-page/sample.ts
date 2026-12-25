@@ -1,4 +1,5 @@
 import { TODAY } from '@/units/assignment-row/sample';
+import type { ReadFailure } from '@/units/course/sample';
 
 export { TODAY };
 
@@ -6,14 +7,29 @@ export interface PageSet {
   id: string;
   name: string;
   course: string;
+  /** The course's id, when names could repeat; the filter goes by it. */
+  courseId?: string;
   /** A local calendar date; none when the sheet gives none. */
   due?: Date;
   done: number;
   total: number;
   /** Shown only when PSet knows it. */
   minutesLeft?: number;
-  /** When the last question was finished; set on a finished set. */
-  finished?: Date;
+  /** When it was finished; `true` when it is, but nobody noted when. */
+  finished?: Date | true;
+  href?: string;
+}
+
+export interface PageMaterial {
+  id: string;
+  name: string;
+  course: string;
+  courseId?: string;
+  textbook?: boolean;
+  pages: number;
+  reading?: string;
+  failed?: ReadFailure;
+  href?: string;
 }
 
 export interface PageMemory {
@@ -28,6 +44,7 @@ export interface PageMemory {
 export interface PageCourse {
   id: string;
   name: string;
+  href?: string;
   /** Course and name in one: courses have no course to filter by. */
   course: string;
   todo: number;
@@ -38,6 +55,7 @@ export interface PageCourse {
 export type PageData =
   | { kind: 'work'; items: readonly PageSet[] }
   | { kind: 'courses'; items: readonly PageCourse[] }
+  | { kind: 'materials'; items: readonly PageMaterial[] }
   | { kind: 'memories'; items: readonly PageMemory[] };
 
 /** A calendar date this many days from the sample's today. */
@@ -102,6 +120,26 @@ export const COURSE_LIST: PageData = {
     materials: 4 + i * 3,
     weekMinutes: i % 2 === 0 ? 45 * (i + 1) : 0,
   })),
+};
+
+/** Every course's materials: a textbook each, and some slides. */
+export const MATERIAL_LIST: PageData = {
+  kind: 'materials',
+  items: COURSES.flatMap((c, i) => [
+    {
+      id: `t${String(i)}`,
+      name: `${c.name}: a first course`,
+      course: c.name,
+      textbook: true,
+      pages: 400 + i * 40,
+    },
+    {
+      id: `m${String(i)}`,
+      name: `Lecture slides, weeks 1 to ${String(i + 3)}`,
+      course: c.name,
+      pages: 60 + i * 12,
+    },
+  ]),
 };
 
 export const WORK_SETS = sets(1);

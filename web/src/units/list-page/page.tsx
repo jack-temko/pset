@@ -2,26 +2,27 @@ import { ChevronDown } from 'lucide-react';
 import { useState } from 'react';
 
 import { Button } from '@/units/button';
-import { Link } from '@/units/link';
 import { Arrives } from '@/design/arrives';
 import type { Waits } from '@/design/loading';
 import { List } from '@/units/list';
 import { ListRow } from '@/units/list-row';
 import { Menu, MoreMenu } from '@/units/menu';
-import { ProgressBar } from '@/units/progress-bar';
-import { DueStatus } from '@/units/set-line';
-import { dueBadge } from '@/units/set-line/badge';
-import { timeLeft } from '@/units/set-line/dates';
 import { TextField } from '@/units/text-field';
 import { TopBar } from '@/units/top-bar';
 import { CourseRow } from '@/units/course-row';
-import type { PageCourse, PageData, PageMemory, PageSet } from './sample';
+import { SAMPLE_ACTIONS, type CourseActions } from '@/units/course/actions';
+import { MaterialRow, SetRow } from '@/units/course/rows';
+import { ErrorNotice, type ErrorWords } from '@/units/error-notice';
+import type {
+  PageCourse,
+  PageData,
+  PageMaterial,
+  PageMemory,
+  PageSet,
+} from './sample';
 
 /** The "..." menu's slot at a row's end, as on Course: its 32px button and the gap. */
 const MENU_SLOT = 44;
-
-/** With the "..." menu, as Course's Work rows are, so the two pages match. */
-const MENU_ASIDE_WIDTH = 'clamp(200px, 24cqw, 360px)';
 
 const DAY = new Intl.DateTimeFormat('en-US', {
   month: 'short',
@@ -31,7 +32,7 @@ const DAY = new Intl.DateTimeFormat('en-US', {
 export interface Filters {
   /** Matches names. */
   query: string;
-  /** A course's name, or 'all'. */
+  /** A course's id (its name in the sample), or 'all'. */
   course: string;
   /** The list's state: 'todo' or 'done' for work, 'yours' or 'ask' for memories. */
   state: string;
@@ -58,6 +59,10 @@ const SORTS: Record<PageData['kind'], readonly Option[]> = {
     { id: 'name', label: 'Name' },
     { id: 'todo', label: 'Most to do' },
   ],
+  materials: [
+    { id: 'name', label: 'Name' },
+    { id: 'pages', label: 'Longest first' },
+  ],
 };
 
 const STATES: Record<PageData['kind'], readonly Option[]> = {
@@ -70,6 +75,10 @@ const STATES: Record<PageData['kind'], readonly Option[]> = {
     { id: 'ask', label: 'From Ask' },
   ],
   courses: [],
+  materials: [
+    { id: 'textbooks', label: 'Textbooks' },
+    { id: 'materials', label: 'Materials' },
+  ],
 };
 
 const WORDS = {
@@ -88,22 +97,31 @@ const WORDS = {
     search: 'Search courses',
     none: 'No courses match',
   },
+  materials: {
+    title: 'Materials',
+    search: 'Search materials',
+    none: 'No materials match',
+  },
 };
 
 /** Work by due date while to do and newest finished once done; memories
  *  newest first (A5 of the grill). */
 function defaultSort(kind: PageData['kind'], state: string) {
   if (kind === 'memories') return 'newest';
-  if (kind === 'courses') return 'name';
+  if (kind === 'courses' || kind === 'materials') return 'name';
   return state === 'done' ? 'recent' : 'due';
 }
 
 const stamp = (d: Date | undefined, none: number) => d?.getTime() ?? none;
 
+/** When a set was finished; one nobody noted goes last. */
+const finishedAt = (s: PageSet) =>
+  s.finished instanceof Date ? s.finished.getTime() : 0;
+
 function sortSets(items: readonly PageSet[], sort: string): PageSet[] {
   const by: Record<string, (a: PageSet, b: PageSet) => number> = {
     due: (a, b) => stamp(a.due, Infinity) - stamp(b.due, Infinity),
-    recent: (a, b) => stamp(b.finished, 0) - stamp(a.finished, 0),
+    recent: (a, b) => finishedAt(b) - finishedAt(a),
     name: (a, b) =>
       a.name.localeCompare(b.name, 'en', { numeric: true }) ||
       a.course.localeCompare(b.course),
@@ -163,78 +181,6 @@ function Choice({
   );
 }
 
-/** A set as the summaries show it: the due tag, the due date and the
- *  progress bar; the course name joins line two when the page spans courses
- *  (list-page-d4). A finished set shows when it was finished instead. */
-function SetRow({
-  set,
-  today,
-  spanning,
-  courseHref,
-}: {
-  set: PageSet;
-  today: Date;
-  spanning: boolean;
-  courseHref: (name: string) => string;
-}) {
-  const finished = set.finished !== undefined;
-  const time = set.minutesLeft === undefined ? '' : timeLeft(set.minutesLeft);
-  return (
-    <ListRow
-      rowLink
-      title={set.name}
-      href="#"
-      label={finished ? undefined : dueBadge(set.due, today)}
-      status={
-        finished ? (
-          `Finished ${DAY.format(set.finished)}`
-        ) : (
-          <DueStatus due={set.due} today={today} />
-        )
-      }
-      meta={[
-        ...(spanning
-          ? [
-              <Link
-                key="course"
-                href={courseHref(set.course)}
-                tone="muted"
-                size="small"
-                className="[overflow-wrap:normal]"
-              >
-                {set.course}
-              </Link>,
-            ]
-          : []),
-        ...(time ? [time] : []),
-        ...(!spanning && !time ? [`${String(set.total)} problems`] : []),
-      ]}
-      aside={
-        <div className="flex items-center gap-3">
-          {/* A finished row says when in its status; a full bar would only
-              repeat it (list-page-d8). */}
-          <div className="min-w-0 flex-1">
-            {!finished && <ProgressBar done={set.done} total={set.total} />}
-          </div>
-          <MoreMenu
-            label={`More for ${set.name}`}
-            items={
-              finished
-                ? [{ id: 'delete', label: 'Delete', danger: true }]
-                : [
-                    { id: 'open', label: 'Open' },
-                    { id: 'rename', label: 'Rename' },
-                    { id: 'delete', label: 'Delete', danger: true },
-                  ]
-            }
-          />
-        </div>
-      }
-      asideWidth={MENU_ASIDE_WIDTH}
-    />
-  );
-}
-
 function MemoryRow({
   memory,
   spanning,
@@ -265,6 +211,10 @@ function MemoryRow({
   );
 }
 
+/** What a finished set says at its right. */
+const finishedText = (s: PageSet) =>
+  s.finished instanceof Date ? `Finished ${DAY.format(s.finished)}` : undefined;
+
 /** The one list page every list passes into (list-page-d1): a path back, a
  *  heading, a filter bar and the same list box with every match in one
  *  scroll. Filters start from where "Show all" came from and live in this
@@ -276,6 +226,9 @@ export function Page({
   initial,
   today,
   courseHref,
+  actions = SAMPLE_ACTIONS,
+  failed,
+  onRetry,
   homeHref = '/',
   settingsHref = '/settings',
   loading,
@@ -287,8 +240,13 @@ export function Page({
     initial?: Partial<Filters>;
     /** The moment due dates count from. */
     today: Date;
-    /** Where a course's name goes (a placeholder until the course screen is wired). */
-    courseHref: (name: string) => string;
+    /** Where a course goes, by its id (its name in the sample). */
+    courseHref: (course: string) => string;
+    /** What a row's menu does. */
+    actions?: CourseActions;
+    /** Why the list could not be read. */
+    failed?: ErrorWords;
+    onRetry?: () => void;
     homeHref?: string;
     settingsHref?: string;
   },
@@ -300,22 +258,25 @@ export function Page({
     state: STATES[kind].at(0)?.id ?? '',
     ...initial,
   };
-  const [seen, setSeen] = useState({ page, initial });
+  const [seen, setSeen] = useState(initial);
   const [f, setF] = useState(start);
-  // The page follows what it is given when that changes.
-  if (seen.page !== page || seen.initial !== initial) {
-    setSeen({ page, initial });
+  // The filters follow the "Show all" that opened the page, and stay as the
+  // student set them while its rows change under them.
+  if (seen !== initial) {
+    setSeen(initial);
     setF(start);
   }
 
   const words = WORDS[kind];
-  const items: readonly (PageSet | PageMemory | PageCourse)[] =
-    loading === true ? [] : page.items;
-  const courses = [...new Set(items.map((i) => i.course))];
+  const items: readonly (PageSet | PageMemory | PageCourse | PageMaterial)[] =
+    loading === true || failed !== undefined ? [] : page.items;
+  const idOf = (i: (typeof items)[number]) =>
+    'courseId' in i && i.courseId !== undefined ? i.courseId : i.course;
+  const courses = new Map(items.map((i) => [idOf(i), i.course]));
   const needle = f.query.trim().toLowerCase();
   const narrowed = items.filter(
     (i) =>
-      (f.course === 'all' || i.course === f.course) &&
+      (f.course === 'all' || idOf(i) === f.course) &&
       ('text' in i ? i.text : i.name).toLowerCase().includes(needle),
   );
   const side = (id: string) =>
@@ -326,7 +287,9 @@ export function Page({
           ? id === 'done'
             ? i.finished !== undefined
             : i.finished === undefined
-          : true,
+          : 'pages' in i
+            ? (id === 'textbooks') === (i.textbook === true)
+            : true,
     );
   const states = STATES[kind].map((s) => ({
     id: s.id,
@@ -337,6 +300,7 @@ export function Page({
   const sorts = SORTS[kind];
   const matches = side(f.state);
   const spanning = f.course === 'all';
+  const courseName = courses.get(f.course) ?? f.course;
   const set = (patch: Partial<Filters>) => {
     setF((v) => ({ ...v, ...patch }));
   };
@@ -373,10 +337,16 @@ export function Page({
       return sortSets(matches as PageSet[], sort).map((s) => (
         <SetRow
           key={s.id}
-          set={s}
+          set={{
+            ...s,
+            finished: s.finished !== undefined,
+            finishedText: finishedText(s),
+          }}
           today={today}
-          spanning={spanning}
-          courseHref={courseHref}
+          course={
+            spanning ? { name: s.course, href: courseHref(idOf(s)) } : undefined
+          }
+          actions={actions}
         />
       ));
     if (kind === 'courses')
@@ -390,10 +360,29 @@ export function Page({
           <CourseRow
             key={c.id}
             name={c.name}
-            href={courseHref(c.name)}
+            href={c.href ?? courseHref(c.name)}
             todo={c.todo}
             materials={c.materials}
             weekMinutes={c.weekMinutes}
+          />
+        ));
+    if (kind === 'materials')
+      return [...(matches as PageMaterial[])]
+        .sort((a, b) =>
+          sort === 'pages'
+            ? b.pages - a.pages
+            : a.name.localeCompare(b.name, 'en', { numeric: true }),
+        )
+        .map((m) => (
+          <MaterialRow
+            key={m.id}
+            material={m}
+            course={
+              spanning
+                ? { name: m.course, href: courseHref(idOf(m)) }
+                : undefined
+            }
+            actions={actions}
           />
         ));
     const memories = matches as PageMemory[];
@@ -410,7 +399,7 @@ export function Page({
         path={[
           ...(spanning
             ? []
-            : [{ label: f.course, href: courseHref(f.course) }]),
+            : [{ label: courseName, href: courseHref(f.course) }]),
           { label: words.title },
         ]}
       />
@@ -435,10 +424,10 @@ export function Page({
             {kind !== 'courses' && (
               <Choice
                 label="Course"
-                value={spanning ? 'All courses' : f.course}
+                value={spanning ? 'All courses' : courseName}
                 options={[
                   { id: 'all', label: 'All courses' },
-                  ...courses.map((c) => ({ id: c, label: c })),
+                  ...[...courses].map(([id, label]) => ({ id, label })),
                 ]}
                 onPick={(course) => {
                   set({ course });
@@ -455,7 +444,13 @@ export function Page({
             />
           </div>
           <Arrives screen={`list-${kind}`} ready={loading !== true}>
-            {loading !== true && (
+            {failed && (
+              <ErrorNotice
+                error={failed}
+                actions={[{ label: 'Try again', onPress: onRetry }]}
+              />
+            )}
+            {loading !== true && failed === undefined && (
               <List
                 {...header}
                 state={f.state}

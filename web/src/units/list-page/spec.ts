@@ -53,6 +53,18 @@ export default defineSpec({
       when: 'Opened from Home’s Courses: course rows, no switch, only search and Sort.',
       text: 'Thermodynamics',
     },
+    {
+      id: 'materials',
+      name: 'Materials',
+      when: 'Opened from a course’s Textbooks or Materials: the switch is those two, the rows and their menu are Course’s own.',
+      text: 'Textbooks',
+    },
+    {
+      id: 'failed',
+      name: 'Failed to load',
+      when: 'The list could not be read: the title and filter bar stay, with an Error notice and Try again.',
+      text: 'Try again',
+    },
   ],
   stress:
     'Nearly three hundred sets, 95 character names and a 55 character course: names truncate, the list scrolls and the filter bar holds one line.',
@@ -74,6 +86,7 @@ export default defineSpec({
     },
   ],
   actions: [
+    { id: 'retry', label: 'Try again', does: 'Reads the list again.' },
     {
       id: 'search',
       label: 'Search assignments',
@@ -115,6 +128,9 @@ export default defineSpec({
     },
   ],
   inputs: [
+    { name: 'actions', does: 'What a row’s menu does, as on Course.' },
+    { name: 'failed', does: 'Why the list could not be read.' },
+    { name: 'onRetry', does: 'Reads the list again.' },
     {
       name: 'loading',
       does: 'Draws its quiet form: the crumbs, the title and the filter bar.',
@@ -164,6 +180,14 @@ export default defineSpec({
   },
   log: 'web/src/units/list-page/log.md',
   decisions: [
+    {
+      id: 'list-page-d9',
+      decision:
+        'Materials have this page too, with Textbooks and Materials as its switch. Its rows, and an assignment’s, are Course’s own, menu and all.',
+      why: 'Course’s Materials capped at five and "Show all" had nowhere to go. One row for a thing everywhere it is listed.',
+      beat: 'A page of its own; expanding the list on Course',
+      date: '2026-12-25',
+    },
     {
       id: 'list-page-d1',
       decision:

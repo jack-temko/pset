@@ -5,47 +5,11 @@ import { Button } from '@/units/button';
 import { CourseRow } from '@/units/course-row';
 import { List, LIST_CAP } from '@/units/list';
 import { countBeside } from '@/units/list/count';
-import { ListRow } from '@/units/list-row';
+import { NewRow } from '@/units/list-row/new-row';
 import { SectionHeading } from '@/units/section-heading';
-import { TextField } from '@/units/text-field';
 import { AssignmentRow } from './index';
 import { listAssignments } from './listed';
 import type { CourseSummary, HomeSet } from './lists';
-
-/** The new course's name, typed where its row will be: Enter adds it, Escape
- *  or an empty name puts the row away (home-d21). */
-function NewCourse({
-  onAdd,
-  onClose,
-}: {
-  onAdd: (name: string) => void;
-  onClose: () => void;
-}) {
-  const [name, setName] = useState('');
-  return (
-    <ListRow
-      title=""
-      wrap
-      titleField={
-        <TextField
-          label="Course name"
-          placeholder="Course name, such as ECE 210"
-          value={name}
-          onChange={setName}
-          onCommit={(v) => {
-            const typed = v.trim();
-            onClose();
-            if (typed !== '') onAdd(typed);
-          }}
-          onCancel={onClose}
-          inline="row"
-          autoFocus
-        />
-      }
-      meta={['Enter adds it']}
-    />
-  );
-}
 
 /** Home's two lists: Assignments, then Courses, 40 apart. */
 export function HomeLists({
@@ -121,8 +85,10 @@ export function HomeLists({
             empty="No courses yet. Add one to start."
           >
             {adding && (
-              <NewCourse
+              <NewRow
                 key="new"
+                label="Course name"
+                placeholder="Course name, such as ECE 210"
                 onAdd={(name) => {
                   onAddCourse?.(name);
                 }}

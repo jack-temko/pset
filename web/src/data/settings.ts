@@ -91,7 +91,7 @@ const nameOf = (id: string): string =>
   id in ACTIONS ? ACTIONS[id as ActionId].name : 'Fix';
 
 /** The first of this month, at local midnight. */
-function monthStart(now = new Date()): string {
+export function monthStart(now = new Date()): string {
   return new Date(now.getFullYear(), now.getMonth(), 1).toISOString();
 }
 

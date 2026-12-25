@@ -36,6 +36,18 @@ export default defineSpec({
       text: 'Reading, about 2 min',
     },
     {
+      id: 'review',
+      name: 'A sheet to review',
+      when: 'An assignment sheet was read: its lines over the list, each with a tick, and Add. Another is still being read.',
+      text: 'Untick anything',
+    },
+    {
+      id: 'trouble',
+      name: 'Reading in, in trouble',
+      when: 'There is no key, said once under Materials; and one PDF could not be opened, said in its own row.',
+      text: 'no OpenRouter key',
+    },
+    {
       id: 'failed',
       name: 'Failed to load',
       when: 'The course could not be read: its quiet form, with an Error notice block under the name, Try again and Details.',
@@ -46,7 +58,11 @@ export default defineSpec({
     'A 55 character name, 12 sets and 9 materials with 95 character names, 8 memories and 40 times the study: names wrap in the heading and truncate in rows.',
   flows: [
     { id: 'tonights-work', name: 'Open tonight’s work', steps: ['open-set'] },
-    { id: 'add-work', name: 'Add an assignment sheet', steps: ['add-work'] },
+    {
+      id: 'add-work',
+      name: 'Add an assignment sheet',
+      steps: ['add-work', 'import-read'],
+    },
     { id: 'add-material', name: 'Add a material', steps: ['add-material'] },
     {
       id: 'delete-and-undo',
@@ -56,14 +72,14 @@ export default defineSpec({
     {
       id: 'delete-the-course',
       name: 'Delete the course',
-      steps: ['course-menu', 'delete-course', 'confirm-delete'],
+      steps: ['course-menu', 'delete-course'],
     },
   ],
   actions: [
     {
       id: 'add-work',
       label: 'Add assignment',
-      does: 'At the right of the Work heading: opens the file picker for an assignment sheet; each shows as a new assignment reading in.',
+      does: 'At the right of the heading: a menu, from an assignment sheet (the file picker) or typed by hand (a row for its name).',
     },
     {
       id: 'add-material',
@@ -88,13 +104,13 @@ export default defineSpec({
     {
       id: 'row-menu',
       label: 'A row’s ... menu',
-      does: 'Opens the row’s menu: Open, Rename and Delete for an assignment; Open, Rename and Remove for a material.',
+      does: 'Opens the row’s menu: Open, Rename, Remove; for a material also Move to Textbooks or Materials and Upload a new version.',
       target: { unit: 'menu', state: 'more' },
     },
     {
       id: 'delete-set',
-      label: 'Delete',
-      does: 'The row turns into one line, "Deleted Problem set 7 · Undo", until the next action or 10 seconds, then goes.',
+      label: 'Remove',
+      does: 'The row goes at once; the toast says what went, with Undo.',
     },
     {
       id: 'remove-material',
@@ -109,19 +125,23 @@ export default defineSpec({
     {
       id: 'course-menu',
       label: 'The heading’s ... menu',
-      does: 'Opens Rename and Delete course.',
+      does: 'Opens Rename and Remove course.',
       target: { unit: 'menu', state: 'more' },
     },
     {
       id: 'delete-course',
-      label: 'Delete course',
-      does: 'Opens a dialog counting the assignments and materials that go; the red button waits until the course name is typed.',
-      target: { unit: 'danger-dialog', state: 'course' },
+      label: 'Remove course',
+      does: 'Removes the course at once and goes Home, where the toast counts what went with it and has Undo.',
     },
     {
-      id: 'confirm-delete',
-      label: 'Delete course',
-      does: 'Deletes the course once its name is typed. The sample only empties the page.',
+      id: 'import-read',
+      label: 'Add 4 problems',
+      does: 'Adds the ticked lines of a sheet that was read, as an assignment for each due date.',
+    },
+    {
+      id: 'dismiss-read',
+      label: 'Dismiss',
+      does: 'Drops the sheet’s reading without adding anything.',
     },
     {
       id: 'forget-memory',
@@ -161,7 +181,16 @@ export default defineSpec({
     { name: 'unfolded', does: 'Opens every fold (the design page only).' },
     { name: 'workHref', does: 'Where Work\u2019s "Show all" goes.' },
     { name: 'materialsHref', does: 'Where Materials\u2019 "Show all" goes.' },
+    {
+      name: 'textbooksHref',
+      does: 'Where Textbooks’ "Show all" goes; Materials’ when left out.',
+    },
     { name: 'memoriesHref', does: "Where the memories' Show all goes." },
+    {
+      name: 'actions',
+      does: 'What the page does to the course and its things.',
+    },
+    { name: 'onRetry', does: 'Reads the course again.' },
     { name: 'homeHref', does: 'Where the wordmark and "Home" go.' },
     { name: 'settingsHref', does: 'Where Settings goes.' },
   ],
@@ -195,6 +224,46 @@ export default defineSpec({
   },
   log: 'web/src/units/course/log.md',
   decisions: [
+    {
+      id: 'course-d34',
+      decision:
+        'Textbooks sit apart from Materials, over them, when there are any. A row’s menu moves one between the two.',
+      why: 'The backend looks problems up in Textbooks first, so which side a book is on matters (ideas/backend-courses-grill.md).',
+      beat: 'One list with the kind in each row',
+      date: '2026-12-25',
+    },
+    {
+      id: 'course-d35',
+      decision:
+        'Add assignment opens a menu of two: from a sheet, or typed by hand.',
+      why: 'Not every course gives a PDF, and the page had only the file picker. The session’s call, for Jack to judge.',
+      beat: 'The file picker alone; two buttons',
+      date: '2026-12-25',
+    },
+    {
+      id: 'course-d36',
+      decision:
+        'A sheet on its way in is a box over the list. Once read, it lists its lines with ticks and one Add; nothing is added before that.',
+      why: 'The student decides what goes in, and the reading can be wrong. No unit had the review. The session’s call, for Jack to judge.',
+      beat: 'Adding everything read, then editing; a screen of its own',
+      date: '2026-12-25',
+    },
+    {
+      id: 'course-d37',
+      decision:
+        'Removing the course, an assignment or a material is done at once and said in the toast with Undo. No dialog, and no Undo row.',
+      why: 'Jack: "Undo, no confirms", courses included. Replaces the danger dialog (course-d24, d7) and the row (course-d17).',
+      beat: 'Typing the course’s name to delete it',
+      date: '2026-12-25',
+    },
+    {
+      id: 'course-d38',
+      decision:
+        'What every reading waits on (the key) is said once, under Materials. What failed on its own is said in its row, with Try again in its menu.',
+      why: 'A cause shared by every row would be said on each (say-it-once).',
+      beat: 'The same sentence in every waiting row',
+      date: '2026-12-25',
+    },
     {
       id: 'course-d27',
       decision:

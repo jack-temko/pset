@@ -8,7 +8,9 @@ import '@/api/library';
 import '@/api/homework';
 import '@/api/ask';
 import '@/api/memory';
+import { CourseScreen } from '@/screens/course';
 import { HomeScreen } from '@/screens/home';
+import { ListScreen } from '@/screens/list';
 import { SettingsScreen } from '@/screens/settings';
 import { Errors as ErrorCatalog } from '@/pages/errors';
 import { Workspace } from '@/pages/workspace';
@@ -41,6 +43,10 @@ export default function App() {
         {/* The new backend's screens, which replace the old ones one by one
             (track 8): they need no old event bus. */}
         <Route path="/" element={<HomeScreen />} />
+        <Route path="/courses" element={<ListScreen kind="courses" />} />
+        <Route path="/courses/:id" element={<CourseScreen />} />
+        <Route path="/assignments" element={<ListScreen kind="work" />} />
+        <Route path="/materials" element={<ListScreen kind="materials" />} />
         <Route path="/settings" element={<SettingsScreen />} />
         <Route element={<Live />}>
           <Route path="/books/:id" element={<Workspace />} />

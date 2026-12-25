@@ -14,24 +14,73 @@ export interface CourseSet {
   total: number;
   /** Shown only when PSet knows it. */
   minutesLeft?: number;
-  /** Set while PSet is still reading the sheet in: about how many minutes to go. */
-  readingMinutes?: number;
+  /** Turned in, or every problem done. */
+  finished?: boolean;
+  /** What a finished one says at its right: "Turned in Dec 3". */
+  finishedText?: string;
+  /** Where it opens. */
+  href?: string;
+}
+
+/** Why something could not be read in, in the student's words; with an
+ *  incident, Try again can run it again. */
+export interface ReadFailure {
+  what: string;
+  incident?: string;
+}
+
+/** One line of an assignment sheet, as the student reviews it. */
+export interface ReadLine {
+  id: string;
+  /** The line as the sheet has it. */
+  text: string;
+  /** How many problems it becomes. */
+  problems: number;
+  /** Starts left out: not a problem to hand in, or already there. */
+  skip?: boolean;
+  /** What to know about it: "You already have it". */
+  note?: string;
+}
+
+/** An assignment sheet being read in, failed, or waiting for review. */
+export interface CourseRead {
+  id: string;
+  /** The file it came from. */
+  source: string;
+  /** "Reading, about 20 s", while it is being read. */
+  reading?: string;
+  failed?: ReadFailure;
+  /** What was read, one group for each due date. */
+  groups?: readonly {
+    id: string;
+    title: string;
+    due?: Date;
+    /** Adds to an assignment that is already there. */
+    updates?: boolean;
+    lines: readonly ReadLine[];
+  }[];
 }
 
 export interface CourseMaterial {
   id: string;
   name: string;
-  /** "Textbook", "Slides", "Assignment sheet", "Past exam". */
-  kind: string;
+  /** Listed under Textbooks, where problems are looked up first. */
+  textbook?: boolean;
   pages: number;
-  /** Set while PSet is still reading it in: about how many minutes to go. */
-  readingMinutes?: number;
+  /** "Reading, about 2 min", while PSet reads it in. */
+  reading?: string;
+  failed?: ReadFailure;
+  href?: string;
 }
 
 export interface CourseData {
   name: string;
   sets: readonly CourseSet[];
   materials: readonly CourseMaterial[];
+  /** Assignment sheets not added yet. */
+  reads?: readonly CourseRead[];
+  /** Something every reading waits on (the key), said once over the lists. */
+  waiting?: { what: string; fix?: string };
   /** Study by day for this course alone, oldest first: the heatmap and the
    *  week's figures come from it. */
   study: readonly StudyDay[];
@@ -64,6 +113,8 @@ const finished = (n: number): CourseSet => ({
   due: day(n * 2),
   done: 5,
   total: 5,
+  finished: true,
+  finishedText: `Turned in Oct ${String(n * 2)}`,
 });
 
 export const MEMORIES = [
@@ -92,17 +143,15 @@ export const ECE: CourseData = {
     ...[1, 2, 3, 4, 5, 6].map(finished),
   ],
   materials: [
-    { id: 'griffiths', name: 'Griffiths', kind: 'Textbook', pages: 640 },
+    { id: 'griffiths', name: 'Griffiths', textbook: true, pages: 640 },
     {
       id: 'slides',
       name: 'Lecture slides, weeks 1 to 6',
-      kind: 'Slides',
       pages: 212,
     },
     {
       id: 'sheet7',
       name: 'Problem set 7',
-      kind: 'Assignment sheet',
       pages: 3,
     },
   ],
@@ -139,9 +188,60 @@ export const READING_IN: CourseData = {
     {
       id: 'exam',
       name: 'Midterm 2024',
-      kind: 'Past exam',
       pages: 0,
-      readingMinutes: 2,
+      reading: 'Reading, about 2 min',
+    },
+  ],
+};
+
+/** A sheet read and waiting for the student, over one still being read. */
+export const REVIEW: CourseData = {
+  ...ECE,
+  reads: [
+    {
+      id: 'r1',
+      source: 'Problem set 8.pdf',
+      groups: [
+        {
+          id: 'g1',
+          title: 'Problem set 8',
+          due: day(22),
+          lines: [
+            { id: 'l1', text: '4.2: 1, 4, 6 (do c, 6 pts each)', problems: 3 },
+            {
+              id: 'l2',
+              text: 'Sketch the field lines of a gapped core and label the fringing.',
+              problems: 1,
+            },
+            {
+              id: 'l3',
+              text: 'Read sections 4.3 and 4.4 before Thursday.',
+              problems: 0,
+              skip: true,
+              note: 'Not a problem to hand in',
+            },
+          ],
+        },
+      ],
+    },
+    { id: 'r2', source: 'Homework 9.pdf', reading: 'Reading, about 20 s' },
+  ],
+};
+
+/** What went wrong while reading in: one failed, the rest wait on the key. */
+export const TROUBLE: CourseData = {
+  ...ECE,
+  waiting: {
+    what: 'There’s no OpenRouter key yet.',
+    fix: 'Add your OpenRouter key in Settings, under Model.',
+  },
+  materials: [
+    ...ECE.materials,
+    {
+      id: 'broken',
+      name: 'Past exam 2024',
+      pages: 0,
+      failed: { what: 'PSet couldn’t open this PDF.', incident: 'ABC123' },
     },
   ],
 };
@@ -158,14 +258,14 @@ export const STRESS: CourseData = {
     due: i < 8 ? day(14 + i * 2) : undefined,
     done: i < 8 ? i % 5 : 6,
     total: i < 8 ? 99 : 6,
+    finished: i >= 8,
     minutesLeft: i < 8 ? 600 + i : undefined,
   })),
   materials: Array.from({ length: 9 }, (_, i) => ({
     id: `m${String(i)}`,
     name: `${LONG} (${String(i + 1)})`,
-    kind: 'Lecture notes',
     pages: 1200 + i,
-    readingMinutes: i === 8 ? 45 : undefined,
+    reading: i === 8 ? 'Reading, about 45 min' : undefined,
   })),
   study: STUDY.map((d) => ({
     ...d,
