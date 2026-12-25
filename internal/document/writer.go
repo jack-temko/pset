@@ -19,8 +19,11 @@ import (
 // The rule for writing again: the blocks already saved stay, and nothing new
 // is sent, until the new document has a whole block that could be read (not
 // one kept as its source), and Reset, or an end before that, leaves or puts
-// back what was there. A step run again starts a new Writer, for which what
-// the last run left is what was there.
+// back what was there. A whole document (done) being replaced is kept on the
+// row until the new one is done, so any other end, in this run or a later
+// one (PSet closing or dying part way), puts it back: a rewrite never costs
+// the document it was to replace. With no whole one before, what the last
+// run left is what was there.
 //
 // Saves outlive ctx: a step cut short keeps what it had written.
 type Writer struct {
@@ -34,13 +37,20 @@ type Writer struct {
 	with   func(tx *sql.Tx) error
 }
 
-// kept is a document's row as a Writer found it, for putting back.
+// kept is what a Writer puts back: the whole document an earlier run had
+// begun to replace, else the row as it found it.
 type kept struct {
 	state, blocks, corrected string
 }
 
 // any says whether there are blocks to keep.
 func (k kept) any() bool { return k.blocks != "[]" }
+
+// whole says whether they are a whole document's.
+func (k kept) whole() bool { return k.any() && k.state == string(StateDone) }
+
+// putBack is SQL that makes the row what kept holds, its rounds left alone.
+const putBack = `UPDATE documents SET blocks = ?, state = ?, corrected = ?, previous = '' WHERE id = ?`
 
 // Write starts writing the document. ctx bounds the parser's repair calls.
 func (s *Service) Write(ctx context.Context, id string, opt doc.Options) *Writer {
@@ -109,7 +119,7 @@ func (w *Writer) Reset() {
 	err := w.write(func(tx *sql.Tx) error {
 		// Not Save, which ends a done document's rounds: this one is still
 		// being written from them.
-		_, err := tx.Exec(`UPDATE documents SET blocks = ?, state = ?, corrected = ? WHERE id = ?`, back.blocks, back.state, back.corrected, w.id)
+		_, err := tx.Exec(putBack, back.blocks, back.state, back.corrected, w.id)
 		return errs.Database.Of(err)
 	})
 	if err != nil {
@@ -148,14 +158,17 @@ func (w *Writer) Repairs() int { return w.parser.RepairCalls() }
 func (w *Writer) Done() error { return w.save(StateDone, w.parser.Blocks()) }
 
 // Stop ends it before it was whole (it failed, or the student stopped it),
-// keeping what was written. Not for a step cut short by PSet closing or its
-// subject removed: that one runs again, and stays being written until then.
-// With nothing worth keeping written, what was there stays.
+// keeping what was written, unless it was to replace a whole document: that
+// one is worth more than part of a new one, and is put back. Not for a step
+// cut short by PSet closing or its subject removed: that one runs again, and
+// stays being written until then. With nothing worth keeping written, what
+// was there stays.
 func (w *Writer) Stop() error { return w.save(StateStopped, w.parser.Blocks()) }
 
 // save writes the blocks so far, unless there are older ones to keep and
-// nothing yet to replace them with: then an end only settles a document left
-// being written, as stopped, and one that is Done is done with its rounds.
+// nothing yet to replace them with: then an end puts back the whole document
+// there was, or settles one left being written, as stopped. One that is Done
+// is done with its rounds.
 func (w *Writer) save(state State, blocks []doc.Block) error {
 	saved := w.saved
 	err := w.write(func(tx *sql.Tx) error {
@@ -164,9 +177,15 @@ func (w *Writer) save(state State, blocks []doc.Block) error {
 				return err
 			}
 		}
-		if len(blocks) == 0 && state == StateStopped || w.holds() {
+		if len(blocks) == 0 && state == StateStopped || w.holds() || state == StateStopped && w.before.whole() {
 			if state == StateWriting {
 				return nil
+			}
+			if w.before.whole() {
+				if _, err := tx.Exec(putBack, w.before.blocks, w.before.state, w.before.corrected, w.id); err != nil {
+					return errs.Database.Wrap(err)
+				}
+				saved = false
 			}
 			_, err := tx.Exec(`UPDATE documents SET state = CASE state WHEN 'writing' THEN 'stopped' ELSE state END,
 				rounds = CASE ? WHEN 'done' THEN '[]' ELSE rounds END WHERE id = ?`, string(state), w.id)
@@ -175,6 +194,12 @@ func (w *Writer) save(state State, blocks []doc.Block) error {
 		if !saved && w.with != nil {
 			if err := w.with(tx); err != nil {
 				return err
+			}
+		}
+		if !saved && w.before.whole() {
+			if _, err := tx.Exec(`UPDATE documents SET previous = json_object('blocks', ?, 'corrected', ?) WHERE id = ?`,
+				w.before.blocks, w.before.corrected, w.id); err != nil {
+				return errs.Database.Wrap(err)
 			}
 		}
 		saved = true
@@ -201,11 +226,15 @@ func (w *Writer) holds() bool {
 	return !w.saved && w.before.any() && !slices.ContainsFunc(w.parser.Blocks(), func(b doc.Block) bool { return doc.TypeOf(b) != doc.TypeRaw })
 }
 
-// look reads what the row holds now.
+// look reads what there is to put back.
 func (w *Writer) look(q interface {
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }) error {
-	return errs.Database.Of(q.QueryRowContext(context.WithoutCancel(w.ctx), `SELECT state, blocks, corrected FROM documents WHERE id = ?`, w.id).
+	return errs.Database.Of(q.QueryRowContext(context.WithoutCancel(w.ctx), `SELECT
+			CASE previous WHEN '' THEN state ELSE 'done' END,
+			CASE previous WHEN '' THEN blocks ELSE json_extract(previous, '$.blocks') END,
+			CASE previous WHEN '' THEN corrected ELSE json_extract(previous, '$.corrected') END
+		FROM documents WHERE id = ?`, w.id).
 		Scan(&w.before.state, &w.before.blocks, &w.before.corrected))
 }
 
@@ -233,6 +262,7 @@ func Save(ctx context.Context, tx *sql.Tx, id string, state State, blocks []doc.
 		return errs.Data.Wrap(err)
 	}
 	_, err = tx.ExecContext(ctx, `UPDATE documents SET blocks = ?1, state = ?2, corrected = ?3,
-		rounds = CASE ?2 WHEN 'done' THEN '[]' ELSE rounds END WHERE id = ?4`, string(b), string(state), string(c), id)
+		rounds = CASE ?2 WHEN 'done' THEN '[]' ELSE rounds END,
+		previous = CASE ?2 WHEN 'done' THEN '' ELSE previous END WHERE id = ?4`, string(b), string(state), string(c), id)
 	return errs.Database.Of(err)
 }

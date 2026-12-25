@@ -209,10 +209,62 @@ func TestAGuideWrittenAgainReplacesTheOldOnceThereIsSomething(t *testing.T) {
 	w.Reset()
 	e.is(id, StateDone, "hint para answer")
 	w.Feed(hint + answer)
-	if err := w.Stop(); err != nil {
+	e.is(id, StateWriting, "hint answer")
+	if err := w.Done(); err != nil {
 		t.Fatal(err)
 	}
-	e.is(id, StateStopped, "hint answer")
+	e.is(id, StateDone, "hint answer")
+}
+
+// A rewrite of a whole guide that PSet died in, at any point, still has the
+// old one to go back to: whatever the next run comes to but Done.
+func TestARewriteCutShortNeverCostsTheOldGuide(t *testing.T) {
+	const cut = `{"type":"hint","text":"Sta`
+	first := map[string]func(w *Writer){
+		"before a block":            func(*Writer) {},
+		"inside its first block":    func(w *Writer) { w.Feed(cut); w.Finish() },
+		"after its first block":     func(w *Writer) { w.Feed(hint) },
+		"inside its second block":   func(w *Writer) { w.Feed(hint + cut); w.Finish() },
+		"after a Reset":             func(w *Writer) { w.Feed(hint); w.Reset() },
+		"after a Reset and a block": func(w *Writer) { w.Feed(hint); w.Reset(); w.Feed(para) },
+	}
+	next := map[string]struct {
+		write  func(w *Writer) error
+		blocks string
+	}{
+		"fails at once":        {func(w *Writer) error { return w.Stop() }, "hint para answer"},
+		"fails after a block":  {func(w *Writer) error { w.Feed(hint); return w.Stop() }, "hint para answer"},
+		"is reset, then fails": {func(w *Writer) error { w.Feed(hint); w.Reset(); return w.Stop() }, "hint para answer"},
+		"is done with nothing": {func(w *Writer) error { return w.Done() }, "hint para answer"},
+		"dies too, then a third stops": {func(w *Writer) error {
+			w.Feed(hint)
+			return w.s.Write(context.Background(), w.id, doc.Options{Mode: doc.Guide}).Stop()
+		}, "hint para answer"},
+		"is whole": {func(w *Writer) error { w.Feed(hint + answer); return w.Done() }, "hint answer"},
+	}
+	for at, die := range first {
+		for then, n := range next {
+			t.Run(at+", the next "+then, func(t *testing.T) {
+				e := newEnv(t)
+				id := e.create(change.ResourceQuestion, "q1")
+				w := e.Write(context.Background(), id, doc.Options{Mode: doc.Guide})
+				w.Feed(hint + para + answer)
+				testx.Check(t, w.Done())
+				testx.Check(t, e.Set(context.Background(), id, StateDone, w.Blocks(), []int{1}))
+				die(e.Write(context.Background(), id, doc.Options{Mode: doc.Guide}))
+				testx.Check(t, n.write(e.Write(context.Background(), id, doc.Options{Mode: doc.Guide})))
+				e.is(id, StateDone, n.blocks)
+				if old := n.blocks == "hint para answer"; old != (len(e.get(id).Corrected) == 1) {
+					t.Fatalf("corrected %v", e.get(id).Corrected)
+				}
+				var previous string
+				testx.Check(t, e.s.DB.QueryRow(`SELECT previous FROM documents WHERE id = ?`, id).Scan(&previous))
+				if previous != "" {
+					t.Fatalf("still keeping %s", previous)
+				}
+			})
+		}
+	}
 }
 
 // A rewrite that ends with nothing worth keeping leaves the old guide as it

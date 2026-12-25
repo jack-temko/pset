@@ -212,6 +212,9 @@ CREATE TABLE documents (
 	state      TEXT NOT NULL DEFAULT 'writing' CHECK (state IN ('writing', 'done', 'stopped')),
 	corrected  TEXT NOT NULL DEFAULT '[]',
 	rounds     TEXT NOT NULL DEFAULT '[]',
+	-- The whole document a rewrite has begun to replace, {blocks, corrected},
+	-- until the new one is done: any other end puts it back. '' for none.
+	previous   TEXT NOT NULL DEFAULT '',
 	seq        INTEGER NOT NULL DEFAULT 0
 );
 CREATE UNIQUE INDEX documents_owner ON documents (owner_kind, owner_id);
@@ -568,7 +571,7 @@ var (
 				" ELSE (SELECT course_id FROM turns WHERE id = {r}.owner_id) END",
 			PSet: []string{"owner_kind", "owner_id", "blocks", "state", "corrected"},
 			// Saved model rounds can hold images, and are never shown.
-			Meta: []string{"rounds", "seq"},
+			Meta: []string{"rounds", "previous", "seq"},
 		},
 		{
 			Name: "reads", Kind: change.ResourceRead,
